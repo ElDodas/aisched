@@ -7,6 +7,15 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Implementación F1-12 — 2026-12-02
+
+- La API de Claude tiene prioridad por cuenta. `status` indica cuándo se usa el respaldo
+  de `claude-hud` y el motivo.
+- Se guardan con `discard_reason` las lecturas decrecientes del mismo cupo y ventana.
+  La publicación conserva la lectura aceptada anterior con su procedencia y antigüedad.
+- Si el snapshot omite una ventana vigente conocida por la API, se muestra el último valor
+  de la API con su procedencia original y marcado como obsoleto.
+
 ### Implementación F1-9 a F1-11 — 2026-12-02
 
 - Configuración multicuenta y filtro `status --account`; el histórico, la caché y

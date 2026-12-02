@@ -388,12 +388,17 @@ func TestResolverPrioritiesAndFallback(t *testing.T) {
 		t.Fatal(s)
 	}
 	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
-	if s.Sample.Source != "claude-hud" || s.Inventory.Source != "claude-api" || len(s.Observations) != 2 {
+	if s.Sample.Source != "claude-api" || s.Inventory.Source != "claude-api" || len(s.Observations) != 1 || s.Fallback {
 		t.Fatal(s)
 	}
 	r.ClaudeLocal = good(model.Claude, "claude-hud", true, false)
 	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
 	if s.Sample.Source != "claude-api" {
+		t.Fatal(s)
+	}
+	r.ClaudeAPI = fail
+	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
+	if !s.Fallback || s.Failed || s.Sample.Source != "claude-hud" || !strings.Contains(strings.Join(s.Warnings, "\n"), "claude-hud fallback: fixture: down") {
 		t.Fatal(s)
 	}
 	r.ClaudeLocal = fail
@@ -437,6 +442,30 @@ func TestResolverPrioritiesAndFallback(t *testing.T) {
 	}
 	if Age(frozen, frozen.Add(time.Hour)) != 0 || Age(frozen, frozen.Add(-time.Hour)) != time.Hour {
 		t.Fatal("incorrect age")
+	}
+}
+
+func TestResolverPrefersClaudeAPIWithSleepingSessions(t *testing.T) {
+	api := SourceFunc(func(context.Context) (model.Sample, error) {
+		return ParseClaudeAPI([]byte(`{
+			"five_hour":{"utilization":62,"utilization_precise":62.4,"resets_at":"2026-12-02T21:50:00Z"},
+			"seven_day":{"utilization":35,"utilization_precise":35.5,"resets_at":"2026-12-03T03:00:00Z"}
+		}`), frozen)
+	})
+	snapshotReads := 0
+	local := SourceFunc(func(context.Context) (model.Sample, error) {
+		snapshotReads++
+		return ParseClaudeSnapshot([]byte(`{
+			"updated_at":"2026-12-02T18:00:00Z","five_hour":null,
+			"seven_day":{"used_percentage":27,"resets_at":"2026-12-03T03:00:00Z"}
+		}`), frozen, time.Minute)
+	})
+	r := Resolver{ClaudeAPI: api, ClaudeLocal: local}
+	result := r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
+	if result.Sample == nil || result.Sample.Source != "claude-api" || len(result.Sample.Windows) != 2 ||
+		result.Sample.Windows[0].UsedPercent != 62.4 || result.Sample.Windows[1].UsedPercent != 35.5 ||
+		snapshotReads != 0 {
+		t.Fatalf("unexpected resolution: %+v; snapshot reads=%d", result.Sample, snapshotReads)
 	}
 }
 

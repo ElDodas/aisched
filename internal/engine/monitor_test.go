@@ -82,7 +82,7 @@ func TestScenario4SuspiciousWeeklyReset(t *testing.T) {
 	})
 	first := initial()
 	m.Observe(first)
-	next := reading(epoch.Add(time.Minute), 1, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
+	next := reading(epoch.Add(time.Minute), 91, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
 	state := m.Observe(next)
 	if state.Windows[1].UsedPercent != 80 || !state.Windows[1].CapturedAt.Equal(epoch) {
 		t.Fatal("unconfirmed reset published")
@@ -180,9 +180,9 @@ func TestMonitorIncompatibleAndOutOfOrder(t *testing.T) {
 		t.Fatal("invented provider")
 	}
 	m.Observe(initial())
-	first := reading(epoch.Add(time.Minute), 1, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
+	first := reading(epoch.Add(time.Minute), 91, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
 	m.Observe(first)
-	changed := reading(epoch.Add(2*time.Minute), 1, 0, epoch.Add(time.Hour), epoch.Add(6*24*time.Hour))
+	changed := reading(epoch.Add(2*time.Minute), 92, 0, epoch.Add(time.Hour), epoch.Add(6*24*time.Hour))
 	if s := m.Observe(changed); s.Windows[1].UsedPercent != 80 {
 		t.Fatal("incompatible reset confirmed")
 	}
@@ -214,7 +214,7 @@ func TestMissingWeeklyWindowDoesNotEraseResetGuard(t *testing.T) {
 	if got := m.Observe(partial); len(got.Windows) != 1 {
 		t.Fatal("absent weekly window invented")
 	}
-	next := reading(epoch.Add(2*time.Minute), 1, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
+	next := reading(epoch.Add(2*time.Minute), 91, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
 	if got := m.Observe(next); got.Windows[1].UsedPercent != 80 || !got.PendingWeeklyReset {
 		t.Fatal("reset guard lost across a missing window")
 	}

@@ -2,6 +2,7 @@
 package engine
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -9,10 +10,20 @@ import (
 )
 
 type Monitor struct {
-	Now     func() time.Time
-	state   map[string]model.Sample
-	pending map[windowKey]model.Window
-	known   map[windowKey]model.Window
+	Now      func() time.Time
+	state    map[string]model.Sample
+	pending  map[windowKey]model.Window
+	known    map[windowKey]model.Window
+	anchored map[anchoredWindow]windowUsage
+}
+type anchoredWindow struct {
+	windowKey
+	reset time.Time
+}
+
+type windowUsage struct {
+	percent float64
+	plan    string
 }
 
 type windowKey struct {
@@ -22,32 +33,48 @@ type windowKey struct {
 }
 
 func NewMonitor(now func() time.Time) *Monitor {
-	return &Monitor{Now: now, state: map[string]model.Sample{}, pending: map[windowKey]model.Window{}, known: map[windowKey]model.Window{}}
+	return &Monitor{Now: now, state: map[string]model.Sample{}, pending: map[windowKey]model.Window{}, known: map[windowKey]model.Window{}, anchored: map[anchoredWindow]windowUsage{}}
 }
 
 // Referencia conceptual: salvaguarda documentada en CodexBar (MIT), RESEARCH.md §3.
 // Implementación propia.
 // Observe preserva el dato anterior durante la doble confirmación de una caída
 // semanal a <=1 %. La confirmación exige otra captura, misma ancla y consumo creciente.
-
 func (m *Monitor) Observe(s model.Sample) model.Sample {
+	published, _ := m.Record(s)
+	return published
+}
+
+// Record devuelve la vista publicable y el motivo que debe quedar en la observación original.
+func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
+	old, exists := m.state[s.AccountID]
+	if s.DiscardReason != "" {
+		return old.Clone(), s.DiscardReason
+	}
+	if exists && s.CapturedAt.Before(old.CapturedAt) {
+		return old.Clone(), ""
+	}
+	for _, w := range s.Windows {
+		key := windowKey{s.AccountID, w.Kind, w.Scope}
+		if reset, real := w.ResetsAt(); real {
+			previous, known := m.anchored[anchoredWindow{key, reset.UTC()}]
+			// Un cambio de plan explícito cambia el cupo sobre el que se calcula el porcentaje.
+			planChanged := previous.plan != "" && s.Plan != "" && previous.plan != s.Plan
+			if known && !planChanged && w.UsedPercent < previous.percent {
+				reason := fmt.Sprintf("usage decreased in the same window (%s/%s: %g%% to %g%%; resets_at=%s)", w.Kind, w.Scope, previous.percent, w.UsedPercent, reset.Format(time.RFC3339Nano))
+				return old.Clone(), reason
+			}
+		}
+	}
 	s = s.Clone()
 	s.PendingWeeklyReset = false
-	old, exists := m.state[s.AccountID]
-	if exists && s.CapturedAt.Before(old.CapturedAt) {
-		return old.Clone()
-	}
 	for i, w := range s.Windows {
 		pendingKey := windowKey{s.AccountID, w.Kind, w.Scope}
 		p, ok := m.known[pendingKey]
-		if !ok || w.Kind == model.Session {
-			m.known[pendingKey] = w
-			continue
-		}
 		oldReset, oldReal := p.ResetsAt()
 		newReset, newReal := w.ResetsAt()
 		natural := oldReal && !s.CapturedAt.Before(oldReset) && newReal && newReset.After(oldReset)
-		suspicious := w.UsedPercent <= 1 && p.UsedPercent > w.UsedPercent+1 && !natural
+		suspicious := ok && w.Kind != model.Session && w.UsedPercent <= 1 && p.UsedPercent > w.UsedPercent+1 && !natural
 		if suspicious {
 			candidate, found := m.pending[pendingKey]
 			ct, cr := candidate.ResetsAt()
@@ -61,9 +88,17 @@ func (m *Monitor) Observe(s model.Sample) model.Sample {
 		}
 		delete(m.pending, pendingKey)
 		m.known[pendingKey] = w
+		if newReal {
+			key := anchoredWindow{pendingKey, newReset.UTC()}
+			plan := s.Plan
+			if plan == "" {
+				plan = m.anchored[key].plan
+			}
+			m.anchored[key] = windowUsage{w.UsedPercent, plan}
+		}
 	}
 	m.state[s.AccountID] = s.Clone()
-	return s
+	return s, ""
 }
 
 // View marca la antigüedad sin proyectar consumo ni reinicios no observados.

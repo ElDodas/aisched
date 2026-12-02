@@ -131,6 +131,52 @@ func (s *Store) migrate() error {
 }
 
 func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	added, err := appendSample(ctx, tx, sample)
+	if err != nil || !added {
+		return added, err
+	}
+	return true, tx.Commit()
+}
+
+// AppendObserved serializa la lectura del historial y el registro de los descartes.
+func (s *Store) AppendObserved(ctx context.Context, accountID string, classify func([]model.Sample) []model.Sample) (int, error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return 0, err
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	history, err := readHistory(ctx, conn, accountID, time.Time{})
+	if err != nil {
+		return 0, err
+	}
+	inserted := 0
+	for _, sample := range classify(history) {
+		added, err := appendSample(ctx, conn, sample)
+		if err != nil {
+			return 0, err
+		}
+		if added {
+			inserted++
+		}
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return inserted, err
+}
+
+type sampleWriter interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func appendSample(ctx context.Context, writer sampleWriter, sample model.Sample) (bool, error) {
 	if err := sample.Validate(); err != nil {
 		return false, err
 	}
@@ -138,12 +184,7 @@ func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return false, e
-	}
-	defer tx.Rollback()
-	r, e := tx.ExecContext(ctx, "INSERT INTO samples(account_id,provider,source,captured_at,payload) VALUES(?,?,?,?,?) ON CONFLICT(account_id,source,captured_at) DO NOTHING", sample.AccountID, sample.Provider, sample.Source, sample.CapturedAt.UnixNano(), string(b))
+	r, e := writer.ExecContext(ctx, "INSERT INTO samples(account_id,provider,source,captured_at,payload) VALUES(?,?,?,?,?) ON CONFLICT(account_id,source,captured_at) DO NOTHING", sample.AccountID, sample.Provider, sample.Source, sample.CapturedAt.UnixNano(), string(b))
 	if e != nil {
 		return false, e
 	}
@@ -163,7 +204,7 @@ func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO windows(sample_id,account_id,kind,scope,payload) VALUES(?,?,?,?,?)", id, w.AccountID, w.Kind, w.Scope, string(b)); e != nil {
+		if _, e = writer.ExecContext(ctx, "INSERT INTO windows(sample_id,account_id,kind,scope,payload) VALUES(?,?,?,?,?)", id, w.AccountID, w.Kind, w.Scope, string(b)); e != nil {
 			return false, e
 		}
 	}
@@ -172,19 +213,27 @@ func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO reset_credits(sample_id,account_id,provider,id,status,payload) VALUES(?,?,?,?,?,?)", id, r.AccountID, sample.Provider, r.ID, r.Status, string(b)); e != nil {
+		if _, e = writer.ExecContext(ctx, "INSERT INTO reset_credits(sample_id,account_id,provider,id,status,payload) VALUES(?,?,?,?,?,?)", id, r.AccountID, sample.Provider, r.ID, r.Status, string(b)); e != nil {
 			return false, e
 		}
 	}
-	return true, tx.Commit()
+	return true, nil
 }
 
 func (s *Store) History(ctx context.Context, accountID string, since time.Time) ([]model.Sample, error) {
+	return readHistory(ctx, s.db, accountID, since)
+}
+
+type historyReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func readHistory(ctx context.Context, reader historyReader, accountID string, since time.Time) ([]model.Sample, error) {
 	cutoff := since.UnixNano()
 	if since.IsZero() {
 		cutoff = -1 << 63
 	}
-	rows, e := s.db.QueryContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND captured_at>=? ORDER BY captured_at,id", accountID, cutoff)
+	rows, e := reader.QueryContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND captured_at>=? ORDER BY captured_at,id", accountID, cutoff)
 	if e != nil {
 		return nil, e
 	}
@@ -207,7 +256,7 @@ func (s *Store) History(ctx context.Context, accountID string, since time.Time) 
 
 func (s *Store) Latest(ctx context.Context, accountID string) (model.Sample, error) {
 	var b string
-	e := s.db.QueryRowContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND EXISTS (SELECT 1 FROM windows WHERE sample_id=samples.id) ORDER BY captured_at DESC,id DESC LIMIT 1", accountID).Scan(&b)
+	e := s.db.QueryRowContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND json_extract(payload,'$.discard_reason') IS NULL AND EXISTS (SELECT 1 FROM windows WHERE sample_id=samples.id) ORDER BY captured_at DESC,id DESC LIMIT 1", accountID).Scan(&b)
 	if e != nil {
 		return model.Sample{}, e
 	}

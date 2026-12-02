@@ -134,7 +134,7 @@ Credenciales: Codex lee el token OAuth de `~/.codex/auth.json`; Claude lo lee de
 `chatgpt-account-id`, `User-Agent: codex_cli_rs/<versión>`. Claude requiere además
 `anthropic-beta: oauth-2025-04-20` y un token con *scope* `user:profile`.
 
-Los endpoints de prioridad 1 de Codex y 2 de Claude son internos y no documentados por los
+Los endpoints de prioridad 1 de Codex y Claude son internos y no documentados por los
 proveedores. Están verificados pero pueden cambiar sin aviso.
 
 Degradación: ante un fallo, el sistema devuelve el último dato conocido **con su
@@ -200,6 +200,9 @@ la ventana está ausente.
 comparten ventana (mismo `resets_at`), la más reciente no puede tener menos `UsedPercent`
 que la anterior. Una muestra que lo incumpla es **obsoleta aunque su `captured_at` sea
 nuevo**, y se descarta con el motivo registrado.
+
+La comparación usa el cupo del plan. Un cambio explícito de plan inicia una nueva
+referencia de consumo para el mismo `resets_at` (escenario 9 de F1-8).
 
 Motivo, observado el 2026-12-02: el snapshot de `claude-hud` lo escriben **todas** las
 sesiones abiertas de Claude Code, cada 5 segundos y sobre el mismo fichero. Claude Code solo

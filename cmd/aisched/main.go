@@ -12,7 +12,6 @@ import (
 
 	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/config"
-	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
 	"github.com/spf13/cobra"
@@ -109,6 +108,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 	failed := false
 	for _, account := range accounts {
 		resolver := collect.Resolver{Now: now, Cache: db}
+		var historyImport []model.Sample
 		var importErr error
 		switch account.Provider {
 		case model.Codex:
@@ -120,17 +120,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 			resolver.CodexAPI = collect.CodexAPI{Now: now, Enabled: c.AllowCodexAPI, AuthPath: c.Auth, Timeout: c.Timeout, AccountID: account.ID, ConfigDir: account.ConfigDir}
 			resolver.CodexLocal = local
 			if since != nil {
-				var history []model.Sample
-				history, importErr = local.Since(ctx, *since)
-				for _, sample := range history {
-					added, err := db.Append(ctx, sample)
-					if err != nil {
-						return err
-					}
-					if added {
-						report.Inserted++
-					}
-				}
+				historyImport, importErr = local.Since(ctx, *since)
 			}
 		case model.Claude:
 			resolver.ClaudeLocal = collect.ClaudeSnapshot{Now: now, Path: account.Snapshot, Freshness: c.Freshness, AccountID: account.ID}
@@ -141,34 +131,13 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 			result.Warnings = append(result.Warnings, importErr.Error())
 			result.Failed = true
 		}
-		for _, s := range result.Observations {
-			added, e := db.Append(ctx, s)
-			if e != nil {
-				return e
-			}
-			if added {
-				report.Inserted++
-			}
+		inserted, err := db.AppendObserved(ctx, account.ID, func(history []model.Sample) []model.Sample {
+			return observeAccount(&result, history, append(historyImport, result.Observations...), now)
+		})
+		if err != nil {
+			return err
 		}
-		if result.Sample != nil {
-			history, e := db.History(ctx, account.ID, time.Time{})
-			if e != nil {
-				return e
-			}
-			monitor := engine.NewMonitor(now)
-			// El respaldo de inventario no sustituye las ventanas del snapshot preferente.
-			for _, s := range history {
-				if len(s.Windows) > 0 && s.CapturedAt.Before(result.Sample.CapturedAt) {
-					monitor.Observe(s)
-				}
-			}
-			published := monitor.Observe(*result.Sample)
-			published.Stale = result.Sample.Stale
-			result.Sample = &published
-			if published.PendingWeeklyReset {
-				result.Warnings = append(result.Warnings, "weekly reset awaiting a second compatible reading; previous weekly value retained with its original capture time")
-			}
-		}
+		report.Inserted += inserted
 		pr := providerReport{Result: result, Account: account}
 		if account.Policy == model.Mixed {
 			pr.Budget = budgetFor(account, result.Sample)
@@ -208,6 +177,9 @@ func writeText(out io.Writer, report statusReport) {
 			fmt.Fprintf(out, "  %s · %s · antigüedad %s · obsoleta=%t · plan=%s\n", s.Source, s.Confidence, collect.Age(report.CapturedAt, s.CapturedAt).Round(time.Second), s.Stale, unknown(s.Plan))
 			for _, w := range s.Windows {
 				fmt.Fprintf(out, "  %s/%s: %.2f%% · iniciada=%t · fuente=%s · antigüedad=%s", w.Kind, w.Scope, w.UsedPercent, w.Started, w.Source, collect.Age(report.CapturedAt, w.CapturedAt).Round(time.Second))
+				if w.Stale {
+					fmt.Fprint(out, " · obsoleta=true")
+				}
 				if reset, ok := w.ResetsAt(); ok {
 					fmt.Fprintf(out, " · reinicio %s (local) / %s (UTC)", reset.Local().Format(time.RFC3339), reset.UTC().Format(time.RFC3339))
 				} else {
@@ -254,7 +226,7 @@ func budgetFor(account model.Account, sample *model.Sample) *weeklyBudget {
 			b.Source = w.Source
 			b.CapturedAt = &w.CapturedAt
 			b.Confidence = sample.Confidence
-			b.Stale = sample.Stale || sample.PendingWeeklyReset && w.CapturedAt.Before(sample.CapturedAt)
+			b.Stale = sample.Stale || w.Stale || sample.PendingWeeklyReset && w.CapturedAt.Before(sample.CapturedAt)
 			if account.ReservedPoints != nil && !b.Stale {
 				surplus := math.Max(0, 100-w.UsedPercent-*account.ReservedPoints)
 				b.SurplusPoints = &surplus

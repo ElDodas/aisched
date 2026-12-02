@@ -91,7 +91,7 @@ Detalle y decisiones en [`ARCHITECTURE.md`](ARCHITECTURE.md).
 | Proveedor | Fuente principal | Respaldo |
 |---|---|---|
 | Codex | API de uso y de reinicios, verificada en vivo | rollouts de sesión en disco, sin red |
-| Claude | snapshot del statusline, mecanismo oficial | API OAuth de uso, única vía para los reinicios |
+| Claude | API OAuth de uso, única vía para los reinicios | snapshot del statusline mediante `claude-hud` |
 
 No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 **detectan y recomiendan**; nunca se canjean automáticamente.
@@ -168,10 +168,16 @@ proveedor. Claude requiere `user:profile`; `claude setup-token` no basta.
 La detección de versión usa `codex --version` o `claude --version`; el acceso al
 Keychain usa `security` en macOS. Ningún comando modifica sus configuraciones.
 
-El snapshot tiene prioridad en las cuotas de Claude; su API aporta el inventario
-como observación separada, con fuente y fecha propias. Un inventario histórico se
-marca obsoleto; en Claude no se restaura un recuento actual desde caché. Los campos
-no reportados sobre modelos siguen siendo desconocidos.
+La API tiene prioridad en las cuotas de Claude por cuenta. Cuando está desactivada,
+falla o no aporta ventanas, `status` identifica el respaldo de `claude-hud` y su motivo.
+Si el snapshot omite una ventana aún vigente conocida por la API, se conserva su
+último valor con la fuente y la fecha originales y se marca obsoleto.
+El inventario tiene fuente y fecha propias. Un inventario histórico se marca obsoleto.
+En Claude, los recuentos restaurados desde caché quedan desconocidos.
+
+Para ambos proveedores, una caída del consumo con la misma fecha de reinicio y el mismo
+cupo se guarda en el histórico con `discard_reason`. La vista conserva la lectura aceptada
+anterior. Un cambio explícito de plan establece un nuevo cupo de comparación.
 
 ### Cuentas y reserva semanal
 

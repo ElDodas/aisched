@@ -65,7 +65,10 @@ Estas no son preferencias. Son límites del proyecto.
    unidad.
 6. **Prudencia con los reinicios.** Un salto de la ventana semanal a casi cero no se
    publica hasta tener dos lecturas compatibles.
-7. **Datos del proveedor como entrada no confiable.** Validar con el modelo antes de usar,
+7. **Los fixtures de un colector salen de una respuesta real capturada**, anonimizada, nunca
+   escritos a mano. Un fixture inventado prueba lo que el programador cree que devuelve el
+   proveedor, no lo que devuelve. Así se coló F1-13.
+8. **Datos del proveedor como entrada no confiable.** Validar con el modelo antes de usar,
    incluso la salida de binarios de terceros.
 
 ---

@@ -71,6 +71,7 @@ type Window struct {
 	Duration    time.Duration `json:"duration"`
 	Started     bool          `json:"started"`
 	Source      string        `json:"source,omitempty"`
+	Stale       bool          `json:"stale,omitempty"`
 	CapturedAt  time.Time     `json:"captured_at"`
 	resetAt     *time.Time
 }
@@ -187,6 +188,7 @@ type Sample struct {
 	Credits                  json.RawMessage `json:"credits,omitempty"`
 	Stale                    bool            `json:"stale"`
 	PendingWeeklyReset       bool            `json:"pending_weekly_reset"`
+	DiscardReason            string          `json:"discard_reason,omitempty"`
 }
 
 func (s Sample) Validate() error {

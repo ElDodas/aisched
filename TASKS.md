@@ -286,7 +286,7 @@ modificación en lugar de por nombre de directorio.
 **Aceptación**: test con una sesión de ayer modificada hoy y una de hoy más antigua; gana la
 de ayer. La búsqueda rápida sigue sin recorrer el árbol completo.
 
-### F1-12 · Prioridad de Claude y consumo monótono · depende de F1-9 · lista · Codex
+### F1-12 · Prioridad de Claude y consumo monótono · depende de F1-9 · hecha · Codex
 
 **Fallo real observado el 2026-12-02.** El snapshot de `claude-hud` lo escriben todas las
 sesiones abiertas de Claude Code sobre el mismo fichero, y las sesiones dormidas envían
@@ -312,6 +312,36 @@ se publica 35,5; test de una muestra decreciente de Codex en la misma ventana: d
 test de un reinicio legítimo (cambia `resets_at`): el descenso **sí** se acepta, sin romper los
 escenarios 3 y 4 de F1-8; test de ventana nula en el snapshot con ventana conocida en la API.
 Todos los tests existentes siguen pasando.
+
+### F1-13 · Ventana semanal de la API de Claude ignorada · depende de F1-12 · lista · Codex
+
+**Fallo real, observado el 2026-12-02 al invertir la prioridad en F1-12.** La API de Claude
+**nunca** ha producido la ventana semanal: en la base de datos real todas las semanales de
+`personal-claude` vienen de `claude-hud`. El snapshot lo tapaba; con la API como fuente
+principal, la cuenta se queda sin ventana semanal.
+
+Causa: en la respuesta real, `limits[]` usa `"kind": "weekly_all"` con `"group": "weekly"`
+(esquema documentado en `RESEARCH.md` §2.2). El `switch` de `claude_api.go` solo reconoce
+`"seven_day"` y `"weekly"`, así que la descarta. El fixture `testdata/claude-api.json` tiene
+`limits: null`, de modo que ningún test ejercitó la forma real.
+
+Cambios:
+
+1. Reconocer `weekly_all` como semanal general. Usar `group` como respaldo cuando `kind`
+   no se reconozca, y dejar constancia de cualquier `kind` desconocido en los avisos, nunca
+   descartarlo en silencio.
+2. Si `limits[]` está presente pero no aporta una ventana que sí traen los campos de primer
+   nivel (`five_hour`, `seven_day`), usar la de primer nivel.
+3. **Sustituir el fixture por la respuesta real completa** capturada el 2026-12-02 (bloque
+   `limits[]` incluido, con `kind`, `group`, `percent`, `percent_precise`, `severity`,
+   `scope`, `is_active`, `resets_at`), con los identificadores y la cuenta anonimizados.
+
+**Aceptación**: con el fixture real se publican la ventana de 5 h y la semanal, ambas desde
+la API y con `percent_precise`; test de un `kind` desconocido que queda en avisos; test de
+`limits[]` sin semanal con `seven_day` presente. Todo lo existente sigue pasando.
+
+**Regla que deja este fallo**, para `AGENTS.md`: los fixtures de un colector se construyen a
+partir de una respuesta real capturada, no a mano.
 
 ### Criterios de aceptación de la Fase 1
 

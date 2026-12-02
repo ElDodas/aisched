@@ -32,6 +32,7 @@ type Result struct {
 	Observations []model.Sample `json:"-"`
 	Warnings     []string       `json:"warnings"`
 	FromCache    bool           `json:"from_cache"`
+	Fallback     bool           `json:"fallback,omitempty"`
 	Failed       bool           `json:"failed"`
 }
 
@@ -64,12 +65,18 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 			out.Sample = attempt(r.CodexLocal)
 		}
 	} else {
-		local := attempt(r.ClaudeLocal)
-		api := attempt(r.ClaudeAPI)
-		out.Sample = local
-		if local == nil || local.Stale || len(local.Windows) == 0 {
-			if api != nil {
-				out.Sample = api
+		out.Sample = attempt(r.ClaudeAPI)
+		if out.Sample == nil || len(out.Sample.Windows) == 0 {
+			reason := "claude-api: source not configured"
+			if out.Sample != nil {
+				reason = "claude-api: usage windows not reported"
+			} else if len(out.Warnings) > 0 {
+				reason = out.Warnings[len(out.Warnings)-1]
+			}
+			out.Sample = attempt(r.ClaudeLocal)
+			if out.Sample != nil && len(out.Sample.Windows) > 0 {
+				out.Fallback = true
+				out.Warnings = append(out.Warnings, "claude-hud fallback: "+reason)
 			}
 		}
 	}
