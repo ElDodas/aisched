@@ -125,8 +125,10 @@ make uninstall-agents     # desactivarlos
 make install-app          # app de barra de menús en ~/Applications, al iniciar sesión
 ```
 
-La app de escritorio (`desktop/macos`, ADR-005) es un `.app` nativo de unos 200 KB: icono
-en la barra de menús con la instrucción de cada cuenta y una ventana con la misma web.
+La app de escritorio (`desktop/macos`, ADR-005) se llama **Planificador Cuotas IA** y es un
+`.app` nativo de unos 200 KB: icono en la barra de menús con la instrucción de cada cuenta
+y una ventana con la misma web. `aisched` sigue siendo el nombre del binario y del
+repositorio.
 Si `aisched serve` no responde, lo arranca ella. Solo requiere las Command Line Tools.
 
 Requiere `~/.config/aisched/config.toml` con `allow_codex_api = true` y

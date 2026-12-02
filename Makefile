@@ -42,16 +42,17 @@ uninstall-agents:
 	done
 
 .PHONY: app icon install-app
-APP := build/aisched.app
+APPNAME := Planificador Cuotas IA
+APP := build/$(APPNAME).app
 
 # App nativa de barra de menús (Swift, sin dependencias externas). ADR-005.
 app: icon
-	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp desktop/macos/Info.plist $(APP)/Contents/Info.plist
-	cp build/aisched.icns $(APP)/Contents/Resources/aisched.icns
+	mkdir -p "$(APP)/Contents/MacOS" "$(APP)/Contents/Resources"
+	cp desktop/macos/Info.plist "$(APP)/Contents/Info.plist"
+	cp build/aisched.icns "$(APP)/Contents/Resources/aisched.icns"
 	swiftc -O -swift-version 5 -framework AppKit -framework SwiftUI -framework WebKit \
-		desktop/macos/main.swift -o $(APP)/Contents/MacOS/aisched-app
-	codesign --force --sign - $(APP)
+		desktop/macos/main.swift -o "$(APP)/Contents/MacOS/aisched-app"
+	codesign --force --sign - "$(APP)"
 
 # Icono de la aplicación, generado en la compilación.
 icon:
@@ -63,8 +64,10 @@ icon:
 # Instala la app en ~/Applications y la abre al iniciar sesión.
 install-app: install app
 	mkdir -p $(HOME)/Applications $(AGENTS) $(DISABLED)
-	if [ -d $(HOME)/Applications/aisched.app ]; then mv $(HOME)/Applications/aisched.app $(DISABLED)/aisched.app.old-$$(date +%s); fi
-	cp -R $(APP) $(HOME)/Applications/aisched.app
+	for old in "$(HOME)/Applications/aisched.app" "$(HOME)/Applications/$(APPNAME).app"; do \
+		if [ -d "$$old" ]; then mv "$$old" "$(DISABLED)/$$(basename "$$old").old-$$(date +%s)"; fi; \
+	done
+	cp -R "$(APP)" "$(HOME)/Applications/$(APPNAME).app"
 	sed 's|__HOME__|$(HOME)|g' deploy/launchd/local.aisched.app.plist > $(AGENTS)/local.aisched.app.plist
 	launchctl bootout gui/$$(id -u)/local.aisched.app 2>/dev/null || true
 	launchctl bootstrap gui/$$(id -u) $(AGENTS)/local.aisched.app.plist

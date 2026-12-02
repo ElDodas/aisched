@@ -8,6 +8,7 @@ import WebKit
 let baseURL = URL(string: "http://127.0.0.1:8742/")!
 let planURL = URL(string: "http://127.0.0.1:8742/api/plan")!
 let refreshEvery: TimeInterval = 60
+let appName = "Planificador Cuotas IA"
 
 // MARK: - Datos de /api/plan
 
@@ -132,8 +133,8 @@ enum Severity {
 
     static func symbol(_ s: String?) -> String {
         switch s {
-        case "urgente": return "exclamationmark.triangle.fill"
-        case "accion": return "bolt.fill"
+        case "urgente": return "exclamationmark.circle.fill"
+        case "accion": return "bolt.circle.fill"
         case "espera": return "clock.fill"
         default: return "checkmark.circle.fill"
         }
@@ -197,22 +198,24 @@ struct PanelView: View {
             if let err = model.error, model.accounts.isEmpty {
                 errorBox(err)
             } else {
-                ForEach(Array(model.accounts.enumerated()), id: \.element.id) { i, ap in
-                    if i > 0 { Divider().padding(.horizontal, 14) }
-                    AccountCard(plan: ap, now: model.tick)
+                VStack(spacing: 10) {
+                    ForEach(model.accounts) { ap in
+                        AccountCard(plan: ap, now: model.tick)
+                    }
                 }
+                .padding(.horizontal, 12).padding(.vertical, 12)
             }
             Divider()
             footer
         }
-        .frame(width: 380)
+        .frame(width: 400)
     }
 
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "gauge.with.dots.needle.67percent")
                 .foregroundStyle(Severity.color(model.topSeverity))
-            Text("aisched").font(.system(size: 13, weight: .semibold))
+            Text(appName).font(.system(size: 13, weight: .semibold))
             Spacer()
             if model.loading {
                 ProgressView().controlSize(.small)
@@ -226,7 +229,7 @@ struct PanelView: View {
 
     private func errorBox(_ err: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("aisched no responde", systemImage: "exclamationmark.triangle.fill")
+            Label("El planificador no responde", systemImage: "exclamationmark.circle.fill")
                 .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(nsColor: .systemRed))
             Text(err).font(.system(size: 11)).foregroundStyle(.secondary)
             Text("Reintentando. Si persiste: make install-agents")
@@ -306,11 +309,7 @@ struct AccountCard: View {
                     Text("Hoy").font(.system(size: 11, weight: .medium))
                     Text("\(Fmt.pts(t.done ?? 0)) de \(Fmt.pts(t.target)) puntos")
                         .font(.system(size: 11)).foregroundStyle(.secondary)
-                    if let w = week, w.lost >= 1 {
-                        Text("· se pierden \(Fmt.pts(w.lost))")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color(nsColor: .systemRed))
-                    }
+                    Spacer(minLength: 0)
                 }
             }
 
@@ -329,7 +328,11 @@ struct AccountCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(12)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6),
+                    in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
     }
 
     private var title: String {
@@ -356,31 +359,36 @@ struct AccountCard: View {
 // WeekBar: gastado, alcanzable y lo que se va a perder.
 struct WeekBar: View {
     let week: Week
+    private let lostColor = Color(nsColor: .systemOrange).opacity(0.45)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             GeometryReader { geo in
                 let w = geo.size.width
-                HStack(spacing: 1) {
-                    bar(.accentColor, width: w * week.used / 100)
-                    bar(Color.accentColor.opacity(0.35), width: w * max(0, week.reachable) / 100)
-                    bar(Color(nsColor: .systemRed).opacity(0.28), width: w * max(0, week.lost) / 100)
-                    Spacer(minLength: 0)
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.secondary.opacity(0.15))
+                    HStack(spacing: 1.5) {
+                        bar(.accentColor, width: w * week.used / 100)
+                        bar(Color.accentColor.opacity(0.3), width: w * max(0, week.reachable) / 100)
+                        bar(lostColor, width: w * max(0, week.lost) / 100)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
-            .frame(height: 6)
-            HStack(spacing: 8) {
+            .frame(height: 8)
+            HStack(spacing: 10) {
                 legend("gastado \(Fmt.pts(week.used)) %", .accentColor)
-                legend("alcanzable \(Fmt.pts(week.reachable))", Color.accentColor.opacity(0.35))
+                legend("alcanzable \(Fmt.pts(week.reachable)) %", Color.accentColor.opacity(0.3))
                 if week.lost >= 1 {
-                    legend("perdido \(Fmt.pts(week.lost))", Color(nsColor: .systemRed).opacity(0.5))
+                    legend("se pierde \(Fmt.pts(week.lost)) %", lostColor)
                 }
             }
+            .padding(.top, 1)
         }
     }
 
     private func bar(_ c: Color, width: Double) -> some View {
-        RoundedRectangle(cornerRadius: 3).fill(c).frame(width: max(0, width))
+        Capsule().fill(c).frame(width: max(0, width))
     }
 
     private func legend(_ text: String, _ c: Color) -> some View {
@@ -444,11 +452,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private func setIcon() {
         let name: String
         switch model.topSeverity {
-        case "urgente": name = "exclamationmark.triangle.fill"
+        case "urgente": name = "gauge.with.dots.needle.100percent"
         case "accion": name = "gauge.with.dots.needle.67percent"
         default: name = "gauge.with.dots.needle.33percent"
         }
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "aisched")
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: appName)
         img?.isTemplate = true
         statusItem.button?.image = img
         statusItem.button?.toolTip = model.accounts.compactMap { a in
@@ -474,7 +482,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             server = p
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.model.refresh() }
         } catch {
-            model.error = "No se pudo arrancar aisched serve: \(error.localizedDescription)"
+            model.error = "No se pudo arrancar el servidor: \(error.localizedDescription)"
         }
     }
 
@@ -488,7 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 860),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
-            w.title = "aisched — planificador"
+            w.title = appName
             w.contentView = web
             w.isReleasedWhenClosed = false
             w.delegate = self
@@ -512,7 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         webView.loadHTMLString("""
         <body style="font:15px -apple-system;padding:40px;color:#444">
-        <h2>aisched no responde</h2><p>\(error.localizedDescription)</p>
+        <h2>El planificador no responde</h2><p>\(error.localizedDescription)</p>
         <p>Se reintenta en unos segundos. Si persiste: <code>make install-agents</code>.</p></body>
         """, baseURL: nil)
         startServerIfNeeded()

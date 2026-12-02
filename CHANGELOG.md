@@ -15,6 +15,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 - La ventana del planificador aparece en el Dock y en el conmutador de aplicaciones
   mientras está abierta; al cerrarla la app vuelve a ser solo barra de menús.
 - Icono propio de la aplicación, generado en la compilación (`make icon`).
+- La aplicación y la web se llaman **Planificador Cuotas IA** de cara al usuario; `aisched`
+  queda como nombre del binario, del repositorio y de los agentes de `launchd`.
+- Sin triángulos de aviso: los estados usan iconos circulares y lo que se pierde se marca
+  en ámbar, no en rojo.
 
 - **ADR-005**: envoltorio nativo en Swift en lugar de Tauri; no instala nada.
 - `desktop/macos/`: icono en la barra de menús con la instrucción de cada cuenta,

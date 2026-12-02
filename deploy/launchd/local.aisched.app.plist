@@ -5,7 +5,7 @@
 <dict>
   <key>Label</key><string>local.aisched.app</string>
   <key>ProgramArguments</key>
-  <array><string>/usr/bin/open</string><string>-a</string><string>__HOME__/Applications/aisched.app</string></array>
+  <array><string>/usr/bin/open</string><string>-a</string><string>__HOME__/Applications/Planificador Cuotas IA.app</string></array>
   <key>RunAtLoad</key><true/>
 </dict>
 </plist>
