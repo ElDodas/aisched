@@ -9,11 +9,11 @@ import (
 )
 
 type Cache interface {
-	Latest(context.Context, model.Provider) (model.Sample, error)
+	Latest(context.Context, string) (model.Sample, error)
 }
 
 type InventoryCache interface {
-	LatestInventory(context.Context, model.Provider) (model.Sample, error)
+	LatestInventory(context.Context, string) (model.Sample, error)
 }
 
 type Resolver struct {
@@ -35,7 +35,8 @@ type Result struct {
 	Failed       bool           `json:"failed"`
 }
 
-func (r Resolver) Resolve(ctx context.Context, p model.Provider) Result {
+func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
+	p := account.Provider
 	out := Result{Provider: p, Warnings: []string{}}
 	attempt := func(source Source) *model.Sample {
 		if source == nil {
@@ -46,7 +47,7 @@ func (r Resolver) Resolve(ctx context.Context, p model.Provider) Result {
 			out.Warnings = append(out.Warnings, e.Error())
 			return nil
 		}
-		if e = s.Validate(); e != nil || s.Provider != p {
+		if e = s.Validate(); e != nil || s.Provider != p || s.AccountID != account.ID {
 			out.Warnings = append(out.Warnings, "invalid source sample; refresh or update the collector")
 			return nil
 		}
@@ -79,8 +80,8 @@ func (r Resolver) Resolve(ctx context.Context, p model.Provider) Result {
 	if out.Sample == nil {
 		out.Failed = true
 		if r.Cache != nil {
-			s, e := r.Cache.Latest(ctx, p)
-			if e == nil {
+			s, e := r.Cache.Latest(ctx, account.ID)
+			if e == nil && s.Provider == p && s.AccountID == account.ID {
 				out.Sample = &s
 				out.FromCache = true
 				out.Sample.Stale = true
@@ -101,7 +102,7 @@ func (r Resolver) Resolve(ctx context.Context, p model.Provider) Result {
 	// La antigüedad es la captura original, también cuando se restaura desde SQLite.
 	if out.Inventory == nil {
 		if cache, ok := r.Cache.(InventoryCache); ok {
-			if s, e := cache.LatestInventory(ctx, p); e == nil {
+			if s, e := cache.LatestInventory(ctx, account.ID); e == nil && s.Provider == p && s.AccountID == account.ID {
 				copy := cachedInventory(s)
 				out.Inventory = &copy
 			}

@@ -4,8 +4,7 @@ Capa independiente de gestión de recursos para suscripciones de **Codex** y
 **Claude Code**: lee las cuotas reales, acumula histórico, simula ventanas y reinicios, y
 recomienda cuándo trabajar con cada proveedor para aprovechar al máximo lo contratado.
 
-> **Estado: implementación inicial de Fase 1, en revisión.** Build, tests, vet y cobertura
-> pendientes: el entorno de implementación no dispone de Go ni de red para instalarlo.
+> La Fase 1 incluye monitorización multicuenta y migración del histórico de SQLite.
 
 ---
 
@@ -116,7 +115,6 @@ No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 ## Instalación
 
 Requiere Go 1.23+ y acceso al proxy de módulos para resolver las dependencias.
-La implementación aún no ha sido compilada en el entorno de trabajo.
 
 ```sh
 go mod tidy
@@ -127,15 +125,13 @@ CGO_ENABLED=0 go build -o bin/aisched ./cmd/aisched
 ./bin/aisched --help
 ```
 
-`go.mod` fija las dos dependencias directas del MVP: Cobra y SQLite sin CGO.
-`go mod tidy` debe generar `go.sum`; su generación queda pendiente por la restricción
-de red del entorno. `make check` ejecuta build, tests con cobertura y vet. Antes de
-cerrar F1-8 se debe comprobar cobertura **superior al 80 %** en los dos paquetes
-`internal/collect` e `internal/engine`.
+`go.mod` fija las dependencias directas Cobra y SQLite sin CGO. `make check`
+ejecuta build, tests con cobertura y vet.
 
 ```sh
 ./bin/aisched status
 ./bin/aisched status --format json
+./bin/aisched status --account personal-claude
 ./bin/aisched collect
 ./bin/aisched collect --since 2026-11-25T00:00:00Z --format json
 ```
@@ -148,8 +144,9 @@ como desconocido, nunca como cero.
 
 La configuración se lee de `$XDG_CONFIG_HOME/aisched/config.toml` (por defecto
 `~/.config/aisched/config.toml`). Véase [`config.example.toml`](config.example.toml).
-Se admite el subconjunto de claves escalares del ejemplo, con cadenas entre comillas,
-comentarios en líneas separadas y sin secciones ni expansión de `~`.
+Se admiten las claves globales y las tablas `[[account]]` del ejemplo, con cadenas
+entre comillas, listas de cadenas en una línea y comentarios en líneas separadas.
+Escribe las claves globales antes de la primera cuenta.
 
 | Variable | Qué sobreescribe |
 |---|---|
@@ -176,11 +173,35 @@ como observación separada, con fuente y fecha propias. Un inventario histórico
 marca obsoleto; en Claude no se restaura un recuento actual desde caché. Los campos
 no reportados sobre modelos siguen siendo desconocidos.
 
-La lectura rápida de rollouts consulta los días en orden inverso y se detiene en el
-primer día con eventos válidos. **Supuesto de esta optimización:** la muestra más
-reciente está en el día más reciente con eventos. Para sesiones antiguas que sigan
-recibiendo eventos, `collect --since` inspecciona todos los días y filtra por la fecha
-de cada evento. La búsqueda rápida de última muestra en ese caso queda por revisar.
+### Cuentas y reserva semanal
+
+Sin tablas `[[account]]` se usan `personal-codex` y `personal-claude`, con las rutas
+globales existentes. Al declarar cuentas, la lista explícita sustituye a la implícita.
+En las rutas por cuenta, `~/` se expande al directorio personal y las rutas relativas se
+resuelven desde el directorio de trabajo. Cada Claude usa su propio `snapshot` y el servicio
+del Keychain derivado de `config_dir`. Para Codex, `config_dir` contiene `auth.json` y
+`sessions`; si se omite, se usan las rutas globales. La migración de SQLite asigna el
+histórico anterior a las dos cuentas personales según el proveedor.
+
+`status` identifica la cuenta y la política en texto y JSON. En JSON, cada elemento de
+`providers` contiene su objeto `account`. En cuentas `mixed`, `reserved_points` fija
+la reserva semanal en puntos de porcentaje. El excedente es lo que queda del cupo
+semanal tras restar el consumo y la reserva, con un mínimo de cero. Sin reserva
+configurada se indica configuración incompleta. Sin una lectura semanal vigente,
+el excedente disponible queda desconocido.
+
+Cuando un snapshot incluye un campo `project`, se guarda en la muestra. Los rollouts
+de Codex pueden atribuirse por su directorio de trabajo, comparado con las rutas
+absolutas o con `~/` de `projects`. Si coinciden varias rutas, se usa la más específica.
+Las lecturas de API son de toda la cuenta y carecen de atribución por proyecto.
+
+### Lectura de rollouts
+
+La búsqueda rápida ordena por fecha de modificación los rollouts de los siete días
+que terminan en la fecha del directorio de sesión más reciente. Si no encuentra
+muestras, retrocede día a día hasta hallar una. Una sesión activa iniciada antes
+de ese intervalo puede quedar fuera de la búsqueda rápida. Para importarla, usa
+`collect --since`, que filtra por la fecha de cada evento en todo el histórico.
 
 La salvaguarda semanal retiene una caída a ≤1 % cuando baja más de un punto antes del
 reinicio natural. Se publica tras otra captura posterior con consumo no decreciente

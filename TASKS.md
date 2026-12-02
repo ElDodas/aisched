@@ -59,9 +59,10 @@ de `internal/engine` 100 % e `internal/collect` 96,7 %; los nueve escenarios de 
 binario sin CGO. Ejecutado contra las dos cuentas reales con resultado correcto: ventanas,
 fuentes, antigüedades e inventario de reinicios de ambos proveedores.
 
-Pendiente menor, recogido en F1-11: la búsqueda rápida de F1-4 se detiene en el directorio
-de día más reciente con muestras, y una sesión de Codex iniciada un día anterior que siga
-recibiendo eventos podría tener datos más nuevos. Solo afecta a la fuente de respaldo.
+**F1-9 a F1-11 implementadas y verificadas (2026-12-02).** Validación con Go 1.27.4,
+pruebas locales de aislamiento y migración de SQLite v2 a v3 con una copia reconstruida
+a partir de las filas de la instalación. La búsqueda rápida compara siete días de
+directorios; `collect --since` permite importar eventos de sesiones anteriores.
 
 ### F1-1 · Esqueleto del proyecto · hecha · Codex
 
@@ -214,7 +215,7 @@ Batería con reloj inyectado que cubra:
 **Aceptación**: un test por escenario, con aserciones sobre el estado publicado y no sobre
 detalles internos. Cobertura de `internal/engine` e `internal/collect` por encima del 80 %.
 
-### F1-9 · Modelo de cuentas · depende de F1-8 · lista · Codex
+### F1-9 · Modelo de cuentas · depende de F1-8 · hecha · Codex
 
 Diseño en `ARCHITECTURE.md` §10. **`Account` pasa a ser la entidad de primer nivel**: un
 proveedor ya no tiene una cuota, tiene N cuentas, cada una con sus ventanas, su inventario de
@@ -255,7 +256,7 @@ mismo proveedor nunca se mezclan; la instalación actual sin `[[account]]` sigue
 mismo `status` que antes.
 **Seguridad**: igual que F1-3 y F1-5. Ningún token en salidas, logs ni errores.
 
-### F1-10 · Política mixta y atribución · depende de F1-9 · lista · Codex
+### F1-10 · Política mixta y atribución · depende de F1-9 · hecha · Codex
 
 Para la cuenta `cliente-1`, política `mixed` con dos bolsas dentro de la misma cuenta:
 
@@ -275,7 +276,7 @@ de la Fase 2. Hay que dejar preparado:
 lo indica como configuración incompleta en lugar de asumir cero; la reserva nunca se
 presenta como capacidad perdida.
 
-### F1-11 · Búsqueda rápida de rollouts por fecha de modificación · depende de F1-4 · lista · Codex
+### F1-11 · Búsqueda rápida de rollouts por fecha de modificación · depende de F1-4 · hecha · Codex
 
 La búsqueda rápida de `codex_rollout.go` se detiene en el directorio de día más reciente con
 muestras. Una sesión iniciada un día anterior que siga recibiendo eventos puede tener datos

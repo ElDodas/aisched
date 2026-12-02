@@ -7,6 +7,17 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Implementación F1-9 a F1-11 — 2026-12-02
+
+- Configuración multicuenta y filtro `status --account`; el histórico, la caché y
+  la confirmación de reinicios se identifican por cuenta.
+- Migración SQLite v3 con asignación del histórico previo a las cuentas personales.
+  Rutas independientes por cuenta y servicio del Keychain de Claude derivado en NFC.
+- Reserva semanal y excedente para cuentas mixtas, con procedencia de la lectura.
+  Atribución de proyecto cuando el snapshot o los metadatos de sesión la permiten.
+- Selección rápida de rollouts recientes por modificación, con importación
+  histórica completa mediante `collect --since`.
+
 ### Implementación F1-1 a F1-8 — 2026-12-02 (en revisión)
 
 - Módulo Go `github.com/eldodas/aisched`, CLI Cobra `status`/`collect`, rutas XDG,

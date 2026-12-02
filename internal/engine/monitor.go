@@ -10,13 +10,19 @@ import (
 
 type Monitor struct {
 	Now     func() time.Time
-	state   map[model.Provider]model.Sample
-	pending map[string]model.Window
-	known   map[string]model.Window
+	state   map[string]model.Sample
+	pending map[windowKey]model.Window
+	known   map[windowKey]model.Window
+}
+
+type windowKey struct {
+	accountID string
+	kind      model.WindowKind
+	scope     string
 }
 
 func NewMonitor(now func() time.Time) *Monitor {
-	return &Monitor{Now: now, state: map[model.Provider]model.Sample{}, pending: map[string]model.Window{}, known: map[string]model.Window{}}
+	return &Monitor{Now: now, state: map[string]model.Sample{}, pending: map[windowKey]model.Window{}, known: map[windowKey]model.Window{}}
 }
 
 // Referencia conceptual: salvaguarda documentada en CodexBar (MIT), RESEARCH.md §3.
@@ -27,13 +33,12 @@ func NewMonitor(now func() time.Time) *Monitor {
 func (m *Monitor) Observe(s model.Sample) model.Sample {
 	s = s.Clone()
 	s.PendingWeeklyReset = false
-	old, exists := m.state[s.Provider]
+	old, exists := m.state[s.AccountID]
 	if exists && s.CapturedAt.Before(old.CapturedAt) {
 		return old.Clone()
 	}
 	for i, w := range s.Windows {
-		key := string(w.Kind) + ":" + w.Scope
-		pendingKey := string(s.Provider) + ":" + key
+		pendingKey := windowKey{s.AccountID, w.Kind, w.Scope}
 		p, ok := m.known[pendingKey]
 		if !ok || w.Kind == model.Session {
 			m.known[pendingKey] = w
@@ -57,14 +62,14 @@ func (m *Monitor) Observe(s model.Sample) model.Sample {
 		delete(m.pending, pendingKey)
 		m.known[pendingKey] = w
 	}
-	m.state[s.Provider] = s.Clone()
+	m.state[s.AccountID] = s.Clone()
 	return s
 }
 
 // View marca la antigüedad sin proyectar consumo ni reinicios no observados.
 
-func (m *Monitor) View(p model.Provider, freshness time.Duration) (model.Sample, bool) {
-	s, ok := m.state[p]
+func (m *Monitor) View(accountID string, freshness time.Duration) (model.Sample, bool) {
+	s, ok := m.state[accountID]
 	if !ok {
 		return model.Sample{}, false
 	}

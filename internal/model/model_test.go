@@ -46,6 +46,7 @@ func TestWindowResetInvariant(t *testing.T) {
 func TestSampleInvariants(t *testing.T) {
 	now := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
 	base := Sample{Provider: Codex, Source: "fixture", Confidence: Confirmed, CapturedAt: now, Windows: []Window{NewWindow(Session, "all", 2, 5*time.Hour, now.Add(time.Hour), true)}}
+	base.SetAccount(PersonalCodex)
 	tests := []struct {
 		name   string
 		change func(*Sample)

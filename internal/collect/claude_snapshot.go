@@ -10,6 +10,7 @@ import (
 
 type ClaudeSnapshot struct {
 	Now       Clock
+	AccountID string
 	Path      string
 	Freshness time.Duration
 }
@@ -30,12 +31,14 @@ func (c ClaudeSnapshot) Collect(ctx context.Context) (model.Sample, error) {
 	if e != nil {
 		return model.Sample{}, unavailable("claude-hud", "snapshot unavailable", "enable claude-hud display.externalUsageWritePath and open a Claude session")
 	}
-	return ParseClaudeSnapshot(b, c.Now(), c.Freshness)
+	s, err := ParseClaudeSnapshot(b, c.Now(), c.Freshness)
+	return bindAccount(s, err, c.AccountID)
 }
 
 func ParseClaudeSnapshot(b []byte, now time.Time, freshness time.Duration) (model.Sample, error) {
 	s := model.Sample{Provider: model.Claude, Source: "claude-hud", Confidence: model.Confirmed}
 	var v struct {
+		Project string         `json:"project"`
 		Updated flexTime       `json:"updated_at"`
 		Five    *claudeWindow  `json:"five_hour"`
 		Seven   *claudeWindow  `json:"seven_day"`
@@ -45,6 +48,7 @@ func ParseClaudeSnapshot(b []byte, now time.Time, freshness time.Duration) (mode
 		return model.Sample{}, unavailable(s.Source, "invalid snapshot or missing updated_at", "refresh claude-hud snapshot")
 	}
 	s.CapturedAt = v.Updated.Time.UTC()
+	s.Project = v.Project
 	if freshness == 0 {
 		freshness = 300000 * time.Millisecond
 	}

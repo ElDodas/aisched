@@ -16,6 +16,7 @@ var epoch = time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 
 func reading(at time.Time, session, weekly float64, sessionReset, weekReset time.Time) model.Sample {
 	s := model.Sample{Provider: model.Codex, Source: "fixture", CapturedAt: at, Confidence: model.Confirmed, Plan: "plus", Windows: []model.Window{model.NewWindow(model.Session, "all", session, 5*time.Hour, sessionReset, true), model.NewWindow(model.Weekly, "all", weekly, 7*24*time.Hour, weekReset, true)}}
+	s.SetAccount(model.PersonalCodex)
 	s.StampWindows()
 	return s
 }
@@ -152,7 +153,7 @@ func TestScenario8UnavailableStaleData(t *testing.T) {
 		return epoch.Add(48 * time.Hour)
 	})
 	m.Observe(initial())
-	state, ok := m.View(model.Codex, 5*time.Minute)
+	state, ok := m.View(model.PersonalCodex, 5*time.Minute)
 	if !ok || !state.Stale || !state.CapturedAt.Equal(epoch) || state.Windows[1].UsedPercent != 80 {
 		t.Fatal(state)
 	}
@@ -175,7 +176,7 @@ func TestMonitorIncompatibleAndOutOfOrder(t *testing.T) {
 	m := engine.NewMonitor(func() time.Time {
 		return epoch
 	})
-	if _, ok := m.View(model.Claude, time.Hour); ok {
+	if _, ok := m.View(model.PersonalClaude, time.Hour); ok {
 		t.Fatal("invented provider")
 	}
 	m.Observe(initial())
@@ -195,7 +196,7 @@ func TestMonitorIncompatibleAndOutOfOrder(t *testing.T) {
 		t.Fatal("old sample replaced published state")
 	}
 	old.Windows[0].UsedPercent = 99
-	v, _ := m.View(model.Codex, time.Hour)
+	v, _ := m.View(model.PersonalCodex, time.Hour)
 	if v.Windows[0].UsedPercent == 99 {
 		t.Fatal("state alias")
 	}
@@ -216,5 +217,26 @@ func TestMissingWeeklyWindowDoesNotEraseResetGuard(t *testing.T) {
 	next := reading(epoch.Add(2*time.Minute), 1, 0, epoch.Add(time.Hour), epoch.Add(7*24*time.Hour))
 	if got := m.Observe(next); got.Windows[1].UsedPercent != 80 || !got.PendingWeeklyReset {
 		t.Fatal("reset guard lost across a missing window")
+	}
+}
+
+func TestMonitorKeepsSameProviderAccountsSeparate(t *testing.T) {
+	at := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	m := engine.NewMonitor(func() time.Time { return at })
+	first := model.Sample{Provider: model.Codex, CapturedAt: at}
+	first.Windows = []model.Window{model.NewWindow(model.Weekly, "all", 85, 7*24*time.Hour, at.Add(time.Hour), true)}
+	first.SetAccount(model.PersonalCodex)
+	first.StampWindows()
+	m.Observe(first)
+
+	second := first.Clone()
+	second.SetAccount("client")
+	second.CapturedAt = at.Add(time.Minute)
+	second.Windows[0].UsedPercent = 0
+	second.StampWindows()
+	published := m.Observe(second)
+	own, ok := m.View(model.PersonalCodex, time.Hour)
+	if !ok || own.Windows[0].UsedPercent != 85 || published.PendingWeeklyReset || published.Windows[0].UsedPercent != 0 {
+		t.Fatalf("accounts share reset state: %+v, %+v", own, published)
 	}
 }

@@ -84,6 +84,7 @@ func (t *flexTime) UnmarshalJSON(b []byte) error {
 }
 
 func finish(s model.Sample) (model.Sample, error) {
+	s.SetAccount(model.DefaultAccountID(s.Provider))
 	s.StampWindows()
 	if err := s.Validate(); err != nil {
 		return model.Sample{}, unavailable(s.Source, "invalid provider data", "update aisched or inspect the source schema")
@@ -187,4 +188,19 @@ func collectionContext(ctx context.Context, timeout time.Duration) (context.Cont
 
 func (e *AuthError) Unwrap() error {
 	return &SourceUnavailable{Source: e.Source, Reason: "authentication unavailable", Remedy: "sign in with the provider CLI"}
+}
+
+func bindAccount(sample model.Sample, err error, accountID string) (model.Sample, error) {
+	if err == nil && accountID != "" {
+		sample.SetAccount(accountID)
+	}
+	return sample, err
+}
+
+// loginCommand acota la variable a la invocación indicada y cita la ruta para el shell.
+func loginCommand(variable, dir, command string) string {
+	if dir == "" {
+		return "env -u " + variable + " " + command
+	}
+	return variable + "='" + strings.ReplaceAll(dir, "'", `'\''`) + "' " + command
 }

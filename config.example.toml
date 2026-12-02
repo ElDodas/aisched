@@ -8,3 +8,33 @@ freshness = "5m"
 # claude_snapshot = "/ruta/a/claude-usage.json"
 # codex_auth = "/ruta/a/auth.json"
 # codex_sessions = "/ruta/a/sessions"
+
+# Al añadir tablas, declara todas las cuentas que quieras consultar.
+# Las rutas de cada cuenta admiten ~/.
+#
+# [[account]]
+# id = "personal-codex"
+# provider = "codex"
+# owner = "self"
+# plan = "plus"
+# policy = "maximize"
+# config_dir = "~/.codex"
+#
+# [[account]]
+# id = "personal-claude"
+# provider = "claude"
+# owner = "self"
+# plan = "pro"
+# policy = "maximize"
+# snapshot = "~/.local/share/aisched/claude-usage.json"
+#
+# [[account]]
+# id = "cliente-1"
+# provider = "claude"
+# owner = "cliente:1"
+# plan = "team"
+# policy = "mixed"
+# config_dir = "~/.claude-cliente"
+# snapshot = "~/.local/share/aisched/claude-cliente-usage.json"
+# reserved_points = 35
+# projects = ["~/ruta/al/proyecto"]

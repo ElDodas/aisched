@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -13,12 +14,14 @@ import (
 )
 
 type CodexAPI struct {
-	Now      Clock
-	Enabled  bool
-	AuthPath string
-	Client   *http.Client
-	Timeout  time.Duration
-	Version  func(context.Context) (string, error)
+	Now       Clock
+	AccountID string
+	ConfigDir string
+	Enabled   bool
+	AuthPath  string
+	Client    *http.Client
+	Timeout   time.Duration
+	Version   func(context.Context) (string, error)
 }
 
 type codexAuth struct {
@@ -63,17 +66,25 @@ func codexPlan(token string) string {
 
 func (c CodexAPI) Collect(ctx context.Context) (model.Sample, error) {
 	if !c.Enabled {
-		return model.Sample{}, unavailable("codex-api", "internal API disabled", "set AISCHED_ALLOW_CODEX_API=true, or allow_codex_api = true in config")
+		remedy := "set AISCHED_ALLOW_CODEX_API=true or allow_codex_api = true in config"
+		if c.ConfigDir != "" {
+			remedy += "; to sign in to this account, run " + loginCommand("CODEX_HOME", c.ConfigDir, "codex login")
+		}
+		return model.Sample{}, unavailable("codex-api", "internal API disabled", remedy)
 	}
 	ctx, cancel := collectionContext(ctx, c.Timeout)
 	defer cancel()
-	b, err := os.ReadFile(c.AuthPath)
+	authPath := c.AuthPath
+	if c.ConfigDir != "" {
+		authPath = filepath.Join(c.ConfigDir, "auth.json")
+	}
+	b, err := os.ReadFile(authPath)
 	if err != nil {
-		return model.Sample{}, unavailable("codex-api", "OAuth credentials unavailable", "run codex login")
+		return model.Sample{}, unavailable("codex-api", "OAuth credentials unavailable", "run "+loginCommand("CODEX_HOME", c.ConfigDir, "codex login"))
 	}
 	var a codexAuth
 	if decode(b, &a) != nil || a.Tokens.AccessToken == "" || a.Tokens.AccountID == "" {
-		return model.Sample{}, unavailable("codex-api", "OAuth credentials invalid", "run codex login")
+		return model.Sample{}, unavailable("codex-api", "OAuth credentials invalid", "run "+loginCommand("CODEX_HOME", c.ConfigDir, "codex login"))
 	}
 	version := c.Version
 	if version == nil {
@@ -102,7 +113,7 @@ func (c CodexAPI) Collect(ctx context.Context) (model.Sample, error) {
 	if err == nil && s.Plan == "" {
 		s.Plan = codexPlan(a.Tokens.IDToken)
 	}
-	return s, err
+	return bindAccount(s, err, c.AccountID)
 }
 
 type codexWindow struct {

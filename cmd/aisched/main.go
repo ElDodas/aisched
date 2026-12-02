@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/eldodas/aisched/internal/collect"
@@ -28,7 +30,7 @@ func newCommand(now func() time.Time) *cobra.Command {
 	var format string
 	root.PersistentFlags().StringVar(&format, "format", "text", "Formato: text o json")
 	for _, name := range []string{"status", "collect"} {
-		var since string
+		var since, accountID string
 		cmd := &cobra.Command{Use: name, Short: map[string]string{"status": "Mostrar cuotas e inventario con procedencia", "collect": "Acumular muestras de forma idempotente (cron)"}[name], Args: cobra.NoArgs}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
 			if format != "text" && format != "json" {
@@ -46,7 +48,10 @@ func newCommand(now func() time.Time) *cobra.Command {
 			if e != nil {
 				return e
 			}
-			return run(cmd.Context(), cmd.OutOrStdout(), c, now, cmd.Name(), format, start)
+			return run(cmd.Context(), cmd.OutOrStdout(), c, now, format, start, accountID)
+		}
+		if name == "status" {
+			cmd.Flags().StringVar(&accountID, "account", "", "Mostrar solo esta cuenta")
 		}
 		if name == "collect" {
 			cmd.Flags().StringVar(&since, "since", "", "Importar rollouts desde una fecha RFC3339")
@@ -64,37 +69,78 @@ type statusReport struct {
 
 type providerReport struct {
 	collect.Result
-	AgeSeconds          *float64 `json:"age_seconds"`
-	InventoryAgeSeconds *float64 `json:"inventory_age_seconds"`
+	Account             model.Account `json:"account"`
+	Budget              *weeklyBudget `json:"weekly_budget,omitempty"`
+	AgeSeconds          *float64      `json:"age_seconds"`
+	InventoryAgeSeconds *float64      `json:"inventory_age_seconds"`
 }
 
-func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, command, format string, since *time.Time) error {
+type weeklyBudget struct {
+	UsedPoints              *float64         `json:"used_points"`
+	ReservedPoints          *float64         `json:"reserved_points"`
+	SurplusPoints           *float64         `json:"surplus_points"`
+	ConfigurationIncomplete bool             `json:"configuration_incomplete"`
+	Source                  string           `json:"source,omitempty"`
+	CapturedAt              *time.Time       `json:"captured_at,omitempty"`
+	Confidence              model.Confidence `json:"confidence"`
+	Stale                   bool             `json:"stale"`
+}
+
+func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format string, since *time.Time, accountID string) error {
+	accounts := c.EffectiveAccounts()
+	if accountID != "" {
+		var selected []model.Account
+		for _, account := range accounts {
+			if account.ID == accountID {
+				selected = append(selected, account)
+			}
+		}
+		if len(selected) == 0 {
+			return fmt.Errorf("unknown account %q; check config.toml", accountID)
+		}
+		accounts = selected
+	}
 	db, e := store.Open(c.DB)
 	if e != nil {
 		return e
 	}
 	defer db.Close()
-	local := collect.CodexRollout{Now: now, Root: c.Sessions, Freshness: c.Freshness}
-	resolver := collect.Resolver{Now: now, Cache: db, CodexAPI: collect.CodexAPI{Now: now, Enabled: c.AllowCodexAPI, AuthPath: c.Auth, Timeout: c.Timeout}, CodexLocal: local, ClaudeLocal: collect.ClaudeSnapshot{Now: now, Path: c.Snapshot, Freshness: c.Freshness}, ClaudeAPI: collect.ClaudeAPI{Now: now, Enabled: c.AllowClaudeAPI, Timeout: c.Timeout}}
 	report := statusReport{CapturedAt: now(), Providers: []providerReport{}}
 	failed := false
-	if since != nil {
-		history, e := local.Since(ctx, *since)
-		if e != nil {
-			return e
-		}
-		for _, s := range history {
-			added, e := db.Append(ctx, s)
-			if e != nil {
-				return e
+	for _, account := range accounts {
+		resolver := collect.Resolver{Now: now, Cache: db}
+		var importErr error
+		switch account.Provider {
+		case model.Codex:
+			sessions := c.Sessions
+			if account.ConfigDir != "" {
+				sessions = filepath.Join(account.ConfigDir, "sessions")
 			}
-			if added {
-				report.Inserted++
+			local := collect.CodexRollout{Now: now, Root: sessions, Freshness: c.Freshness, AccountID: account.ID, Projects: account.Projects}
+			resolver.CodexAPI = collect.CodexAPI{Now: now, Enabled: c.AllowCodexAPI, AuthPath: c.Auth, Timeout: c.Timeout, AccountID: account.ID, ConfigDir: account.ConfigDir}
+			resolver.CodexLocal = local
+			if since != nil {
+				var history []model.Sample
+				history, importErr = local.Since(ctx, *since)
+				for _, sample := range history {
+					added, err := db.Append(ctx, sample)
+					if err != nil {
+						return err
+					}
+					if added {
+						report.Inserted++
+					}
+				}
 			}
+		case model.Claude:
+			resolver.ClaudeLocal = collect.ClaudeSnapshot{Now: now, Path: account.Snapshot, Freshness: c.Freshness, AccountID: account.ID}
+			resolver.ClaudeAPI = collect.ClaudeAPI{Now: now, Enabled: c.AllowClaudeAPI, Timeout: c.Timeout, AccountID: account.ID, ConfigDir: account.ConfigDir}
 		}
-	}
-	for _, p := range []model.Provider{model.Codex, model.Claude} {
-		result := resolver.Resolve(ctx, p)
+		result := resolver.Resolve(ctx, account)
+		if importErr != nil {
+			result.Warnings = append(result.Warnings, importErr.Error())
+			result.Failed = true
+		}
 		for _, s := range result.Observations {
 			added, e := db.Append(ctx, s)
 			if e != nil {
@@ -105,7 +151,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 			}
 		}
 		if result.Sample != nil {
-			history, e := db.History(ctx, p, time.Time{})
+			history, e := db.History(ctx, account.ID, time.Time{})
 			if e != nil {
 				return e
 			}
@@ -123,7 +169,10 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 				result.Warnings = append(result.Warnings, "weekly reset awaiting a second compatible reading; previous weekly value retained with its original capture time")
 			}
 		}
-		pr := providerReport{Result: result}
+		pr := providerReport{Result: result, Account: account}
+		if account.Policy == model.Mixed {
+			pr.Budget = budgetFor(account, result.Sample)
+		}
 		if result.Sample != nil {
 			age := collect.Age(report.CapturedAt, result.Sample.CapturedAt).Seconds()
 			pr.AgeSeconds = &age
@@ -145,7 +194,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 		writeText(out, report)
 	}
 	if failed {
-		return fmt.Errorf("one or more providers unavailable; review source diagnostics")
+		return fmt.Errorf("one or more accounts unavailable; review source diagnostics")
 	}
 	return nil
 }
@@ -153,7 +202,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 func writeText(out io.Writer, report statusReport) {
 	fmt.Fprintf(out, "Muestras nuevas: %d\n", report.Inserted)
 	for _, p := range report.Providers {
-		fmt.Fprintf(out, "\n%s\n", p.Provider)
+		fmt.Fprintf(out, "\n%s (%s) · política=%s\n", p.Account.ID, p.Provider, p.Account.Policy)
 		if p.Sample != nil {
 			s := p.Sample
 			fmt.Fprintf(out, "  %s · %s · antigüedad %s · obsoleta=%t · plan=%s\n", s.Source, s.Confidence, collect.Age(report.CapturedAt, s.CapturedAt).Round(time.Second), s.Stale, unknown(s.Plan))
@@ -169,6 +218,16 @@ func writeText(out io.Writer, report statusReport) {
 		} else {
 			fmt.Fprintln(out, "  Cuota desconocida")
 		}
+		if b := p.Budget; b != nil {
+			fmt.Fprintf(out, " Consumo semanal: %s · reserva: %s · excedente disponible: %s", points(b.UsedPoints), points(b.ReservedPoints), points(b.SurplusPoints))
+			if b.ConfigurationIncomplete {
+				fmt.Fprint(out, " · configuración incompleta (falta reserved_points)")
+			}
+			if b.CapturedAt != nil {
+				fmt.Fprintf(out, " · fuente=%s · %s · antigüedad %s · obsoleta=%t", b.Source, b.Confidence, collect.Age(report.CapturedAt, *b.CapturedAt).Round(time.Second), b.Stale)
+			}
+			fmt.Fprintln(out)
+		}
 		if p.Inventory != nil {
 			inv := p.Inventory
 			fmt.Fprintf(out, "  Inventario: fuente=%s · %s · antigüedad=%s · obsoleta=%t · disponibles=%s · aplicables=%s\n", inv.Source, inv.Confidence, collect.Age(report.CapturedAt, inv.CapturedAt).Round(time.Second), inv.Stale, number(inv.AvailableCount), number(inv.ApplicableAvailableCount))
@@ -182,6 +241,35 @@ func writeText(out io.Writer, report statusReport) {
 			fmt.Fprintln(out, "  Aviso:", warning)
 		}
 	}
+}
+
+func budgetFor(account model.Account, sample *model.Sample) *weeklyBudget {
+	b := &weeklyBudget{ReservedPoints: account.ReservedPoints, ConfigurationIncomplete: account.ReservedPoints == nil, Confidence: model.Unknown}
+	if sample != nil {
+		for _, w := range sample.Windows {
+			if w.Kind != model.Weekly || w.Scope != "all" {
+				continue
+			}
+			b.UsedPoints = &w.UsedPercent
+			b.Source = w.Source
+			b.CapturedAt = &w.CapturedAt
+			b.Confidence = sample.Confidence
+			b.Stale = sample.Stale || sample.PendingWeeklyReset && w.CapturedAt.Before(sample.CapturedAt)
+			if account.ReservedPoints != nil && !b.Stale {
+				surplus := math.Max(0, 100-w.UsedPercent-*account.ReservedPoints)
+				b.SurplusPoints = &surplus
+			}
+			break
+		}
+	}
+	return b
+}
+
+func points(value *float64) string {
+	if value == nil {
+		return "desconocido"
+	}
+	return fmt.Sprintf("%.2f puntos", *value)
 }
 
 func unknown(s string) string {

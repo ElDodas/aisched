@@ -9,9 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/eldodas/aisched/internal/model"
 )
 
 type Config struct {
+	Accounts       []model.Account
 	DB             string
 	Snapshot       string
 	File           string
@@ -44,9 +47,17 @@ func Load() (Config, error) {
 	if e == nil {
 		defer f.Close()
 		sc := bufio.NewScanner(f)
+		var account *model.Account
+		var keys map[string]bool
 		for sc.Scan() {
 			line := strings.TrimSpace(sc.Text())
 			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			if line == "[[account]]" {
+				c.Accounts = append(c.Accounts, model.Account{})
+				account = &c.Accounts[len(c.Accounts)-1]
+				keys = make(map[string]bool)
 				continue
 			}
 			parts := strings.SplitN(line, "=", 2)
@@ -55,7 +66,15 @@ func Load() (Config, error) {
 			}
 			key := strings.TrimSpace(parts[0])
 			value := strings.TrimSpace(parts[1])
-			if err := c.set(key, value); err != nil {
+			if account != nil {
+				if keys[key] {
+					return c, fmt.Errorf("duplicate account configuration key %q", key)
+				}
+				keys[key] = true
+				if err := setAccount(account, key, value); err != nil {
+					return c, err
+				}
+			} else if err := c.set(key, value); err != nil {
 				return c, err
 			}
 		}
@@ -73,10 +92,11 @@ func Load() (Config, error) {
 			}
 		}
 	}
-	return c, nil
+	c.Accounts = c.EffectiveAccounts()
+	return c, c.prepareAccounts(home)
 }
 
-// Subconjunto deliberado de TOML: claves escalares documentadas, sin secciones.
+// Subconjunto deliberado de TOML: claves escalares globales documentadas.
 
 func (c *Config) set(key, value string) error {
 	bad := func() error {

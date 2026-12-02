@@ -70,6 +70,19 @@ func TestCodexAPIRequests(t *testing.T) {
 	if e != nil || calls != 2 || s.Source != "codex-api" {
 		t.Fatal(calls, e)
 	}
+	// La cuenta explícita lee su auth.json aunque haya una ruta global distinta.
+	if err := os.Rename(path, filepath.Join(filepath.Dir(path), "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	c.ConfigDir, c.AccountID = filepath.Dir(path), "work-codex"
+	accountSample, err := c.Collect(context.Background())
+	if err != nil || accountSample.AccountID != c.AccountID || accountSample.Validate() != nil {
+		t.Fatalf("account-local OAuth source: %v", err)
+	}
+	if err := os.Rename(filepath.Join(c.ConfigDir, "auth.json"), path); err != nil {
+		t.Fatal(err)
+	}
+	c.ConfigDir, c.AccountID = "", ""
 	usage = strings.ReplaceAll(usage, `"plan_type": "plus"`, `"plan_type": ""`)
 	s, e = c.Collect(context.Background())
 	if e != nil || s.Plan != "plus" {
@@ -343,16 +356,17 @@ func TestLocalFiles(t *testing.T) {
 	}
 }
 
-type cacheFunc func(context.Context, model.Provider) (model.Sample, error)
+type cacheFunc func(context.Context, string) (model.Sample, error)
 
-func (f cacheFunc) Latest(c context.Context, p model.Provider) (model.Sample, error) {
-	return f(c, p)
+func (f cacheFunc) Latest(c context.Context, id string) (model.Sample, error) {
+	return f(c, id)
 }
 
 func TestResolverPrioritiesAndFallback(t *testing.T) {
 	good := func(p model.Provider, source string, stale, inventory bool) Source {
 		return SourceFunc(func(context.Context) (model.Sample, error) {
 			s := model.Sample{Provider: p, Source: source, CapturedAt: frozen, Confidence: model.Confirmed, Stale: stale, InventoryKnown: inventory, Windows: []model.Window{model.NewWindow(model.Session, "all", 5, 5*time.Hour, frozen.Add(time.Hour), true)}}
+			s.SetAccount(model.DefaultAccountID(p))
 			s.StampWindows()
 			return s, nil
 		})
@@ -363,54 +377,54 @@ func TestResolverPrioritiesAndFallback(t *testing.T) {
 	r := Resolver{Now: func() time.Time {
 		return frozen
 	}, CodexAPI: good(model.Codex, "codex-api", false, true), CodexLocal: fail, ClaudeLocal: good(model.Claude, "claude-hud", false, false), ClaudeAPI: good(model.Claude, "claude-api", false, true)}
-	s := r.Resolve(context.Background(), model.Codex)
+	s := r.Resolve(context.Background(), model.Account{ID: model.PersonalCodex, Provider: model.Codex})
 	if s.Failed || s.Sample.Source != "codex-api" || len(s.Observations) != 1 {
 		t.Fatal(s)
 	}
 	r.CodexAPI = fail
 	r.CodexLocal = good(model.Codex, "codex-rollout", true, false)
-	s = r.Resolve(context.Background(), model.Codex)
+	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalCodex, Provider: model.Codex})
 	if s.Failed || s.Sample.Source != "codex-rollout" || len(s.Warnings) < 1 {
 		t.Fatal(s)
 	}
-	s = r.Resolve(context.Background(), model.Claude)
+	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
 	if s.Sample.Source != "claude-hud" || s.Inventory.Source != "claude-api" || len(s.Observations) != 2 {
 		t.Fatal(s)
 	}
 	r.ClaudeLocal = good(model.Claude, "claude-hud", true, false)
-	s = r.Resolve(context.Background(), model.Claude)
+	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
 	if s.Sample.Source != "claude-api" {
 		t.Fatal(s)
 	}
 	r.ClaudeLocal = fail
 	r.ClaudeAPI = fail
-	r.Cache = cacheFunc(func(context.Context, model.Provider) (model.Sample, error) {
+	r.Cache = cacheFunc(func(context.Context, string) (model.Sample, error) {
 		s, _ := good(model.Claude, "claude-api", false, true).Collect(context.Background())
 		return s, nil
 	})
-	s = r.Resolve(context.Background(), model.Claude)
+	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
 	if !s.Failed || !s.FromCache || !s.Sample.Stale || !s.Sample.CapturedAt.Equal(frozen) || s.Inventory.AvailableCount != nil {
 		t.Fatal(s)
 	}
-	r.Cache = cacheFunc(func(context.Context, model.Provider) (model.Sample, error) {
+	r.Cache = cacheFunc(func(context.Context, string) (model.Sample, error) {
 		return model.Sample{}, errors.New("empty")
 	})
-	s = r.Resolve(context.Background(), model.Claude)
+	s = r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
 	if !s.Failed || s.Sample != nil {
 		t.Fatal(s)
 	}
 	r = Resolver{}
-	if s = r.Resolve(context.Background(), model.Codex); !s.Failed {
+	if s = r.Resolve(context.Background(), model.Account{ID: model.PersonalCodex, Provider: model.Codex}); !s.Failed {
 		t.Fatal(s)
 	}
 	r.CodexAPI = SourceFunc(func(context.Context) (model.Sample, error) {
 		return model.Sample{}, nil
 	})
-	if s = r.Resolve(context.Background(), model.Codex); !s.Failed {
+	if s = r.Resolve(context.Background(), model.Account{ID: model.PersonalCodex, Provider: model.Codex}); !s.Failed {
 		t.Fatal(s)
 	}
 	r.CodexAPI = good(model.Claude, "wrong-provider", false, false)
-	if s = r.Resolve(context.Background(), model.Codex); !s.Failed {
+	if s = r.Resolve(context.Background(), model.Account{ID: model.PersonalCodex, Provider: model.Codex}); !s.Failed {
 		t.Fatal(s)
 	}
 	r.CodexAPI = SourceFunc(func(context.Context) (model.Sample, error) {
@@ -418,7 +432,7 @@ func TestResolverPrioritiesAndFallback(t *testing.T) {
 		s.Windows = nil
 		return s, nil
 	})
-	if s = r.Resolve(context.Background(), model.Codex); !s.Failed {
+	if s = r.Resolve(context.Background(), model.Account{ID: model.PersonalCodex, Provider: model.Codex}); !s.Failed {
 		t.Fatal(s)
 	}
 	if Age(frozen, frozen.Add(time.Hour)) != 0 || Age(frozen, frozen.Add(-time.Hour)) != time.Hour {

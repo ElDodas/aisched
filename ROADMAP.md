@@ -9,8 +9,8 @@ revisada.
 | Fase | Estado | Progreso |
 |---|---|---|
 | 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
-| 1 — Monitorización | **en curso** | F1-1 a F1-8 hechas y verificadas contra las cuentas reales; F1-9 a F1-11 (multicuenta) en Codex |
-| 2 — Motor de planificación | lista | cuatro tareas especificadas; arranca al cerrar F1-9 |
+| 1 — Monitorización | **en revisión** | F1-1 a F1-8 verificadas contra las cuentas reales; F1-9 a F1-11 implementadas y verificadas localmente |
+| 2 — Motor de planificación | lista | cuatro tareas especificadas; arranca al cerrar la revisión de la Fase 1 |
 | 3 — Calendario dinámico | no iniciada | — |
 | 4 — Gestión de tareas | no iniciada | — |
 | 5 — Aprendizaje del consumo | no iniciada | — |
@@ -41,7 +41,7 @@ antes que OR-Tools; ADR-003 Go.
 
 ---
 
-## Fase 1 — Monitorización · en curso
+## Fase 1 — Monitorización · en revisión
 
 **Objetivo**: conocer en cualquier momento el estado real de cuota y el inventario de
 reinicios de ambos proveedores, con procedencia y antigüedad explícitas, y acumular
@@ -49,7 +49,8 @@ histórico.
 
 **Entregables**: binario `aisched`; cuatro colectores (API de Codex, rollouts de Codex,
 snapshot de Claude, API de Claude); persistencia SQLite append-only; comandos `status` y
-`collect`; batería de nueve escenarios de consumo y reinicio.
+`collect`; batería de nueve escenarios de consumo y reinicio; configuración multicuenta,
+reserva semanal y migración del histórico.
 
 **Criterios de aceptación**: los nueve de `TASKS.md`. Los imprescindibles: dos fuentes por
 proveedor y una de ellas local; ventanas generales y por modelo diferenciadas; **ventanas

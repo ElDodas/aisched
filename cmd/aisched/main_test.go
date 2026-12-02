@@ -55,7 +55,7 @@ func TestLocalCLIIdempotencyAndFallback(t *testing.T) {
 	_ = os.WriteFile(c.Snapshot, b, 0600)
 	for i := 0; i < 2; i++ {
 		out := &bytes.Buffer{}
-		if e = run(context.Background(), out, c, clock, "collect", "json", nil); e != nil {
+		if e = run(context.Background(), out, c, clock, "json", nil, ""); e != nil {
 			t.Fatal(e)
 		}
 		var report statusReport
@@ -71,13 +71,13 @@ func TestLocalCLIIdempotencyAndFallback(t *testing.T) {
 		}
 	}
 	out := &bytes.Buffer{}
-	if e = run(context.Background(), out, c, clock, "status", "text", nil); e != nil || !strings.Contains(out.String(), "iniciada=true") || !strings.Contains(out.String(), "UTC") || !strings.Contains(out.String(), "obsoleta=true") {
+	if e = run(context.Background(), out, c, clock, "text", nil, ""); e != nil || !strings.Contains(out.String(), "iniciada=true") || !strings.Contains(out.String(), "UTC") || !strings.Contains(out.String(), "obsoleta=true") {
 		t.Fatal(out.String(), e)
 	}
 	_ = os.Remove(c.Snapshot)
 	_ = os.RemoveAll(c.Sessions)
 	out.Reset()
-	if e = run(context.Background(), out, c, clock, "status", "json", nil); e == nil {
+	if e = run(context.Background(), out, c, clock, "json", nil, ""); e == nil {
 		t.Fatal("all sources down must fail")
 	}
 	var report statusReport
@@ -100,6 +100,7 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	before := model.Sample{Provider: model.Claude, Source: "claude-hud", Confidence: model.Confirmed, CapturedAt: at, Windows: []model.Window{model.NewWindow(model.Weekly, "all", 80, 7*24*time.Hour, at.Add(24*time.Hour), true)}}
+	before.SetAccount(model.PersonalClaude)
 	before.StampWindows()
 	if _, e = s.Append(context.Background(), before); e != nil {
 		t.Fatal(e)
@@ -112,7 +113,7 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 		out := &bytes.Buffer{}
 		_ = run(context.Background(), out, c, func() time.Time {
 			return capture
-		}, "status", "json", nil)
+		}, "json", nil, "")
 		var report statusReport
 		if e = json.Unmarshal(out.Bytes(), &report); e != nil {
 			t.Fatal(e)
@@ -121,5 +122,97 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 		if i == 1 && used != 80 || i == 2 && used != 0 {
 			t.Fatal("guard failed across process runs", used)
 		}
+	}
+}
+
+func TestStatusAccountFilterAndMixedBudget(t *testing.T) {
+	at := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	now := func() time.Time { return at }
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	t.Setenv("AISCHED_CONFIG", path)
+	t.Setenv("AISCHED_DB", filepath.Join(dir, "aisched.db"))
+	t.Setenv("AISCHED_ALLOW_CLAUDE_API", "false")
+	t.Setenv("AISCHED_FRESHNESS", "5m")
+	body := `[[account]]
+id = "personal-claude"
+provider = "claude"
+policy = "maximize"
+snapshot = "` + filepath.Join(dir, "own.json") + `"
+
+[[account]]
+id = "client"
+provider = "claude"
+policy = "mixed"
+config_dir = "` + filepath.Join(dir, "claude-client") + `"
+snapshot = "` + filepath.Join(dir, "client.json") + `"
+reserved_points = 35
+
+[[account]]
+id = "missing"
+provider = "claude"
+policy = "mixed"
+config_dir = "` + filepath.Join(dir, "claude-missing") + `"
+`
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, weekly := range map[string]int{"own": 70, "client": 25} {
+		snapshot := map[string]any{
+			"updated_at": at,
+			"seven_day":  map[string]any{"used_percentage": weekly, "resets_at": at.Add(time.Hour)},
+			"project":    name + "-project",
+		}
+		payload, err := json.Marshal(snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name+".json"), payload, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	execute := func(args ...string) (statusReport, string, error) {
+		t.Helper()
+		var out bytes.Buffer
+		cmd := newCommand(now)
+		cmd.SetOut(&out)
+		cmd.SetArgs(append([]string{"status", "--format", "json"}, args...))
+		err := cmd.Execute()
+		var report statusReport
+		if out.Len() > 0 {
+			if decodeErr := json.Unmarshal(out.Bytes(), &report); decodeErr != nil {
+				t.Fatal(decodeErr)
+			}
+		}
+		return report, out.String(), err
+	}
+	all, raw, err := execute()
+	if err == nil || len(all.Providers) != 3 || all.Inserted != 2 {
+		t.Fatalf("partial failure should still report healthy accounts: %s (%v)", raw, err)
+	}
+	own, client, missing := all.Providers[0], all.Providers[1], all.Providers[2]
+	if own.Account.ID != model.PersonalClaude || own.Budget != nil || own.Sample.Windows[0].UsedPercent != 70 ||
+		client.Account.ID != "client" || client.Account.Policy != model.Mixed ||
+		client.Sample.Project != "client-project" || client.Sample.Windows[0].AccountID != "client" ||
+		client.Budget == nil || *client.Budget.UsedPoints != 25 || *client.Budget.ReservedPoints != 35 || *client.Budget.SurplusPoints != 40 ||
+		!missing.Failed || missing.Sample != nil || missing.Budget == nil || !missing.Budget.ConfigurationIncomplete ||
+		missing.Budget.ReservedPoints != nil || missing.Budget.SurplusPoints != nil ||
+		!strings.Contains(strings.Join(missing.Warnings, " "), "claude auth login") {
+		t.Fatal(raw)
+	}
+	filtered, raw, err := execute("--account", "client")
+	if err != nil || len(filtered.Providers) != 1 || filtered.Providers[0].Account.ID != "client" || filtered.Inserted != 0 {
+		t.Fatalf("account filter: %s (%v)", raw, err)
+	}
+	if _, raw, err = execute("--account", "unknown"); err == nil || raw != "" {
+		t.Fatalf("unknown account: %s (%v)", raw, err)
+	}
+	if err := os.Remove(filepath.Join(dir, "client.json")); err != nil {
+		t.Fatal(err)
+	}
+	fallback, raw, err := execute("--account", "client")
+	if err == nil || len(fallback.Providers) != 1 || !fallback.Providers[0].FromCache ||
+		fallback.Providers[0].Sample.Project != "client-project" || fallback.Providers[0].Budget.SurplusPoints != nil {
+		t.Fatalf("account-specific fallback: %s (%v)", raw, err)
 	}
 }

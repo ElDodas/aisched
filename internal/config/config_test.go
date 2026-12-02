@@ -55,3 +55,50 @@ func TestInvalidConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestAccountConfiguration(t *testing.T) {
+	dir := isolated(t)
+	body := `allow_claude_api = true
+[[account]]
+id = "client"
+provider = "claude"
+owner = "client"
+plan = "team"
+policy = "mixed"
+config_dir = "~/.claude-client"
+snapshot = "./client.json"
+projects = ["a,b", "c"]
+reserved_points = 0
+
+[[account]]
+id = "second"
+provider = "claude"
+policy = "mixed"
+config_dir = "~/other"
+`
+	path := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load()
+	if err != nil || !c.AllowClaudeAPI || len(c.Accounts) != 2 {
+		t.Fatal(c, err)
+	}
+	client, second := c.Accounts[0], c.Accounts[1]
+	if client.ReservedPoints == nil || *client.ReservedPoints != 0 || second.ReservedPoints != nil ||
+		!filepath.IsAbs(client.ConfigDir) || !filepath.IsAbs(client.Snapshot) ||
+		len(client.Projects) != 2 || client.Projects[0] != "a,b" || second.Snapshot != "" {
+		t.Fatal(c.Accounts)
+	}
+	for _, suffix := range []string{"reserved_points = -1", "reserved_points = NaN", "reserved_points = 101", "projects = [42]", "policy = \"mixed\"", `[[account]]
+id = "client"
+provider = "claude"
+policy = "maximize"`} {
+		if err := os.WriteFile(path, []byte(body+suffix+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(); err == nil {
+			t.Fatalf("accepted invalid account configuration %q", suffix)
+		}
+	}
+}

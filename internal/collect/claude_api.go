@@ -2,7 +2,12 @@ package collect
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"path/filepath"
+
 	"encoding/json"
+	"github.com/eldodas/aisched/internal/unicode"
 	"net/http"
 	"os/exec"
 	"time"
@@ -12,6 +17,8 @@ import (
 
 type ClaudeAPI struct {
 	Now         Clock
+	AccountID   string
+	ConfigDir   string
 	Enabled     bool
 	Client      *http.Client
 	Timeout     time.Duration
@@ -19,27 +26,59 @@ type ClaudeAPI struct {
 	Version     func(context.Context) (string, error)
 }
 
+// ClaudeKeychainService replica la regla documentada en RESEARCH.md §2.5.
+func ClaudeKeychainService(configDir string) (string, error) {
+	const service = "Claude Code-credentials"
+	if configDir == "" {
+		return service, nil
+	}
+	path, err := filepath.Abs(configDir)
+	if err != nil {
+		return "", unavailable("claude-api", "configuration directory unavailable", "set an absolute config_dir")
+	}
+	sum := sha256.Sum256([]byte(unicode.NFC(path)))
+	return fmt.Sprintf("%s-%x", service, sum[:4]), nil
+}
+
 func KeychainCredentials(ctx context.Context) ([]byte, error) {
-	b, e := exec.CommandContext(ctx, "security", "find-generic-password", "-s", "Claude Code-credentials", "-w").Output()
-	if e != nil {
-		return nil, unavailable("claude-api", "Keychain credentials unavailable", "sign in with Claude Code and allow access to Claude Code-credentials")
+	return keychainCredentials(ctx, "")
+}
+
+func keychainCredentials(ctx context.Context, configDir string) ([]byte, error) {
+	service, err := ClaudeKeychainService(configDir)
+	if err != nil {
+		return nil, err
+	}
+	b, err := exec.CommandContext(ctx, "security", "find-generic-password", "-s", service, "-w").Output()
+	if err != nil {
+		return nil, unavailable("claude-api", "Keychain credentials unavailable", "run "+claudeLogin(configDir)+" and allow Keychain access")
 	}
 	return b, nil
 }
 
+func claudeLogin(configDir string) string {
+	return loginCommand("CLAUDE_CONFIG_DIR", configDir, "claude auth login")
+}
+
 func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
 	if !c.Enabled {
-		return model.Sample{}, unavailable("claude-api", "internal API disabled", "set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config")
+		remedy := "set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config"
+		if c.ConfigDir != "" {
+			remedy += "; to sign in to this account, run " + claudeLogin(c.ConfigDir)
+		}
+		return model.Sample{}, unavailable("claude-api", "internal API disabled", remedy)
 	}
 	ctx, cancel := collectionContext(ctx, c.Timeout)
 	defer cancel()
 	cred := c.Credentials
 	if cred == nil {
-		cred = KeychainCredentials
+		cred = func(ctx context.Context) ([]byte, error) {
+			return keychainCredentials(ctx, c.ConfigDir)
+		}
 	}
 	b, e := cred(ctx)
 	if e != nil {
-		return model.Sample{}, unavailable("claude-api", "Keychain credentials unavailable", "sign in with Claude Code and allow Keychain access")
+		return model.Sample{}, unavailable("claude-api", "Keychain credentials unavailable", "run "+claudeLogin(c.ConfigDir)+" and allow Keychain access")
 	}
 	var a struct {
 		OAuth struct {
@@ -50,7 +89,7 @@ func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
 		} `json:"claudeAiOauth"`
 	}
 	if decode(b, &a) != nil || a.OAuth.Token == "" {
-		return model.Sample{}, unavailable("claude-api", "invalid Keychain credentials", "sign in with Claude Code")
+		return model.Sample{}, unavailable("claude-api", "invalid Keychain credentials", "run "+claudeLogin(c.ConfigDir))
 	}
 	profile := false
 	for _, s := range a.OAuth.Scopes {

@@ -14,20 +14,53 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const Version = 2
+const Version = 3
+
+const appendOnlyTriggers = `
+CREATE TRIGGER samples_no_update BEFORE UPDATE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER samples_no_delete BEFORE DELETE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER windows_no_update BEFORE UPDATE ON windows BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER windows_no_delete BEFORE DELETE ON windows BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER resets_no_update BEFORE UPDATE ON reset_credits BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER resets_no_delete BEFORE DELETE ON reset_credits BEGIN SELECT RAISE(ABORT,'append-only'); END;`
 
 var migrations = []string{
 	`CREATE TABLE samples (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, source TEXT NOT NULL, captured_at INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(provider,source,captured_at));
  CREATE TABLE windows (sample_id INTEGER NOT NULL REFERENCES samples(id), kind TEXT NOT NULL, scope TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,kind,scope));
  CREATE TABLE reset_credits (sample_id INTEGER NOT NULL REFERENCES samples(id), provider TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,id));`,
 	`CREATE INDEX samples_latest ON samples(provider,captured_at DESC);
- CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);
- CREATE TRIGGER samples_no_update BEFORE UPDATE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
- CREATE TRIGGER samples_no_delete BEFORE DELETE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
- CREATE TRIGGER windows_no_update BEFORE UPDATE ON windows BEGIN SELECT RAISE(ABORT,'append-only'); END;
- CREATE TRIGGER windows_no_delete BEFORE DELETE ON windows BEGIN SELECT RAISE(ABORT,'append-only'); END;
- CREATE TRIGGER resets_no_update BEFORE UPDATE ON reset_credits BEGIN SELECT RAISE(ABORT,'append-only'); END;
- CREATE TRIGGER resets_no_delete BEFORE DELETE ON reset_credits BEGIN SELECT RAISE(ABORT,'append-only'); END;`,
+CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);` + appendOnlyTriggers,
+	// Conserva las claves y los payloads originales; el ID de cuenta se lee de la columna.
+	`CREATE TABLE samples_v3 (
+		id INTEGER PRIMARY KEY, account_id TEXT NOT NULL CHECK(account_id <> ''),
+		provider TEXT NOT NULL, source TEXT NOT NULL, captured_at INTEGER NOT NULL, payload TEXT NOT NULL,
+		UNIQUE(account_id,source,captured_at), UNIQUE(id,account_id)
+	);
+	CREATE TABLE windows_v3 (
+		sample_id INTEGER NOT NULL, account_id TEXT NOT NULL, kind TEXT NOT NULL, scope TEXT NOT NULL,
+		payload TEXT NOT NULL, PRIMARY KEY(sample_id,kind,scope),
+		FOREIGN KEY(sample_id,account_id) REFERENCES samples_v3(id,account_id)
+	);
+	CREATE TABLE reset_credits_v3 (
+		sample_id INTEGER NOT NULL, account_id TEXT NOT NULL, provider TEXT NOT NULL, id TEXT NOT NULL,
+		status TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,id),
+		FOREIGN KEY(sample_id,account_id) REFERENCES samples_v3(id,account_id)
+	);
+	INSERT INTO samples_v3(id,account_id,provider,source,captured_at,payload)
+		SELECT id, CASE provider WHEN 'claude' THEN '` + model.PersonalClaude + `'
+			WHEN 'codex' THEN '` + model.PersonalCodex + `' END, provider,source,captured_at,payload FROM samples;
+	INSERT INTO windows_v3(sample_id,account_id,kind,scope,payload)
+		SELECT w.sample_id,s.account_id,w.kind,w.scope,w.payload FROM windows w LEFT JOIN samples_v3 s ON s.id=w.sample_id;
+	INSERT INTO reset_credits_v3(sample_id,account_id,provider,id,status,payload)
+		SELECT r.sample_id,s.account_id,r.provider,r.id,r.status,r.payload FROM reset_credits r LEFT JOIN samples_v3 s ON s.id=r.sample_id;
+	DROP TABLE windows;
+	DROP TABLE reset_credits;
+	DROP TABLE samples;
+	ALTER TABLE samples_v3 RENAME TO samples;
+	ALTER TABLE windows_v3 RENAME TO windows;
+	ALTER TABLE reset_credits_v3 RENAME TO reset_credits;
+	CREATE INDEX samples_latest ON samples(account_id,captured_at DESC);
+	CREATE INDEX resets_by_id ON reset_credits(account_id,id,sample_id);` + appendOnlyTriggers,
 }
 
 type Store struct {
@@ -63,31 +96,38 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) migrate() error {
-	if _, e := s.db.Exec("PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;"); e != nil {
-		return e
+	ctx := context.Background()
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
 	}
-	tx, e := s.db.Begin()
-	if e != nil {
-		return e
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;"); err != nil {
+		return err
 	}
-	defer tx.Rollback()
+	// El bloqueo se toma antes de consultar la versión para serializar aperturas concurrentes.
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, "ROLLBACK")
 	var v int
-	if e = tx.QueryRow("PRAGMA user_version").Scan(&v); e != nil {
-		return e
+	if err := conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		return err
 	}
 	if v > Version {
 		return fmt.Errorf("database schema newer than aisched; update aisched")
 	}
 	for v < Version {
-		if _, e = tx.Exec(migrations[v]); e != nil {
-			return fmt.Errorf("database migration %d failed: %w", v+1, e)
+		if _, err := conn.ExecContext(ctx, migrations[v]); err != nil {
+			return fmt.Errorf("database migration %d failed: %w", v+1, err)
 		}
 		v++
-		if _, e = tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", v)); e != nil {
-			return e
+		if _, err := conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version=%d", v)); err != nil {
+			return err
 		}
 	}
-	return tx.Commit()
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
 }
 
 func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
@@ -103,7 +143,7 @@ func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
 		return false, e
 	}
 	defer tx.Rollback()
-	r, e := tx.ExecContext(ctx, "INSERT INTO samples(provider,source,captured_at,payload) VALUES(?,?,?,?) ON CONFLICT(provider,source,captured_at) DO NOTHING", sample.Provider, sample.Source, sample.CapturedAt.UnixNano(), string(b))
+	r, e := tx.ExecContext(ctx, "INSERT INTO samples(account_id,provider,source,captured_at,payload) VALUES(?,?,?,?,?) ON CONFLICT(account_id,source,captured_at) DO NOTHING", sample.AccountID, sample.Provider, sample.Source, sample.CapturedAt.UnixNano(), string(b))
 	if e != nil {
 		return false, e
 	}
@@ -123,7 +163,7 @@ func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO windows(sample_id,kind,scope,payload) VALUES(?,?,?,?)", id, w.Kind, w.Scope, string(b)); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO windows(sample_id,account_id,kind,scope,payload) VALUES(?,?,?,?,?)", id, w.AccountID, w.Kind, w.Scope, string(b)); e != nil {
 			return false, e
 		}
 	}
@@ -132,19 +172,19 @@ func (s *Store) Append(ctx context.Context, sample model.Sample) (bool, error) {
 		if e != nil {
 			return false, e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO reset_credits(sample_id,provider,id,status,payload) VALUES(?,?,?,?,?)", id, sample.Provider, r.ID, r.Status, string(b)); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO reset_credits(sample_id,account_id,provider,id,status,payload) VALUES(?,?,?,?,?,?)", id, r.AccountID, sample.Provider, r.ID, r.Status, string(b)); e != nil {
 			return false, e
 		}
 	}
 	return true, tx.Commit()
 }
 
-func (s *Store) History(ctx context.Context, p model.Provider, since time.Time) ([]model.Sample, error) {
+func (s *Store) History(ctx context.Context, accountID string, since time.Time) ([]model.Sample, error) {
 	cutoff := since.UnixNano()
 	if since.IsZero() {
 		cutoff = -1 << 63
 	}
-	rows, e := s.db.QueryContext(ctx, "SELECT payload FROM samples WHERE provider=? AND captured_at>=? ORDER BY captured_at,id", p, cutoff)
+	rows, e := s.db.QueryContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND captured_at>=? ORDER BY captured_at,id", accountID, cutoff)
 	if e != nil {
 		return nil, e
 	}
@@ -159,26 +199,28 @@ func (s *Store) History(ctx context.Context, p model.Provider, since time.Time) 
 		if e = json.Unmarshal([]byte(b), &sample); e != nil {
 			return nil, e
 		}
+		sample.SetAccount(accountID)
 		out = append(out, sample)
 	}
 	return out, rows.Err()
 }
 
-func (s *Store) Latest(ctx context.Context, p model.Provider) (model.Sample, error) {
+func (s *Store) Latest(ctx context.Context, accountID string) (model.Sample, error) {
 	var b string
-	e := s.db.QueryRowContext(ctx, "SELECT payload FROM samples WHERE provider=? AND EXISTS (SELECT 1 FROM windows WHERE sample_id=samples.id) ORDER BY captured_at DESC,id DESC LIMIT 1", p).Scan(&b)
+	e := s.db.QueryRowContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND EXISTS (SELECT 1 FROM windows WHERE sample_id=samples.id) ORDER BY captured_at DESC,id DESC LIMIT 1", accountID).Scan(&b)
 	if e != nil {
 		return model.Sample{}, e
 	}
 	var sample model.Sample
 	e = json.Unmarshal([]byte(b), &sample)
+	sample.SetAccount(accountID)
 	return sample, e
 }
 
 // ResetHistory busca por identidad; la desaparición de un inventario no cambia el estado.
 
-func (s *Store) ResetHistory(ctx context.Context, p model.Provider, id string) ([]model.ResetCredit, error) {
-	rows, e := s.db.QueryContext(ctx, "SELECT r.payload FROM reset_credits r JOIN samples s ON s.id=r.sample_id WHERE r.provider=? AND r.id=? ORDER BY s.captured_at,s.id", p, id)
+func (s *Store) ResetHistory(ctx context.Context, accountID string, id string) ([]model.ResetCredit, error) {
+	rows, e := s.db.QueryContext(ctx, "SELECT r.payload FROM reset_credits r JOIN samples s ON s.id=r.sample_id WHERE r.account_id=? AND r.id=? ORDER BY s.captured_at,s.id", accountID, id)
 	if e != nil {
 		return nil, e
 	}
@@ -193,6 +235,7 @@ func (s *Store) ResetHistory(ctx context.Context, p model.Provider, id string) (
 		if e = json.Unmarshal([]byte(b), &r); e != nil {
 			return nil, e
 		}
+		r.AccountID = accountID
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -200,13 +243,14 @@ func (s *Store) ResetHistory(ctx context.Context, p model.Provider, id string) (
 
 // LatestInventory conserva la procedencia de la última observación del inventario.
 
-func (s *Store) LatestInventory(ctx context.Context, p model.Provider) (model.Sample, error) {
+func (s *Store) LatestInventory(ctx context.Context, accountID string) (model.Sample, error) {
 	var b string
-	e := s.db.QueryRowContext(ctx, "SELECT payload FROM samples WHERE provider=? AND json_extract(payload,'$.inventory_known')=1 ORDER BY captured_at DESC,id DESC LIMIT 1", p).Scan(&b)
+	e := s.db.QueryRowContext(ctx, "SELECT payload FROM samples WHERE account_id=? AND json_extract(payload,'$.inventory_known')=1 ORDER BY captured_at DESC,id DESC LIMIT 1", accountID).Scan(&b)
 	if e != nil {
 		return model.Sample{}, e
 	}
 	var sample model.Sample
 	e = json.Unmarshal([]byte(b), &sample)
+	sample.SetAccount(accountID)
 	return sample, e
 }

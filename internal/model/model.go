@@ -15,6 +15,38 @@ const (
 	Claude Provider = "claude"
 )
 
+type AccountPolicy string
+
+const (
+	Maximize       AccountPolicy = "maximize"
+	Mixed          AccountPolicy = "mixed"
+	PersonalCodex                = "personal-codex"
+	PersonalClaude               = "personal-claude"
+)
+
+type Account struct {
+	ID             string        `json:"id"`
+	Provider       Provider      `json:"provider"`
+	Plan           string        `json:"plan"`
+	Owner          string        `json:"owner"`
+	Policy         AccountPolicy `json:"policy"`
+	ConfigDir      string        `json:"-"`
+	Snapshot       string        `json:"-"`
+	Projects       []string      `json:"-"`
+	ReservedPoints *float64      `json:"-"`
+}
+
+func DefaultAccountID(provider Provider) string {
+	switch provider {
+	case Codex:
+		return PersonalCodex
+	case Claude:
+		return PersonalClaude
+	default:
+		return ""
+	}
+}
+
 type WindowKind string
 
 const (
@@ -32,6 +64,7 @@ const (
 )
 
 type Window struct {
+	AccountID   string        `json:"account_id"`
 	Kind        WindowKind    `json:"kind"`
 	Scope       string        `json:"scope"`
 	UsedPercent float64       `json:"used_percent"`
@@ -91,6 +124,7 @@ func (w *Window) UnmarshalJSON(b []byte) error {
 }
 
 type ResetCredit struct {
+	AccountID        string       `json:"account_id"`
 	ID               string       `json:"id"`
 	Provider         Provider     `json:"provider"`
 	Title            string       `json:"title"`
@@ -136,8 +170,10 @@ type TokenUsage struct {
 }
 
 type Sample struct {
+	AccountID                string          `json:"account_id"`
 	Provider                 Provider        `json:"provider"`
 	CapturedAt               time.Time       `json:"captured_at"`
+	Project                  string          `json:"project,omitempty"`
 	Source                   string          `json:"source"`
 	Confidence               Confidence      `json:"confidence"`
 	Plan                     string          `json:"plan"`
@@ -154,8 +190,8 @@ type Sample struct {
 }
 
 func (s Sample) Validate() error {
-	if (s.Provider != Codex && s.Provider != Claude) || s.Source == "" || s.CapturedAt.IsZero() {
-		return fmt.Errorf("sample requires valid provider, source and captured_at")
+	if s.AccountID == "" || (s.Provider != Codex && s.Provider != Claude) || s.Source == "" || s.CapturedAt.IsZero() {
+		return fmt.Errorf("sample requires account_id, valid provider, source and captured_at")
 	}
 	if s.CapturedAt.Before(time.Unix(0, 0)) || s.CapturedAt.After(time.Unix(0, int64(1<<63-1))) {
 		return fmt.Errorf("captured_at outside supported storage range")
@@ -166,7 +202,7 @@ func (s Sample) Validate() error {
 	seen := map[string]bool{}
 	for _, w := range s.Windows {
 		k := string(w.Kind) + ":" + w.Scope
-		if seen[k] || (w.Kind != Session && w.Kind != Weekly && w.Kind != WeeklyScoped) || w.Scope == "" || w.Duration <= 0 || math.IsNaN(w.UsedPercent) || math.IsInf(w.UsedPercent, 0) || w.UsedPercent < 0 || w.UsedPercent > 100 {
+		if w.AccountID != s.AccountID || seen[k] || (w.Kind != Session && w.Kind != Weekly && w.Kind != WeeklyScoped) || w.Scope == "" || w.Duration <= 0 || math.IsNaN(w.UsedPercent) || math.IsInf(w.UsedPercent, 0) || w.UsedPercent < 0 || w.UsedPercent > 100 {
 			return fmt.Errorf("invalid window")
 		}
 		seen[k] = true
@@ -176,7 +212,7 @@ func (s Sample) Validate() error {
 	}
 	ids := map[string]bool{}
 	for _, r := range s.ResetCredits {
-		if r.ID == "" || ids[r.ID] || r.Provider != s.Provider || r.ExpiresAt.IsZero() || r.GrantedAt.IsZero() || !r.ExpiresAt.After(r.GrantedAt) || r.ResetsLeft < 0 || r.ResetsTotal < 0 {
+		if r.AccountID != s.AccountID || r.ID == "" || ids[r.ID] || r.Provider != s.Provider || r.ExpiresAt.IsZero() || r.GrantedAt.IsZero() || !r.ExpiresAt.After(r.GrantedAt) || r.ResetsLeft < 0 || r.ResetsTotal < 0 {
 			return fmt.Errorf("invalid reset credit")
 		}
 		ids[r.ID] = true
@@ -217,5 +253,16 @@ func (s *Sample) StampWindows() {
 	for i := range s.Windows {
 		s.Windows[i].Source = s.Source
 		s.Windows[i].CapturedAt = s.CapturedAt
+	}
+}
+
+// SetAccount vincula la observación y sus elementos a la cuenta que leyó la fuente.
+func (s *Sample) SetAccount(id string) {
+	s.AccountID = id
+	for i := range s.Windows {
+		s.Windows[i].AccountID = id
+	}
+	for i := range s.ResetCredits {
+		s.ResetCredits[i].AccountID = id
 	}
 }
