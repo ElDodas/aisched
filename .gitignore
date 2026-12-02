@@ -1,0 +1,22 @@
+# Datos locales y base de datos
+*.db
+*.db-wal
+*.db-shm
+.runtime/
+data/
+
+# Credenciales: nunca
+*.token
+*.secret
+.env
+.env.*
+auth.json
+
+# Go
+/bin/
+/dist/
+*.test
+coverage.out
+
+# macOS
+.DS_Store
