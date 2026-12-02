@@ -31,7 +31,7 @@ func isolated(t *testing.T) string {
 func TestDefaultsAndOverrides(t *testing.T) {
 	dir := isolated(t)
 	c, e := Load()
-	if e != nil || c.AllowCodexAPI || c.AllowClaudeAPI || c.Timeout != 30 * time.Second || c.Freshness != 5 * time.Minute || c.DB != filepath.Join(dir, "data", "aisched", "aisched.db") {
+	if e != nil || c.AllowCodexAPI || c.AllowClaudeAPI || c.Timeout != 30*time.Second || c.Freshness != 5*time.Minute || c.DB != filepath.Join(dir, "data", "aisched", "aisched.db") {
 		t.Fatal(c, e)
 	}
 	_ = os.WriteFile(c.File, []byte("# Configuración\nallow_codex_api = true\nallow_claude_api = true\ntimeout = \"7s\"\nfreshness = \"2m\"\ndb = \"from-file.db\"\nclaude_snapshot = \"snapshot.json\"\ncodex_auth = \"credentials.json\"\ncodex_sessions = \"sessions\"\n"), 0600)
@@ -39,7 +39,7 @@ func TestDefaultsAndOverrides(t *testing.T) {
 	t.Setenv("AISCHED_ALLOW_CODEX_API", "false")
 	t.Setenv("AISCHED_TIMEOUT", "9s")
 	c, e = Load()
-	if e != nil || c.AllowCodexAPI || !c.AllowClaudeAPI || c.Timeout != 9 * time.Second || c.Freshness != 2 * time.Minute || c.DB != filepath.Join(dir, "override.db") {
+	if e != nil || c.AllowCodexAPI || !c.AllowClaudeAPI || c.Timeout != 9*time.Second || c.Freshness != 2*time.Minute || c.DB != filepath.Join(dir, "override.db") {
 		t.Fatal(c, e)
 	}
 }

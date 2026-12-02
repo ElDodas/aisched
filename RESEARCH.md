@@ -340,6 +340,52 @@ De aquí sale el requisito del **motor de caducidades** (sección 8.1).
 
 ---
 
+### 2.5 Varias cuentas en el mismo equipo
+
+**CONFIRMADO leyendo el binario instalado** de Claude Code
+(`~/.local/share/claude/versions/2.1.334`). La función que construye el nombre del servicio
+del Keychain:
+
+```js
+var DUe = "-credentials";
+function C8(e = "") {
+  let t = process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR,
+      n = t !== void 0 ? !t : !process.env.CLAUDE_CONFIG_DIR,   // ¿directorio por omisión?
+      o = t !== void 0 ? t.normalize("NFC") : rt(),             // directorio de config
+      r = n ? "" : `-${G("sha256").update(o).digest("hex").substring(0, 8)}`;
+  return `Claude Code${gn().OAUTH_FILE_SUFFIX}${e}${r}`;
+}
+```
+
+Con `CLAUDE_CONFIG_DIR` definido, el servicio lleva un sufijo con los 8 primeros caracteres
+hexadecimales del sha256 del directorio normalizado en NFC. Sin la variable, no hay sufijo:
+de ahí el `Claude Code-credentials` actual. El atributo `acct` de la entrada **no** identifica
+la cuenta: es el usuario de Unix (`acct="eldodas"`, comprobado).
+
+Vectores de prueba:
+
+| `CLAUDE_CONFIG_DIR` | Servicio |
+|---|---|
+| (sin definir) | `Claude Code-credentials` |
+| `/home/usuario/.claude-cliente` | `Claude Code-credentials-c0ea7e44` |
+| `/home/usuario/.claude-trabajo` | `Claude Code-credentials-0b347b51` |
+
+Consecuencias: dos cuentas de Claude conviven sin colisión; **no hacen falta**
+`realiti4/claude-swap` ni `dhkts1/teamclaude-rs`, que intercambian la credencial activa; no
+hace falta guardar ni refrescar *refresh tokens* propios, y desaparece el riesgo de tumbar la
+sesión de Claude Code por rotación. `claude setup-token` sigue sin servir: solo da *scope*
+`user:inference`.
+
+**Codex**: `CODEX_HOME`, un directorio por cuenta con su `auth.json`. CONFIRMADO: la cadena
+está presente en el binario nativo.
+
+**Preparado en el equipo del usuario** (2026-12-02): `~/.claude-cliente/` con `settings.json`
+copiado, `plugins` enlazado al directorio principal y su propio volcado de `claude-hud` a
+`~/.local/share/aisched/claude-cliente-usage.json`; alias `claude-cliente` en `~/.zshrc`. Falta
+solo el inicio de sesión cuando llegue la cuenta.
+
+---
+
 ## 3. Limitaciones técnicas de cada proveedor
 
 1. **No hay API oficial de cuotas en ninguno de los dos.** Todo consumo en frío depende
@@ -946,6 +992,29 @@ Un aviso a tres días llega cuando ya es imposible encadenar las dos fases. Reco
 - Un aviso adicional cuando un reinicio pasa a **no salvable**, para cerrarlo y no seguir
   recordándolo.
 
+
+### 8.5 Primera observación real del ratio de Codex
+
+Al ejecutar `aisched status` por primera vez contra la cuenta real (2026-12-02 ~19:45), la
+semana de Codex **ya estaba iniciada** por el propio trabajo de implementación de la Fase 1,
+delegado en Codex: unos 27 minutos de trabajo y unas 3.100 líneas de Go.
+
+| Ventana | Antes | Después |
+|---|---|---|
+| 5 h | 0 %, sin iniciar | **21 %** |
+| Semanal | 0 %, sin iniciar | **3 %** |
+
+Ratio implícito: 3 / 21 × 100 = **~14,3 puntos semanales por ventana completa**. Con el
+redondeo a enteros del endpoint (semanal 2,5–3,5; sesión 20,5–21,5) el intervalo es
+**11,6–17,1**. La semilla de 16 cae dentro.
+
+Es **una sola observación con intervalo amplio**, no una calibración. Pero es la primera
+cifra propia, y confirma el orden de magnitud de la semilla heredada.
+
+Corolario sobre el reinicio de Codex: la semana arrancó a las 18:44 y reinicia el
+**2026-12-09 18:44**. La caducidad útil del reinicio del 12-nov queda por tanto en esa fecha,
+como se había calculado en §8.2.
+
 ---
 
 ## 9. Arquitectura mínima viable propuesta
@@ -1079,3 +1148,39 @@ Abiertas:
   https://platform.claude.com/docs/en/manage-claude/spend-limits-api
 - Autenticación de Claude Code —
   https://code.claude.com/docs/en/authentication
+
+---
+
+## 13. Aplicaciones de escritorio y Claude (investigado el 2026-12-02)
+
+El usuario había visto que *"ahora se pueden crear aplicaciones de escritorio nativas con
+Claude"*. Se refiere a **"Install as app"**, en beta desde el 24-nov-2026 para Claude Desktop
+en macOS y Windows.
+
+Fuentes: https://claude.com/resources/articles/install-as-app ·
+https://support.claude.com/en/articles/18516354-install-an-artifact-as-an-app ·
+https://support.claude.com/en/articles/12138966-release-notes
+
+**No produce un binario nativo.** Es una página alojada por Anthropic que se abre en una
+ventana propia de Claude Desktop, con permisos de sistema concedidos por manifiesto
+(`full-access`, `overlay`, `shortcuts`, `notifications`, `menu-bar`): ficheros, procesos, PTY,
+notificaciones, barra de menús y atajos globales. Pero, cita literal: *"To open an app, you
+need to be online and signed in to Claude Desktop."* Además las notificaciones mueren con la
+ventana, las notificaciones son solo texto de 300 caracteres, y cada versión publicada vuelve
+a pedir los permisos.
+
+Otras cosas que se confunden con "app nativa" y no lo son:
+
+- **Desktop Extensions `.mcpb`**: un zip con un servidor MCP y su manifiesto. Sin interfaz.
+  https://www.anthropic.com/engineering/desktop-extensions
+- **Directorio de plugins**: conectores, *skills* y plugins, no aplicaciones con interfaz.
+  https://claude.com/blog/build-plugins-for-claude
+- **"Add to Dock" del navegador**: solo atajos, sin ninguna de las capacidades anteriores.
+- **Artifacts sin instalar**: la CSP limita `fetch` al propio origen; no pueden leer disco ni
+  llamar a un daemon en `localhost`. https://code.claude.com/docs/en/artifacts
+
+**Conclusión**: Claude puede *construir* una aplicación nativa, pero Anthropic no proporciona
+un runtime de aplicaciones nativas. Combinado con el requisito del usuario de no depender de
+Claude ni de conexión, la decisión es Tauri v2 (ADR-004). Tauri v2 estable desde el
+2-oct-2024, versión vigente 2.12.3 (10-oct-2026),
+https://v2.tauri.app/release/tauri/all-versions/.

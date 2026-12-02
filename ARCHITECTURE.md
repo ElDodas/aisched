@@ -59,6 +59,37 @@ de decisión descrito en prosa. Para el servidor MCP de la Fase 6 existe `mark3l
 
 ---
 
+### ADR-004 — Interfaz: aplicación de escritorio con Tauri v2, sin depender de Claude
+
+**Decisión**: la interfaz es una web (HTML, CSS y JavaScript) empaquetada como aplicación de
+macOS con **Tauri v2**. El binario de Go `aisched` va dentro de la aplicación como
+*sidecar*: un programa auxiliar que la interfaz invoca. Go calcula, la web dibuja.
+
+**Requisito vinculante del usuario**: la aplicación **no depende de Claude, de artifacts ni de
+conexión a internet** para arrancar. Una herramienta que vigila la cuota de IA no puede
+necesitar la cuenta de IA para abrirse.
+
+Alternativas evaluadas el 2026-12-02 (informe completo en `RESEARCH.md` §13):
+
+- *"Install as app" de Claude Desktop* — descartada. Beta desde el 24-nov-2026. Concede
+  ficheros, procesos, notificaciones y barra de menús, pero no produce un binario: es una
+  página alojada por Anthropic que exige estar *"online and signed in to Claude Desktop"*.
+  Incumple el requisito vinculante.
+- *Desktop Extensions `.mcpb`* — descartadas: son servidores MCP sin interfaz.
+- *SwiftUI* — descartado: no hay componente de calendario de eventos para macOS, la rejilla
+  habría que construirla a mano, y obliga a un segundo lenguaje con IPC manual hacia Go.
+- *Electron* — descartado: unos 150 MB y el mantenimiento más alto.
+- *Web local servida por el daemon* — válida como paso intermedio, porque es el mismo código
+  que irá dentro de Tauri. No como destino: sin presencia en la barra de menús.
+- **Tauri v2** — adoptada. `.app` real, offline, unos 10 MB, usa el motor web del sistema.
+  `externalBin` empaqueta el binario de Go tal cual. Calendario libre en el webview.
+  Uso personal sin distribución: se puede prescindir de firma y notarización.
+
+**Las notificaciones viven en el daemon Go bajo `launchd`, no en la interfaz.** Un aviso de
+reinicio solo sirve si dispara con la aplicación cerrada, que es cuando importa.
+
+---
+
 ## 3. Capas
 
 Cinco capas, con la frontera que exige el principio de separación entre obtención de
@@ -382,3 +413,123 @@ Lo que este proyecto **no** hace, por diseño:
   capacidad que se perderá y no propone nada.
 - No sustituye ni modifica el orquestador actual del usuario.
 - No escribe nada en los proveedores. Todas las llamadas son de solo lectura.
+
+---
+
+## 10. Cuentas
+
+`Account` es la entidad de primer nivel. Un proveedor no tiene una cuota: tiene N cuentas,
+cada una con sus ventanas, su inventario de reinicios y su política.
+
+```go
+type Account struct {
+    ID        string        // "personal-claude" | "personal-codex" | "cliente-1"
+    Provider  Provider
+    Plan      string        // pro | plus | team
+    Owner     string        // "self" | "cliente:1"
+    Policy    AccountPolicy // maximize | mixed
+    ConfigDir string        // CLAUDE_CONFIG_DIR o CODEX_HOME; vacío = por omisión
+    Snapshot  string        // fichero de claude-hud de esta cuenta
+    Projects  []string
+}
+```
+
+### Separación de credenciales
+
+Verificada en los binarios instalados, sin herramientas de terceros:
+
+- **Claude**: `CLAUDE_CONFIG_DIR` cambia el nombre del servicio del Keychain a
+  `Claude Code-credentials-<8 hex del sha256 del directorio en NFC>`. Sin la variable, sin
+  sufijo. Dos cuentas conviven sin colisión. Detalle en `RESEARCH.md` §2.5.
+- **Codex**: `CODEX_HOME`, un directorio por cuenta con su `auth.json`.
+
+El colector lee todas las cuentas sin cambiar de contexto: calcula el servicio de cada una y
+consulta la entrada correspondiente. No intercambia credenciales ni refresca tokens.
+
+### Políticas
+
+- **`maximize`** — cuentas propias. Gastar el 100 %, encadenar ciclos, aprovechar reinicios.
+- **`mixed`** — cuenta del cliente. Dos bolsas: **reservada** para el trabajo del cliente e
+  intocable para lo propio, y **excedente** por encima. El excedente se libera cuando la
+  ventana semanal está a punto de reiniciar **y** no hay trabajo del cliente pendiente. Todo
+  consumo se atribuye a un proyecto, para poder justificarlo.
+
+Regla de interfaz: la aplicación muestra **siempre con qué cuenta se está trabajando**.
+Imputar trabajo propio a la cuenta del cliente, o al revés, es el error caro.
+
+### Proveedor por tarea, no fijo
+
+El reparto `Claude = planificar` / `Codex = implementar` es el flujo habitual del usuario, no
+una restricción. Una tarea lleva proveedor **preferido** y coste estimado **por proveedor**.
+Si una cuenta va holgada y la otra apurada, el motor **propone** el cambio con el coste de
+ambas opciones; decide el usuario. La calibración es por proveedor y tipo de tarea, nunca un
+ratio único entre proveedores.
+
+### Desconocido en una cuenta Team
+
+Sin verificar, y el colector lo trata como **desconocido**, no como cero ni como ausencia de
+límite: si la cuota es por miembro o por organización (la respuesta de Pro trae
+`member_dashboard_available`), si hay reinicios extraordinarios, si la ventana semanal se
+ancla igual, y si hay límites por modelo distintos.
+
+---
+
+## 11. Interfaz
+
+Tecnología en ADR-004. **La interfaz no tiene lógica**: lee del motor y dibuja.
+
+**Principio**: es un entrenador, no un panel. Cada vez que se abre responde *"¿qué tengo que
+hacer ahora para no perder cuota?"*, y la respuesta es una instrucción, no un porcentaje.
+**Ningún número sin su consecuencia**: "semanal 30 %" no sirve; "te quedan 70 puntos pero
+solo 25 son alcanzables antes del reinicio de esta noche" sí.
+
+### Hoy
+
+El número que domina la pantalla es el **objetivo del día** por cuenta:
+`puntos_que_faltan / dias_que_quedan`, acotado por la disponibilidad de 2 ventanas al día.
+
+```
+HOY · personal-codex    objetivo 32 puntos (2 ventanas)    llevas 0    ●○
+HOY · personal-claude   objetivo 26 puntos (2 ventanas)    llevas 12   ◐○
+```
+
+Por cuenta, una sola instrucción de este conjunto:
+
+- `Abre sesión ya` — ventana disponible y objetivo pendiente.
+- `Espera a las 23:00` — abrir ahora desperdiciaría la ventana.
+- `Hoy al 100 %: el día 9 tienes que canjear el reinicio`.
+- `Objetivo cumplido, para` — evita el consumo artificial.
+- `Sin tareas en la cola: se perderán N puntos` — informa, no inventa trabajo.
+
+Siempre visibles: si la ventana está iniciada, rescatable frente a perdido, fuente y
+antigüedad del dato.
+
+### Calendario
+
+Semanal por omisión, mensual conmutable. Bloques de sesión planificados por cuenta con sus
+puntos; reinicios naturales; **caducidades útiles** con la declarada en gris al lado; último
+arranque de fase A como fecha límite real; días con capacidad en riesgo en rojo; **días
+muertos** en gris. Se dibuja desde la salida del motor; no calcula nada.
+
+### Reinicios
+
+Una fila por reinicio: cuenta, caducidad declarada, **caducidad útil**, aplicable ahora, último
+arranque de fase A, estado (`salvable`, `en riesgo`, `no salvable`, `canjeado`, `caducado`).
+**No existe botón de canjear.** Indica dónde hacerlo.
+
+### Calibración
+
+Estimado frente a real por tipo de tarea, proveedor y modelo, con el valor vigente de puntos
+por ventana y su margen de incertidumbre.
+
+### Notificaciones
+
+Desde el daemon, no desde la interfaz (ADR-004). Solo cuatro tipos: aviso principal calculado
+en `ultimo_arranque_A`; recordatorios a 8 días, 4 días y 24 h de la caducidad útil; ventana
+disponible con objetivo pendiente; cierre de un reinicio que pasa a no salvable. **Techo: una
+notificación por hora.** Una herramienta que avisa de más se silencia.
+
+### Plan de construcción
+
+1. Web servida por el propio `aisched` en `localhost`, para iterar el diseño rápido.
+2. El mismo código dentro de Tauri cuando el diseño esté estable.

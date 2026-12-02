@@ -57,14 +57,14 @@ func newCommand(now func() time.Time) *cobra.Command {
 }
 
 type statusReport struct {
-	CapturedAt time.Time `json:"reported_at"`
-	Providers []providerReport `json:"providers"`
-	Inserted int `json:"inserted"`
+	CapturedAt time.Time        `json:"reported_at"`
+	Providers  []providerReport `json:"providers"`
+	Inserted   int              `json:"inserted"`
 }
 
 type providerReport struct {
 	collect.Result
-	AgeSeconds *float64 `json:"age_seconds"`
+	AgeSeconds          *float64 `json:"age_seconds"`
 	InventoryAgeSeconds *float64 `json:"inventory_age_seconds"`
 }
 

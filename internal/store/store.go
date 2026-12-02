@@ -13,7 +13,9 @@ import (
 	"github.com/eldodas/aisched/internal/model"
 	_ "modernc.org/sqlite"
 )
+
 const Version = 2
+
 var migrations = []string{
 	`CREATE TABLE samples (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, source TEXT NOT NULL, captured_at INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(provider,source,captured_at));
  CREATE TABLE windows (sample_id INTEGER NOT NULL REFERENCES samples(id), kind TEXT NOT NULL, scope TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,kind,scope));
@@ -37,7 +39,7 @@ func Open(path string) (*Store, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return nil, fmt.Errorf("create data directory: check AISCHED_DB permissions")
 		}
-		f, e := os.OpenFile(path, os.O_CREATE | os.O_RDWR, 0600)
+		f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 		if e != nil {
 			return nil, fmt.Errorf("open database: check AISCHED_DB permissions")
 		}
@@ -78,7 +80,7 @@ func (s *Store) migrate() error {
 	}
 	for v < Version {
 		if _, e = tx.Exec(migrations[v]); e != nil {
-			return fmt.Errorf("database migration %d failed: %w", v + 1, e)
+			return fmt.Errorf("database migration %d failed: %w", v+1, e)
 		}
 		v++
 		if _, e = tx.Exec(fmt.Sprintf("PRAGMA user_version=%d", v)); e != nil {
@@ -172,6 +174,7 @@ func (s *Store) Latest(ctx context.Context, p model.Provider) (model.Sample, err
 	e = json.Unmarshal([]byte(b), &sample)
 	return sample, e
 }
+
 // ResetHistory busca por identidad; la desaparición de un inventario no cambia el estado.
 
 func (s *Store) ResetHistory(ctx context.Context, p model.Provider, id string) ([]model.ResetCredit, error) {

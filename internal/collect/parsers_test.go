@@ -9,6 +9,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/model"
 )
+
 var frozen = time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 
 func fixture(t *testing.T, name string) []byte {
@@ -121,7 +122,7 @@ func TestClaudeAPIFixtureAndCounts(t *testing.T) {
 		t.Fatal(r)
 	}
 	for _, test := range []struct {
-		name string
+		name  string
 		value any
 		count int
 	}{
@@ -200,7 +201,7 @@ func TestRolloutParser(t *testing.T) {
 func TestRejectInvalidEpochs(t *testing.T) {
 	for _, timestamp := range []string{"-1", "1e200", "true", `"bad"`} {
 		b := []byte(`{"updated_at":` + timestamp + `}`)
-		if _, e := ParseClaudeSnapshot(b, frozen, 0);e == nil {
+		if _, e := ParseClaudeSnapshot(b, frozen, 0); e == nil {
 			t.Fatal("invalid timestamp accepted")
 		}
 	}

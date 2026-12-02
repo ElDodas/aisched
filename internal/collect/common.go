@@ -31,8 +31,8 @@ func unavailable(source, reason, remedy string) error {
 }
 
 type AuthError struct {
-	Source string
-	Expired bool
+	Source       string
+	Expired      bool
 	MissingScope bool
 }
 
@@ -79,7 +79,7 @@ func (t *flexTime) UnmarshalJSON(b []byte) error {
 	if e != nil || n < 0 || n > 253402300799 {
 		return fmt.Errorf("invalid timestamp")
 	}
-	t.Time = time.Unix(int64(n), int64((n - float64(int64(n))) * 1e9)).UTC()
+	t.Time = time.Unix(int64(n), int64((n-float64(int64(n)))*1e9)).UTC()
 	return nil
 }
 
@@ -129,7 +129,7 @@ func get(ctx context.Context, client *http.Client, timeout time.Duration, url st
 		// Solo se interpreta el código; el cuerpo de error nunca se incorpora al mensaje.
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		var status struct {
-			Code string `json:"code"`
+			Code  string          `json:"code"`
 			Error json.RawMessage `json:"error"`
 		}
 		if json.Unmarshal(body, &status) == nil {
@@ -153,8 +153,8 @@ func get(ctx context.Context, client *http.Client, timeout time.Duration, url st
 	if resp.StatusCode != 200 {
 		return nil, unavailable(source, fmt.Sprintf("HTTP %d", resp.StatusCode), "check provider availability and sign-in")
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 4 * 1024 * 1024 + 1))
-	if err != nil || len(b) > 4 * 1024 * 1024 {
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
+	if err != nil || len(b) > 4*1024*1024 {
 		return nil, unavailable(source, "invalid or oversized response", "retry or update aisched")
 	}
 	return b, nil

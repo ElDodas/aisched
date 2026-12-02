@@ -53,7 +53,7 @@ func TestLocalCLIIdempotencyAndFallback(t *testing.T) {
 		t.Fatal(e)
 	}
 	_ = os.WriteFile(c.Snapshot, b, 0600)
-	for i := 0;i < 2;i++ {
+	for i := 0; i < 2; i++ {
 		out := &bytes.Buffer{}
 		if e = run(context.Background(), out, c, clock, "collect", "json", nil); e != nil {
 			t.Fatal(e)
@@ -99,13 +99,13 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	before := model.Sample{Provider: model.Claude, Source: "claude-hud", Confidence: model.Confirmed, CapturedAt: at, Windows: []model.Window{model.NewWindow(model.Weekly, "all", 80, 7 * 24 * time.Hour, at.Add(24 * time.Hour), true)}}
+	before := model.Sample{Provider: model.Claude, Source: "claude-hud", Confidence: model.Confirmed, CapturedAt: at, Windows: []model.Window{model.NewWindow(model.Weekly, "all", 80, 7*24*time.Hour, at.Add(24*time.Hour), true)}}
 	before.StampWindows()
 	if _, e = s.Append(context.Background(), before); e != nil {
 		t.Fatal(e)
 	}
 	s.Close()
-	for i := 1;i <= 2;i++ {
+	for i := 1; i <= 2; i++ {
 		capture := at.Add(time.Duration(i) * time.Minute)
 		b, _ := json.Marshal(map[string]any{"updated_at": capture.Format(time.RFC3339), "seven_day": map[string]any{"used_percentage": 0, "resets_at": at.Add(7 * 24 * time.Hour).Format(time.RFC3339)}})
 		_ = os.WriteFile(c.Snapshot, b, 0600)

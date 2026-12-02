@@ -53,17 +53,17 @@ Objetivo: conocer en cualquier momento el estado real de cuota y el inventario d
 reinicios de ambos proveedores, con procedencia y antigüedad explícitas, y acumular
 histórico.
 
-**Implementación inicial de F1-1 a F1-8 preparada para revisión (2026-12-02).** Los criterios
-no se dan por cumplidos todavía: este entorno no tiene Go instalado y la red no
-permite descargarlo. `go build ./...`, `go test ./...` y `go vet ./...` se intentaron
-y terminaron con `go: command not found`. Pendientes: resolver dependencias y generar
-`go.sum`, aplicar `gofmt`, ejecutar las comprobaciones y verificar cobertura >80 %
-en `internal/engine` y `internal/collect`, además del binario sin CGO y su ayuda.
-La revisión sintáctica alternativa de los fuentes Go no sustituye esas comprobaciones.
-Además, F1-4 necesita revisar la búsqueda rápida si una sesión de un día antiguo sigue
-recibiendo eventos: el supuesto y el respaldo `--since` están documentados en README.
+**F1-1 a F1-8 hechas y verificadas (2026-12-02).** Implementadas por Codex, revisadas por
+Claude. Con Go 1.27.4: `go build`, `go vet` y `go test` limpios; `gofmt` aplicado; cobertura
+de `internal/engine` 100 % e `internal/collect` 96,7 %; los nueve escenarios de F1-8 pasan;
+binario sin CGO. Ejecutado contra las dos cuentas reales con resultado correcto: ventanas,
+fuentes, antigüedades e inventario de reinicios de ambos proveedores.
 
-### F1-1 · Esqueleto del proyecto · en revisión · Codex
+Pendiente menor, recogido en F1-11: la búsqueda rápida de F1-4 se detiene en el directorio
+de día más reciente con muestras, y una sesión de Codex iniciada un día anterior que siga
+recibiendo eventos podría tener datos más nuevos. Solo afecta a la fuente de respaldo.
+
+### F1-1 · Esqueleto del proyecto · hecha · Codex
 
 Módulo Go `github.com/eldodas/aisched`, Go 1.23+. Estructura de
 `ARCHITECTURE.md` §3: `cmd/aisched`, `internal/collect`, `internal/store`,
@@ -80,7 +80,7 @@ Rutas por omisión de `ARCHITECTURE.md` §8, respetando `XDG_DATA_HOME` y
 `aisched --help` lista los comandos; binario estático (sin CGO).
 **Prohibido**: credenciales o rutas absolutas del usuario en el repositorio.
 
-### F1-2 · Modelo normalizado · depende de F1-1 · en revisión · Codex
+### F1-2 · Modelo normalizado · depende de F1-1 · hecha · Codex
 
 `internal/model`. Los tipos de `ARCHITECTURE.md` §5: `Window`, `ResetCredit`, `Sample`,
 `TokenUsage`, con los enumerados `Provider`, `WindowKind` y `Confidence`.
@@ -98,7 +98,7 @@ Rutas por omisión de `ARCHITECTURE.md` §8, respetando `XDG_DATA_HOME` y
 `RESEARCH.md` §2.1 (todo a 0 % con `reset_after_seconds` = 18000 y 604800) produce dos
 ventanas con `Started == false`.
 
-### F1-3 · Colector de la API de Codex · depende de F1-2 · en revisión · Codex
+### F1-3 · Colector de la API de Codex · depende de F1-2 · hecha · Codex
 
 `internal/collect/codex_api.go`. Dos peticiones GET con el token OAuth de
 `~/.codex/auth.json`:
@@ -122,7 +122,7 @@ reinicios".
 **Prohibido**: cualquier petición que no sea GET. No tocar la ruta de canje.
 **Seguridad**: el token no aparece en logs, errores, trazas ni mensajes. Ni truncado.
 
-### F1-4 · Colector de rollouts de Codex · depende de F1-2 · en revisión · Codex
+### F1-4 · Colector de rollouts de Codex · depende de F1-2 · hecha · Codex
 
 `internal/collect/codex_rollout.go`. Recorre
 `~/.codex/sessions/<año>/<mes>/<día>/rollout-*.jsonl` y extrae de los `event_msg` de tipo
@@ -137,7 +137,7 @@ ignora líneas no parseables sin abortar; `source == "codex-rollout"`; marca la 
 real, que puede ser de días; no recorre el árbol completo cuando solo se pide la última
 muestra. Fixture: la muestra documentada en `RESEARCH.md` §2.1.
 
-### F1-5 · Colectores de Claude · depende de F1-2 · en revisión · Codex
+### F1-5 · Colectores de Claude · depende de F1-2 · hecha · Codex
 
 `internal/collect/claude_snapshot.go` — lee el snapshot que `claude-hud` ya escribe en
 `~/.local/share/aisched/claude-usage.json`. Esquema real:
@@ -171,7 +171,7 @@ ausentes y **no** se interpretan como ausencia de límites por modelo.
 **Seguridad**: el token del Keychain no se copia a disco, no se registra y no sale del
 proceso salvo hacia `api.anthropic.com`.
 
-### F1-6 · Persistencia · depende de F1-2 · en revisión · Codex
+### F1-6 · Persistencia · depende de F1-2 · hecha · Codex
 
 `internal/store`. Esquema SQLite de `ARCHITECTURE.md` §5 con migraciones versionadas.
 Histórico *append-only*.
@@ -182,7 +182,7 @@ uso; tests de migración desde base vacía y desde la versión anterior; los rei
 guardan por `id`, de modo que un reinicio canjeado o caducado se detecta por cambio de
 `status` y no por desaparición.
 
-### F1-7 · Resolución de fuentes y comandos `status` y `collect` · depende de F1-3..F1-6 · en revisión · Codex
+### F1-7 · Resolución de fuentes y comandos `status` y `collect` · depende de F1-3..F1-6 · hecha · Codex
 
 `internal/collect/resolver.go` más los comandos. El resolutor aplica la prioridad por
 proveedor de `ARCHITECTURE.md` §4 y, ante un fallo, **devuelve el último dato conocido con
@@ -195,7 +195,7 @@ y antigüedad de cada dato. Con todas las fuentes caídas informa de qué falta 
 arreglarlo, y sale con código distinto de cero. `--format json` disponible.
 `aisched collect` es idempotente y apto para cron.
 
-### F1-8 · Tests de escenarios de consumo y reinicio · depende de F1-6 · en revisión · Codex
+### F1-8 · Tests de escenarios de consumo y reinicio · depende de F1-6 · hecha · Codex
 
 Batería con reloj inyectado que cubra:
 
@@ -214,6 +214,77 @@ Batería con reloj inyectado que cubra:
 **Aceptación**: un test por escenario, con aserciones sobre el estado publicado y no sobre
 detalles internos. Cobertura de `internal/engine` e `internal/collect` por encima del 80 %.
 
+### F1-9 · Modelo de cuentas · depende de F1-8 · lista · Codex
+
+Diseño en `ARCHITECTURE.md` §10. **`Account` pasa a ser la entidad de primer nivel**: un
+proveedor ya no tiene una cuota, tiene N cuentas, cada una con sus ventanas, su inventario de
+reinicios y su política.
+
+Tres cuentas previstas:
+
+| ID | Proveedor | Plan | Política | Credenciales |
+|---|---|---|---|---|
+| `personal-claude` | claude | pro | `maximize` | `CLAUDE_CONFIG_DIR` sin definir → servicio `Claude Code-credentials` |
+| `personal-codex` | codex | plus | `maximize` | `CODEX_HOME` = `~/.codex` |
+| `cliente-1` | claude | team | `mixed` | `CLAUDE_CONFIG_DIR` = `~/.claude-cliente` → servicio `Claude Code-credentials-c0ea7e44` |
+
+Cambios:
+
+- Tipo `Account` en `internal/model` con `ID`, `Provider`, `Plan`, `Owner`, `Policy`
+  (`maximize` | `mixed`), `ConfigDir`, `Snapshot` y `Projects`.
+- `AccountID` obligatorio en `Sample`, `Window` y `ResetCredit`, y en las tablas
+  correspondientes. **Migración de esquema versionada**: las muestras ya existentes se
+  asignan a `personal-claude` o `personal-codex` según su proveedor.
+- Cuentas declaradas en `~/.config/aisched/config.toml` como tabla `[[account]]`. Sin
+  ninguna declarada, se crean implícitamente las dos personales, para que la instalación
+  actual siga funcionando sin tocar la configuración.
+- **Nombre del servicio del Keychain de Claude calculado, no fijado**: sin `ConfigDir`,
+  `Claude Code-credentials`; con `ConfigDir`, `Claude Code-credentials-` seguido de los 8
+  primeros caracteres hexadecimales del sha256 de la ruta absoluta normalizada en NFC. La
+  regla viene del propio binario de Claude Code, `RESEARCH.md` §2.5.
+- Codex por cuenta: `auth.json` y `sessions` se resuelven dentro del `CODEX_HOME` de la cuenta.
+- Snapshot de `claude-hud` por cuenta: cada cuenta de Claude declara su propio fichero.
+- `aisched status` agrupa por cuenta y muestra la política. `--account <id>` filtra.
+
+**Aceptación**: test de tabla del nombre del servicio con los dos vectores conocidos
+(`/home/usuario/.claude-cliente` → `c0ea7e44`; `/home/usuario/.claude-trabajo` →
+`0b347b51`) y con el caso sin `ConfigDir`; la migración conserva todas las muestras
+existentes; una cuenta declarada sin login produce `SourceUnavailable` con la orden exacta
+para iniciar sesión, **sin afectar a las demás cuentas**; las muestras de dos cuentas del
+mismo proveedor nunca se mezclan; la instalación actual sin `[[account]]` sigue dando el
+mismo `status` que antes.
+**Seguridad**: igual que F1-3 y F1-5. Ningún token en salidas, logs ni errores.
+
+### F1-10 · Política mixta y atribución · depende de F1-9 · lista · Codex
+
+Para la cuenta `cliente-1`, política `mixed` con dos bolsas dentro de la misma cuenta:
+
+- **Reservada**: presupuesto semanal para el trabajo del cliente, en puntos. Configurable.
+- **Excedente**: lo que quede por encima de la reserva.
+
+En esta fase solo se **modela y se muestra**; la liberación del excedente la decide el motor
+de la Fase 2. Hay que dejar preparado:
+
+- Campo `reserved_points` por cuenta en la configuración.
+- `aisched status` muestra, para una cuenta `mixed`, consumo, reserva y excedente
+  disponible por separado.
+- Registro de **proyecto** en cada muestra cuando se conozca, para poder justificar el
+  consumo ante el cliente.
+
+**Aceptación**: una cuenta `maximize` no muestra bolsas; una `mixed` sin `reserved_points`
+lo indica como configuración incompleta en lugar de asumir cero; la reserva nunca se
+presenta como capacidad perdida.
+
+### F1-11 · Búsqueda rápida de rollouts por fecha de modificación · depende de F1-4 · lista · Codex
+
+La búsqueda rápida de `codex_rollout.go` se detiene en el directorio de día más reciente con
+muestras. Una sesión iniciada un día anterior que siga recibiendo eventos puede tener datos
+más nuevos que los del día en curso. Ordenar los ficheros candidatos por fecha de
+modificación en lugar de por nombre de directorio.
+
+**Aceptación**: test con una sesión de ayer modificada hoy y una de hoy más antigua; gana la
+de ayer. La búsqueda rápida sigue sin recorrer el árbol completo.
+
 ### Criterios de aceptación de la Fase 1
 
 1. `aisched status` refleja el estado real de ambos proveedores, con fuente y antigüedad.
@@ -230,6 +301,12 @@ detalles internos. Cobertura de `internal/engine` e `internal/collect` por encim
 ---
 
 ## Fase 2 — Motor de planificación
+
+**Afectada por el multicuenta.** Todo el motor opera por cuenta, no por proveedor. La
+política `maximize` es la diseñada hasta ahora. La política `mixed` añade una regla: el
+excedente de la cuenta del cliente solo se libera cuando la ventana semanal está a punto de
+reiniciar **y** no hay trabajo de ese cliente pendiente en la cola. Si hay trabajo del cliente
+pendiente, el excedente no se ofrece aunque sobre cuota.
 
 El motor de caducidades es el componente central del proyecto y entra ya en esta fase,
 porque es el que resuelve el problema real: no perder reinicios ni cuota.

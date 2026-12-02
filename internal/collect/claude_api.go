@@ -11,12 +11,12 @@ import (
 )
 
 type ClaudeAPI struct {
-	Now Clock
-	Enabled bool
-	Client *http.Client
-	Timeout time.Duration
+	Now         Clock
+	Enabled     bool
+	Client      *http.Client
+	Timeout     time.Duration
 	Credentials func(context.Context) ([]byte, error)
-	Version func(context.Context) (string, error)
+	Version     func(context.Context) (string, error)
 }
 
 func KeychainCredentials(ctx context.Context) ([]byte, error) {
@@ -43,10 +43,10 @@ func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
 	}
 	var a struct {
 		OAuth struct {
-			Token string `json:"accessToken"`
-			Expires int64 `json:"expiresAt"`
-			Scopes []string `json:"scopes"`
-			Plan string `json:"subscriptionType"`
+			Token   string   `json:"accessToken"`
+			Expires int64    `json:"expiresAt"`
+			Scopes  []string `json:"scopes"`
+			Plan    string   `json:"subscriptionType"`
 		} `json:"claudeAiOauth"`
 	}
 	if decode(b, &a) != nil || a.OAuth.Token == "" {
@@ -94,35 +94,35 @@ func precise(p, v *float64) *float64 {
 func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
 	s := model.Sample{Provider: model.Claude, Source: "claude-api", CapturedAt: now.UTC(), Confidence: model.Confirmed}
 	var v struct {
-		Five *claudeWindow `json:"five_hour"`
-		Seven *claudeWindow `json:"seven_day"`
-		OAuth *claudeWindow `json:"seven_day_oauth_apps"`
-		Opus *claudeWindow `json:"seven_day_opus"`
+		Five   *claudeWindow `json:"five_hour"`
+		Seven  *claudeWindow `json:"seven_day"`
+		OAuth  *claudeWindow `json:"seven_day_oauth_apps"`
+		Opus   *claudeWindow `json:"seven_day_opus"`
 		Sonnet *claudeWindow `json:"seven_day_sonnet"`
 		Limits *[]struct {
-			Kind string `json:"kind"`
-			Group string `json:"group"`
-			Scope json.RawMessage `json:"scope"`
-			Percent *float64 `json:"percent"`
-			Precise *float64 `json:"percent_precise"`
-			Reset flexTime `json:"resets_at"`
-			Active *bool `json:"is_active"`
+			Kind    string          `json:"kind"`
+			Group   string          `json:"group"`
+			Scope   json.RawMessage `json:"scope"`
+			Percent *float64        `json:"percent"`
+			Precise *float64        `json:"percent_precise"`
+			Reset   flexTime        `json:"resets_at"`
+			Active  *bool           `json:"is_active"`
 		} `json:"limits"`
 		Breakdown json.RawMessage `json:"seven_day_breakdown"`
-		Cedar *struct {
-			Eligible bool `json:"eligible"`
-			Reason string `json:"ineligible_reason"`
-			Grants []struct {
-				ID string `json:"id"`
-				Label string `json:"label"`
-				Total int `json:"resets_total"`
-				Left int `json:"resets_left"`
-				Start time.Time `json:"starts_at"`
-				End time.Time `json:"ends_at"`
-				Clears []string `json:"clears"`
-				Paused bool `json:"paused"`
-				Usable *bool `json:"usable_now"`
-				Requires *bool `json:"use_requires_limit"`
+		Cedar     *struct {
+			Eligible bool   `json:"eligible"`
+			Reason   string `json:"ineligible_reason"`
+			Grants   []struct {
+				ID       string    `json:"id"`
+				Label    string    `json:"label"`
+				Total    int       `json:"resets_total"`
+				Left     int       `json:"resets_left"`
+				Start    time.Time `json:"starts_at"`
+				End      time.Time `json:"ends_at"`
+				Clears   []string  `json:"clears"`
+				Paused   bool      `json:"paused"`
+				Usable   *bool     `json:"usable_now"`
+				Requires *bool     `json:"use_requires_limit"`
 			} `json:"grants"`
 		} `json:"cedar_ember"`
 	}
@@ -173,7 +173,7 @@ func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
 				if name == "" {
 					var obj struct {
 						Model string `json:"model"`
-						Name string `json:"display_name"`
+						Name  string `json:"display_name"`
 					}
 					_ = json.Unmarshal(l.Scope, &obj)
 					name = obj.Model

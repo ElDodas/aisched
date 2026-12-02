@@ -14,8 +14,8 @@ import (
 )
 
 type CodexRollout struct {
-	Now Clock
-	Root string
+	Now       Clock
+	Root      string
 	Freshness time.Duration
 }
 
@@ -27,12 +27,13 @@ func (c CodexRollout) Collect(ctx context.Context) (model.Sample, error) {
 	if len(samples) == 0 {
 		return model.Sample{}, unavailable("codex-rollout", "no quota events found", "open a Codex session or enable the internal API explicitly")
 	}
-	return samples[len(samples) - 1], nil
+	return samples[len(samples)-1], nil
 }
 
 func (c CodexRollout) Since(ctx context.Context, since time.Time) ([]model.Sample, error) {
 	return c.read(ctx, &since)
 }
+
 // Solo se enumeran los directorios de fechas en orden inverso. La lectura de última
 // muestra se detiene en el primer día con eventos; no recorre el histórico entero.
 
@@ -59,7 +60,7 @@ func (c CodexRollout) read(ctx context.Context, since *time.Time) ([]model.Sampl
 				if ctx.Err() != nil {
 					return nil, unavailable("codex-rollout", "collection cancelled", "retry collection")
 				}
-				_, err := time.Parse("2006/01/02", y + "/" + m + "/" + d)
+				_, err := time.Parse("2006/01/02", y+"/"+m+"/"+d)
 				if err != nil {
 					continue
 				}
@@ -77,7 +78,7 @@ func (c CodexRollout) read(ctx context.Context, since *time.Time) ([]model.Sampl
 						continue
 					}
 					scan := bufio.NewScanner(f)
-					scan.Buffer(make([]byte, 64 * 1024), 4 * 1024 * 1024)
+					scan.Buffer(make([]byte, 64*1024), 4*1024*1024)
 					for scan.Scan() {
 						if ctx.Err() != nil {
 							_ = f.Close()
@@ -122,21 +123,21 @@ func (c CodexRollout) read(ctx context.Context, since *time.Time) ([]model.Sampl
 func ParseCodexRollout(b []byte) (model.Sample, error) {
 	s := model.Sample{Provider: model.Codex, Source: "codex-rollout", Confidence: model.Confirmed}
 	type rw struct {
-		Used *float64 `json:"used_percent"`
-		Minutes int64 `json:"window_minutes"`
-		Reset flexTime `json:"resets_at"`
+		Used    *float64 `json:"used_percent"`
+		Minutes int64    `json:"window_minutes"`
+		Reset   flexTime `json:"resets_at"`
 	}
 	var v struct {
 		Timestamp flexTime `json:"timestamp"`
-		Type string `json:"type"`
-		Payload struct {
-			Type string `json:"type"`
-			Info *model.TokenUsage `json:"info"`
+		Type      string   `json:"type"`
+		Payload   struct {
+			Type   string            `json:"type"`
+			Info   *model.TokenUsage `json:"info"`
 			Limits *struct {
-				Primary *rw `json:"primary"`
-				Secondary *rw `json:"secondary"`
-				Plan string `json:"plan_type"`
-				Credits json.RawMessage `json:"credits"`
+				Primary   *rw             `json:"primary"`
+				Secondary *rw             `json:"secondary"`
+				Plan      string          `json:"plan_type"`
+				Credits   json.RawMessage `json:"credits"`
 			} `json:"rate_limits"`
 		} `json:"payload"`
 	}
@@ -155,7 +156,7 @@ func ParseCodexRollout(b []byte) (model.Sample, error) {
 		if i == 1 {
 			kind = model.Weekly
 		}
-		s.Windows = append(s.Windows, model.NewWindow(kind, "all", *w.Used, time.Duration(w.Minutes) * time.Minute, w.Reset.Time, true))
+		s.Windows = append(s.Windows, model.NewWindow(kind, "all", *w.Used, time.Duration(w.Minutes)*time.Minute, w.Reset.Time, true))
 	}
 	return finish(s)
 }

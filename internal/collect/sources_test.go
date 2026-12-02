@@ -40,32 +40,32 @@ func TestCodexAPIRequests(t *testing.T) {
 	credits := string(fixture(t, "codex-resets.json"))
 	calls := 0
 	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
-			calls++
-			if r.Method != http.MethodGet || r.URL.Host != "chatgpt.com" || r.Header.Get("Authorization") != "Bearer synthetic-access" || r.Header.Get("chatgpt-account-id") != "synthetic-account" || r.Header.Get("User-Agent") != "codex_cli_rs/2.1.334" {
-				t.Fatal("invalid read-only request")
-			}
-			deadline, ok := r.Context().Deadline()
-			if !ok || time.Until(deadline) > 31 * time.Second {
-				t.Fatal("missing default timeout")
-			}
-			switch r.URL.Path {
-			case "/backend-api/wham/usage":
+		calls++
+		if r.Method != http.MethodGet || r.URL.Host != "chatgpt.com" || r.Header.Get("Authorization") != "Bearer synthetic-access" || r.Header.Get("chatgpt-account-id") != "synthetic-account" || r.Header.Get("User-Agent") != "codex_cli_rs/2.1.334" {
+			t.Fatal("invalid read-only request")
+		}
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) > 31*time.Second {
+			t.Fatal("missing default timeout")
+		}
+		switch r.URL.Path {
+		case "/backend-api/wham/usage":
 
-				return response(200, usage), nil
+			return response(200, usage), nil
 
-			case "/backend-api/wham/rate-limit-reset-credits":
+		case "/backend-api/wham/rate-limit-reset-credits":
 
-				return response(200, credits), nil
+			return response(200, credits), nil
 
-			default:
+		default:
 
-				t.Fatal("unexpected endpoint")
-				return nil, nil
-			}
-		})}
+			t.Fatal("unexpected endpoint")
+			return nil, nil
+		}
+	})}
 	c := CodexAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true, AuthPath: path, Client: client, Version: version}
+		return frozen
+	}, Enabled: true, AuthPath: path, Client: client, Version: version}
 	s, e := c.Collect(context.Background())
 	if e != nil || calls != 2 || s.Source != "codex-api" {
 		t.Fatal(calls, e)
@@ -78,9 +78,9 @@ func TestCodexAPIRequests(t *testing.T) {
 	for _, code := range []int{401, 500} {
 		calls = 0
 		c.Client = &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
-				calls++
-				return response(code, "synthetic-access"), nil
-			})}
+			calls++
+			return response(code, "synthetic-access"), nil
+		})}
 		_, e = c.Collect(context.Background())
 		if e == nil || strings.Contains(e.Error(), "synthetic-access") || calls != 1 {
 			t.Fatal("unsafe API error")
@@ -113,23 +113,23 @@ func TestClaudeAPIRequests(t *testing.T) {
 	b := fixture(t, "claude-api.json")
 	calls := 0
 	c := ClaudeAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true, Version: version, Credentials: func(context.Context) ([]byte, error) {
-			return credentials, nil
-		}, Client: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
-				calls++
-				if r.Method != "GET" || r.URL.String() != "https://api.anthropic.com/api/oauth/usage?cedar_ember=1" || r.Header.Get("anthropic-beta") != "oauth-2025-04-20" || r.Header.Get("User-Agent") != "claude-cli/2.1.334 (external, cli)" || r.Header.Get("Authorization") != "Bearer synthetic-access" {
-					t.Fatal("invalid Claude GET")
-				}
-				return response(200, string(b)), nil
-			})}}
+		return frozen
+	}, Enabled: true, Version: version, Credentials: func(context.Context) ([]byte, error) {
+		return credentials, nil
+	}, Client: &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != "GET" || r.URL.String() != "https://api.anthropic.com/api/oauth/usage?cedar_ember=1" || r.Header.Get("anthropic-beta") != "oauth-2025-04-20" || r.Header.Get("User-Agent") != "claude-cli/2.1.334 (external, cli)" || r.Header.Get("Authorization") != "Bearer synthetic-access" {
+			t.Fatal("invalid Claude GET")
+		}
+		return response(200, string(b)), nil
+	})}}
 	s, e := c.Collect(context.Background())
 	if e != nil || s.Plan != "pro" || calls != 1 {
 		t.Fatal(s, e)
 	}
 	c.Client = &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
-			return response(401, "synthetic-access"), nil
-		})}
+		return response(401, "synthetic-access"), nil
+	})}
 	_, e = c.Collect(context.Background())
 	var auth *AuthError
 	if !errors.As(e, &auth) || !auth.Expired || strings.Contains(e.Error(), "synthetic-access") {
@@ -160,16 +160,16 @@ func TestClaudeAPIRequests(t *testing.T) {
 func TestHTTPFailuresAndJWT(t *testing.T) {
 	for _, code := range []int{302, 403, 429, 500} {
 		c := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
-				return response(code, "private body"), nil
-			})}
+			return response(code, "private body"), nil
+		})}
 		_, e := get(context.Background(), c, time.Second, "https://api.anthropic.com/api/oauth/usage", nil, "claude-api", false)
 		if e == nil || strings.Contains(e.Error(), "private body") {
 			t.Fatal("unsafe HTTP failure")
 		}
 	}
 	c := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
-			return nil, fmt.Errorf("synthetic-access")
-		})}
+		return nil, fmt.Errorf("synthetic-access")
+	})}
 	_, e := get(context.Background(), c, time.Second, "https://example.invalid", nil, "fixture", false)
 	if e == nil || strings.Contains(e.Error(), "synthetic-access") {
 		t.Fatal("transport leak")
@@ -182,7 +182,7 @@ func TestHTTPFailuresAndJWT(t *testing.T) {
 		t.Fatal("timeout ignored")
 	}
 	c.Transport = transport(func(*http.Request) (*http.Response, error) {
-		return response(200, strings.Repeat("x", 4 * 1024 * 1024 + 1)), nil
+		return response(200, strings.Repeat("x", 4*1024*1024+1)), nil
 	})
 	if _, e = get(context.Background(), c, 0, "https://example.invalid", nil, "fixture", false); e == nil {
 		t.Fatal("oversized response accepted")
@@ -198,7 +198,7 @@ func TestHTTPFailuresAndJWT(t *testing.T) {
 		t.Fatal("invalid JWT accepted")
 	}
 	for _, payload := range []string{`{"https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}`, `{"https://api.openai.com/auth/chatgpt_plan_type":"plus"}`} {
-		if codexPlan("x." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + ".x") != "plus" {
+		if codexPlan("x."+base64.RawURLEncoding.EncodeToString([]byte(payload))+".x") != "plus" {
 			t.Fatal("missing plan claim")
 		}
 	}
@@ -206,7 +206,7 @@ func TestHTTPFailuresAndJWT(t *testing.T) {
 
 func executable(t *testing.T, dir, name, body string) {
 	t.Helper()
-	if e := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n" + body + "\n"), 0700); e != nil {
+	if e := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -245,43 +245,43 @@ func TestCollectorsDetectRuntimeVersion(t *testing.T) {
 	executable(t, dir, "codex", "echo 'codex-cli 0.172.0'")
 	executable(t, dir, "security", `echo '{"claudeAiOauth":{"accessToken":"synthetic-access","scopes":["user:profile"]}}'`)
 	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
-			if r.URL.Host == "api.anthropic.com" {
-				return response(200, string(fixture(t, "claude-api.json"))), nil
-			}
-			if strings.HasSuffix(r.URL.Path, "usage") {
-				return response(200, string(fixture(t, "codex-usage.json"))), nil
-			}
-			return response(200, string(fixture(t, "codex-resets.json"))), nil
-		})}
+		if r.URL.Host == "api.anthropic.com" {
+			return response(200, string(fixture(t, "claude-api.json"))), nil
+		}
+		if strings.HasSuffix(r.URL.Path, "usage") {
+			return response(200, string(fixture(t, "codex-usage.json"))), nil
+		}
+		return response(200, string(fixture(t, "codex-resets.json"))), nil
+	})}
 	if _, e := (ClaudeAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true, Client: client}).Collect(context.Background()); e != nil {
+		return frozen
+	}, Enabled: true, Client: client}).Collect(context.Background()); e != nil {
 		t.Fatal(e)
 	}
 	path := filepath.Join(dir, "credentials.json")
 	_ = os.WriteFile(path, []byte(`{"tokens":{"access_token":"synthetic-access","account_id":"test"}}`), 0600)
 	if _, e := (CodexAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true, Client: client, AuthPath: path}).Collect(context.Background()); e != nil {
+		return frozen
+	}, Enabled: true, Client: client, AuthPath: path}).Collect(context.Background()); e != nil {
 		t.Fatal(e)
 	}
 	bad := func(context.Context) (string, error) {
 		return "bad", nil
 	}
 	if _, e := (CodexAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true, Version: bad, AuthPath: path}).Collect(context.Background()); e == nil {
+		return frozen
+	}, Enabled: true, Version: bad, AuthPath: path}).Collect(context.Background()); e == nil {
 		t.Fatal("invalid version accepted")
 	}
 	if _, e := (ClaudeAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true, Version: bad}).Collect(context.Background()); e == nil {
+		return frozen
+	}, Enabled: true, Version: bad}).Collect(context.Background()); e == nil {
 		t.Fatal("invalid version accepted")
 	}
 	_ = os.Remove(filepath.Join(dir, "claude"))
 	if _, e := (ClaudeAPI{Now: func() time.Time {
-			return frozen
-		}, Enabled: true}).Collect(context.Background()); e == nil {
+		return frozen
+	}, Enabled: true}).Collect(context.Background()); e == nil {
 		t.Fatal("version detection failure ignored")
 	}
 }
@@ -295,16 +295,16 @@ func TestLocalFiles(t *testing.T) {
 	b := fixture(t, "codex-rollout.jsonl")
 	_ = os.WriteFile(filepath.Join(oldDir, "rollout-old.jsonl"), b, 0600)
 	newer := strings.ReplaceAll(string(b), "2026-11-25T18:00:00Z", "2026-12-02T18:00:00Z")
-	_ = os.WriteFile(filepath.Join(newDir, "rollout-new.jsonl"), []byte("bad\n{}\n" + newer), 0600)
+	_ = os.WriteFile(filepath.Join(newDir, "rollout-new.jsonl"), []byte("bad\n{}\n"+newer), 0600)
 	_ = os.WriteFile(filepath.Join(newDir, "other.jsonl"), []byte("ignored"), 0600)
 	c := CodexRollout{Now: func() time.Time {
-			return frozen
-		}, Root: root}
+		return frozen
+	}, Root: root}
 	s, e := c.Collect(context.Background())
 	if e != nil || !s.CapturedAt.Equal(frozen) || s.Stale {
 		t.Fatal(s, e)
 	}
-	history, e := c.Since(context.Background(), frozen.Add(-8 * 24 * time.Hour))
+	history, e := c.Since(context.Background(), frozen.Add(-8*24*time.Hour))
 	if e != nil || len(history) != 2 || !history[0].Stale {
 		t.Fatal(history, e)
 	}
@@ -352,7 +352,7 @@ func (f cacheFunc) Latest(c context.Context, p model.Provider) (model.Sample, er
 func TestResolverPrioritiesAndFallback(t *testing.T) {
 	good := func(p model.Provider, source string, stale, inventory bool) Source {
 		return SourceFunc(func(context.Context) (model.Sample, error) {
-			s := model.Sample{Provider: p, Source: source, CapturedAt: frozen, Confidence: model.Confirmed, Stale: stale, InventoryKnown: inventory, Windows: []model.Window{model.NewWindow(model.Session, "all", 5, 5 * time.Hour, frozen.Add(time.Hour), true)}}
+			s := model.Sample{Provider: p, Source: source, CapturedAt: frozen, Confidence: model.Confirmed, Stale: stale, InventoryKnown: inventory, Windows: []model.Window{model.NewWindow(model.Session, "all", 5, 5*time.Hour, frozen.Add(time.Hour), true)}}
 			s.StampWindows()
 			return s, nil
 		})
@@ -361,8 +361,8 @@ func TestResolverPrioritiesAndFallback(t *testing.T) {
 		return model.Sample{}, unavailable("fixture", "down", "retry")
 	})
 	r := Resolver{Now: func() time.Time {
-			return frozen
-		}, CodexAPI: good(model.Codex, "codex-api", false, true), CodexLocal: fail, ClaudeLocal: good(model.Claude, "claude-hud", false, false), ClaudeAPI: good(model.Claude, "claude-api", false, true)}
+		return frozen
+	}, CodexAPI: good(model.Codex, "codex-api", false, true), CodexLocal: fail, ClaudeLocal: good(model.Claude, "claude-hud", false, false), ClaudeAPI: good(model.Claude, "claude-api", false, true)}
 	s := r.Resolve(context.Background(), model.Codex)
 	if s.Failed || s.Sample.Source != "codex-api" || len(s.Observations) != 1 {
 		t.Fatal(s)
@@ -429,8 +429,8 @@ func TestResolverPrioritiesAndFallback(t *testing.T) {
 func TestAuthClassificationAndRedirectIsolation(t *testing.T) {
 	for _, body := range []string{`{"code":"token_expired"}`, `{"error":{"code":"expired_token"}}`, `{"error":"token_expired"}`} {
 		c := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
-				return response(401, body), nil
-			})}
+			return response(401, body), nil
+		})}
 		_, err := get(context.Background(), c, time.Second, "https://chatgpt.com/backend-api/wham/usage", nil, "codex-api", false)
 		var auth *AuthError
 		var unavailable *SourceUnavailable
@@ -440,15 +440,15 @@ func TestAuthClassificationAndRedirectIsolation(t *testing.T) {
 	}
 	calls := 0
 	c := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
-			calls++
-			if r.URL.Host != "chatgpt.com" {
-				t.Fatal("credential redirect followed")
-			}
-			resp := response(302, "")
-			resp.Header.Set("Location", "https://example.invalid")
-			return resp, nil
-		})}
-	if _, err := get(context.Background(), c, time.Second, "https://chatgpt.com/backend-api/wham/usage", map[string]string{"Authorization": "Bearer synthetic-access"}, "codex-api", false);err == nil || calls != 1 {
+		calls++
+		if r.URL.Host != "chatgpt.com" {
+			t.Fatal("credential redirect followed")
+		}
+		resp := response(302, "")
+		resp.Header.Set("Location", "https://example.invalid")
+		return resp, nil
+	})}
+	if _, err := get(context.Background(), c, time.Second, "https://chatgpt.com/backend-api/wham/usage", map[string]string{"Authorization": "Bearer synthetic-access"}, "codex-api", false); err == nil || calls != 1 {
 		t.Fatal("redirect isolation failed")
 	}
 }

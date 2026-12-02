@@ -12,15 +12,15 @@ import (
 )
 
 type Config struct {
-	DB string
-	Snapshot string
-	File string
-	Auth string
-	Sessions string
-	AllowCodexAPI bool
+	DB             string
+	Snapshot       string
+	File           string
+	Auth           string
+	Sessions       string
+	AllowCodexAPI  bool
 	AllowClaudeAPI bool
-	Timeout time.Duration
-	Freshness time.Duration
+	Timeout        time.Duration
+	Freshness      time.Duration
 }
 
 func Load() (Config, error) {
@@ -75,9 +75,10 @@ func Load() (Config, error) {
 	}
 	return c, nil
 }
+
 // Subconjunto deliberado de TOML: claves escalares documentadas, sin secciones.
 
-func (c *Config)set(key, value string) error {
+func (c *Config) set(key, value string) error {
 	bad := func() error {
 		return fmt.Errorf("invalid configuration key or value for %s", key)
 	}

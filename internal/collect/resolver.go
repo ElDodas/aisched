@@ -9,30 +9,30 @@ import (
 )
 
 type Cache interface {
-	Latest(context.Context, model.Provider)(model.Sample, error)
+	Latest(context.Context, model.Provider) (model.Sample, error)
 }
 
 type InventoryCache interface {
-	LatestInventory(context.Context, model.Provider)(model.Sample, error)
+	LatestInventory(context.Context, model.Provider) (model.Sample, error)
 }
 
 type Resolver struct {
-	Now Clock
-	Cache Cache
-	CodexAPI Source
-	CodexLocal Source
+	Now         Clock
+	Cache       Cache
+	CodexAPI    Source
+	CodexLocal  Source
 	ClaudeLocal Source
-	ClaudeAPI Source
+	ClaudeAPI   Source
 }
 
 type Result struct {
-	Provider model.Provider `json:"provider"`
-	Sample *model.Sample `json:"sample"`
-	Inventory *model.Sample `json:"inventory,omitempty"`
+	Provider     model.Provider `json:"provider"`
+	Sample       *model.Sample  `json:"sample"`
+	Inventory    *model.Sample  `json:"inventory,omitempty"`
 	Observations []model.Sample `json:"-"`
-	Warnings []string `json:"warnings"`
-	FromCache bool `json:"from_cache"`
-	Failed bool `json:"failed"`
+	Warnings     []string       `json:"warnings"`
+	FromCache    bool           `json:"from_cache"`
+	Failed       bool           `json:"failed"`
 }
 
 func (r Resolver) Resolve(ctx context.Context, p model.Provider) Result {

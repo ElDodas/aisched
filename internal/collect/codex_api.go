@@ -13,19 +13,19 @@ import (
 )
 
 type CodexAPI struct {
-	Now Clock
-	Enabled bool
+	Now      Clock
+	Enabled  bool
 	AuthPath string
-	Client *http.Client
-	Timeout time.Duration
-	Version func(context.Context) (string, error)
+	Client   *http.Client
+	Timeout  time.Duration
+	Version  func(context.Context) (string, error)
 }
 
 type codexAuth struct {
 	Tokens struct {
 		AccessToken string `json:"access_token"`
-		AccountID string `json:"account_id"`
-		IDToken string `json:"id_token"`
+		AccountID   string `json:"account_id"`
+		IDToken     string `json:"id_token"`
 	} `json:"tokens"`
 }
 
@@ -106,36 +106,36 @@ func (c CodexAPI) Collect(ctx context.Context) (model.Sample, error) {
 }
 
 type codexWindow struct {
-	Used *float64 `json:"used_percent"`
-	Seconds int64 `json:"limit_window_seconds"`
-	After *int64 `json:"reset_after_seconds"`
-	Reset flexTime `json:"reset_at"`
+	Used    *float64 `json:"used_percent"`
+	Seconds int64    `json:"limit_window_seconds"`
+	After   *int64   `json:"reset_after_seconds"`
+	Reset   flexTime `json:"reset_at"`
 }
 
 func ParseCodexAPI(usage, credits []byte, now time.Time) (model.Sample, error) {
 	s := model.Sample{Provider: model.Codex, Source: "codex-api", CapturedAt: now.UTC(), Confidence: model.Confirmed}
 	var u struct {
-		Plan string `json:"plan_type"`
+		Plan   string `json:"plan_type"`
 		Limits *struct {
-			Primary *codexWindow `json:"primary_window"`
+			Primary   *codexWindow `json:"primary_window"`
 			Secondary *codexWindow `json:"secondary_window"`
 		} `json:"rate_limit"`
 		Summary struct {
-			Available *int `json:"available_count"`
+			Available  *int `json:"available_count"`
 			Applicable *int `json:"applicable_available_count"`
 		} `json:"rate_limit_reset_credits"`
 		Credits json.RawMessage `json:"credits"`
 	}
 	var inventory struct {
 		Credits *[]struct {
-			ID string `json:"id"`
-			Supported bool `json:"is_supported_by_plan"`
-			Status string `json:"status"`
-			Title string `json:"title"`
-			Granted time.Time `json:"granted_at"`
-			Expires time.Time `json:"expires_at"`
+			ID            string     `json:"id"`
+			Supported     bool       `json:"is_supported_by_plan"`
+			Status        string     `json:"status"`
+			Title         string     `json:"title"`
+			Granted       time.Time  `json:"granted_at"`
+			Expires       time.Time  `json:"expires_at"`
 			RedeemStarted *time.Time `json:"redeem_started_at"`
-			Redeemed *time.Time `json:"redeemed_at"`
+			Redeemed      *time.Time `json:"redeemed_at"`
 		} `json:"credits"`
 	}
 	if decode(usage, &u) != nil || decode(credits, &inventory) != nil || u.Limits == nil || inventory.Credits == nil {
@@ -155,7 +155,7 @@ func ParseCodexAPI(usage, credits []byte, now time.Time) (model.Sample, error) {
 			kind = model.Weekly
 		}
 		started := !(*w.Used == 0 && w.After != nil && *w.After == w.Seconds)
-		s.Windows = append(s.Windows, model.NewWindow(kind, "all", *w.Used, time.Duration(w.Seconds) * time.Second, w.Reset.Time, started))
+		s.Windows = append(s.Windows, model.NewWindow(kind, "all", *w.Used, time.Duration(w.Seconds)*time.Second, w.Reset.Time, started))
 	}
 	for _, r := range *inventory.Credits {
 		var applicable *bool

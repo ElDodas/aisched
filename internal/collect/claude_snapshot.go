@@ -9,17 +9,17 @@ import (
 )
 
 type ClaudeSnapshot struct {
-	Now Clock
-	Path string
+	Now       Clock
+	Path      string
 	Freshness time.Duration
 }
 
 type claudeWindow struct {
-	Used *float64 `json:"used_percentage"`
+	Used        *float64 `json:"used_percentage"`
 	Utilization *float64 `json:"utilization"`
-	Precise *float64 `json:"utilization_precise"`
-	Reset flexTime `json:"resets_at"`
-	DisplayName string `json:"display_name"`
+	Precise     *float64 `json:"utilization_precise"`
+	Reset       flexTime `json:"resets_at"`
+	DisplayName string   `json:"display_name"`
 }
 
 func (c ClaudeSnapshot) Collect(ctx context.Context) (model.Sample, error) {
@@ -36,10 +36,10 @@ func (c ClaudeSnapshot) Collect(ctx context.Context) (model.Sample, error) {
 func ParseClaudeSnapshot(b []byte, now time.Time, freshness time.Duration) (model.Sample, error) {
 	s := model.Sample{Provider: model.Claude, Source: "claude-hud", Confidence: model.Confirmed}
 	var v struct {
-		Updated flexTime `json:"updated_at"`
-		Five *claudeWindow `json:"five_hour"`
-		Seven *claudeWindow `json:"seven_day"`
-		Scoped []claudeWindow `json:"model_scoped"`
+		Updated flexTime       `json:"updated_at"`
+		Five    *claudeWindow  `json:"five_hour"`
+		Seven   *claudeWindow  `json:"seven_day"`
+		Scoped  []claudeWindow `json:"model_scoped"`
 	}
 	if decode(b, &v) != nil || v.Updated.IsZero() {
 		return model.Sample{}, unavailable(s.Source, "invalid snapshot or missing updated_at", "refresh claude-hud snapshot")
@@ -63,7 +63,7 @@ func ParseClaudeSnapshot(b []byte, now time.Time, freshness time.Duration) (mode
 	}
 	for _, w := range v.Scoped {
 		if w.Utilization != nil {
-			s.Windows = append(s.Windows, model.NewWindow(model.WeeklyScoped, w.DisplayName, *w.Utilization, 7 * 24 * time.Hour, w.Reset.Time, true))
+			s.Windows = append(s.Windows, model.NewWindow(model.WeeklyScoped, w.DisplayName, *w.Utilization, 7*24*time.Hour, w.Reset.Time, true))
 		}
 	}
 	return finish(s)

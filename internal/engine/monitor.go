@@ -9,15 +9,16 @@ import (
 )
 
 type Monitor struct {
-	Now func() time.Time
-	state map[model.Provider]model.Sample
+	Now     func() time.Time
+	state   map[model.Provider]model.Sample
 	pending map[string]model.Window
-	known map[string]model.Window
+	known   map[string]model.Window
 }
 
 func NewMonitor(now func() time.Time) *Monitor {
 	return &Monitor{Now: now, state: map[model.Provider]model.Sample{}, pending: map[string]model.Window{}, known: map[string]model.Window{}}
 }
+
 // Referencia conceptual: salvaguarda documentada en CodexBar (MIT), RESEARCH.md §3.
 // Implementación propia.
 // Observe preserva el dato anterior durante la doble confirmación de una caída
@@ -41,7 +42,7 @@ func (m *Monitor) Observe(s model.Sample) model.Sample {
 		oldReset, oldReal := p.ResetsAt()
 		newReset, newReal := w.ResetsAt()
 		natural := oldReal && !s.CapturedAt.Before(oldReset) && newReal && newReset.After(oldReset)
-		suspicious := w.UsedPercent <= 1 && p.UsedPercent > w.UsedPercent + 1 && !natural
+		suspicious := w.UsedPercent <= 1 && p.UsedPercent > w.UsedPercent+1 && !natural
 		if suspicious {
 			candidate, found := m.pending[pendingKey]
 			ct, cr := candidate.ResetsAt()
@@ -59,6 +60,7 @@ func (m *Monitor) Observe(s model.Sample) model.Sample {
 	m.state[s.Provider] = s.Clone()
 	return s
 }
+
 // View marca la antigüedad sin proyectar consumo ni reinicios no observados.
 
 func (m *Monitor) View(p model.Provider, freshness time.Duration) (model.Sample, bool) {

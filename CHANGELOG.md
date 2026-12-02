@@ -155,3 +155,42 @@ comportamiento ni dependencias.
   identificar con certeza.
 - La verificación en vivo de los endpoints internos quedó bloqueada por el clasificador de
   permisos de la sesión.
+
+---
+
+### Fase 1 verificada y multicuenta diseñado — 2026-12-02
+
+**Verificado**
+
+- Go 1.27.4 instalado. `go build`, `go vet` y `go test` limpios. `gofmt` aplicado a los 18
+  ficheros, que Codex no había podido formatear sin Go. Cobertura: `engine` 100 %,
+  `collect` 96,7 %. Los nueve escenarios de F1-8 pasan.
+- **Primera ejecución contra las cuentas reales, correcta**: ventanas, fuentes, antigüedades
+  e inventario de reinicios de Codex (2) y de Claude (1).
+- Primera observación del ratio de Codex: 21 % de ventana de 5 h ↔ 3 % semanal, unos 14,3
+  puntos por ventana completa, intervalo 11,6–17,1 por el redondeo. La semilla de 16 cae dentro.
+
+**Decidido**
+
+- **ADR-004**: interfaz web empaquetada con Tauri v2, con `aisched` como *sidecar*. Requisito
+  vinculante: no depender de Claude, de artifacts ni de conexión. "Install as app" de Claude
+  Desktop descartado por exigir sesión iniciada y conexión.
+- **Multicuenta**: `Account` como entidad de primer nivel. Política `maximize` para las cuentas
+  propias y `mixed` para la del cliente (reserva intocable más excedente aprovechable).
+- **El proveedor por tarea no está fijado**: proveedor preferido y coste por proveedor.
+
+**Hallazgo**
+
+- `CLAUDE_CONFIG_DIR` namespacea la entrada del Keychain con un sufijo sha256 de 8
+  caracteres, leído en el binario de Claude Code. Dos cuentas conviven sin intercambiar
+  credenciales ni refrescar tokens propios.
+
+**Aplicado en el sistema del usuario**
+
+- `~/.claude-cliente/` preparado; alias `claude-cliente` en `~/.zshrc`; falta solo el login.
+- Modelo por omisión de Codex: `gpt-6.1-sol` → `gpt-6.2-sol`. Copia en
+  `~/.codex/config.toml.bak-20261202`.
+- `~/.config/aisched/config.toml` con las dos API de lectura activadas.
+
+**Añadido**: F1-9 (modelo de cuentas), F1-10 (política mixta), F1-11 (búsqueda de rollouts
+por fecha de modificación); `ARCHITECTURE.md` §10 y §11; `RESEARCH.md` §2.5, §8.5 y §13.

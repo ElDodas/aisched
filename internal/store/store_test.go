@@ -12,7 +12,7 @@ import (
 
 func sample() model.Sample {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
-	return model.Sample{Provider: model.Codex, Source: "fixture", CapturedAt: now, Confidence: model.Confirmed, Windows: []model.Window{model.NewWindow(model.Session, "all", 20, 5 * time.Hour, now.Add(time.Hour), true)}, ResetCredits: []model.ResetCredit{{ID: "credit", Provider: model.Codex, Status: "available", GrantedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour)}}}
+	return model.Sample{Provider: model.Codex, Source: "fixture", CapturedAt: now, Confidence: model.Confirmed, Windows: []model.Window{model.NewWindow(model.Session, "all", 20, 5*time.Hour, now.Add(time.Hour), true)}, ResetCredits: []model.ResetCredit{{ID: "credit", Provider: model.Codex, Status: "available", GrantedAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour)}}}
 }
 
 func TestMigrations(t *testing.T) {
@@ -55,7 +55,7 @@ func TestAppendOnlyAndIdentity(t *testing.T) {
 	}
 	defer s.Close()
 	first := sample()
-	for i := 0;i < 2;i++ {
+	for i := 0; i < 2; i++ {
 		added, e := s.Append(ctx, first)
 		if e != nil || added != (i == 0) {
 			t.Fatal(added, e)
