@@ -94,9 +94,10 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 		// Capacidad perdiéndose: una vez por semana, en las últimas 12 h, si es relevante.
 		if r.Week.Started && r.Week.Lost >= 10 && r.Week.ResetsAt.Sub(now) <= 12*time.Hour && r.Week.ResetsAt.After(now) {
 			cands = append(cands, note{
-				Key:   fmt.Sprintf("lost/%s/%d", name, r.Week.ResetsAt.Unix()),
+				// Redondeado: las fuentes dan 03:59:59 o 04:00:00 para el mismo reinicio.
+				Key:   fmt.Sprintf("lost/%s/%d", name, r.Week.ResetsAt.Round(10*time.Minute).Unix()),
 				Title: name + ": se pierden ~" + fmt.Sprintf("%.0f", r.Week.Lost) + " puntos",
-				Body:  fmt.Sprintf("La semana se reinicia a las %s. Aún caben ~%.0f puntos.", r.Week.ResetsAt.Local().Format("15:04"), r.Week.Reachable),
+				Body:  fmt.Sprintf("La semana se reinicia a las %s. Aún caben ~%.0f puntos.", r.Week.ResetsAt.Round(time.Minute).Local().Format("15:04"), r.Week.Reachable),
 				Rank:  1,
 			})
 		}

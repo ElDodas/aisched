@@ -65,3 +65,23 @@ func TestNotifyUnsalvableClosesOnce(t *testing.T) {
 		t.Fatal("an unsalvable credit is announced once and then forgotten")
 	}
 }
+
+// Regresión: la API y el snapshot redondean distinto el mismo reinicio (03:59:59 frente a
+// 04:00:00); el aviso de capacidad perdida no debe repetirse por eso.
+func TestNotifyLostKeyStableAcrossSourceRounding(t *testing.T) {
+	now := time.Date(2026, 12, 2, 20, 0, 0, 0, time.Local)
+	reset := time.Date(2026, 12, 3, 4, 0, 0, 0, time.Local)
+	log := sentLog{Sent: map[string]time.Time{}}
+	n := decideNote(now, planWith(now, plan.Week{Started: true, Lost: 40, ResetsAt: reset}), log)
+	if n == nil {
+		t.Fatal("expected lost-capacity note")
+	}
+	log.Sent[n.Key] = now
+	again := decideNote(now.Add(2*time.Hour), planWith(now, plan.Week{Started: true, Lost: 40, ResetsAt: reset.Add(-time.Second)}), log)
+	if again != nil {
+		t.Fatalf("same reset one second apart must not notify twice: %+v", again)
+	}
+	if !strings.Contains(n.Body, "04:00") {
+		t.Fatalf("body should show the rounded reset time: %q", n.Body)
+	}
+}
