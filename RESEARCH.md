@@ -995,6 +995,17 @@ Un aviso a tres días llega cuando ya es imposible encadenar las dos fases. Reco
   recordándolo.
 
 
+> **Corrección pendiente de verificar (2026-12-02).** El cálculo anterior supone que la fase B
+> también tiene que caber antes de la caducidad útil. Probablemente no es así: en Codex la
+> semana se ancla al primer uso y el reinicio es "Full reset (Weekly + 5 hr)", así que canjear
+> arrancaría **una semana nueva de 7 días** y la fase B dispondría de ella entera. Si se
+> confirma, la restricción solo afecta a la fase A: llegar al 100 % y canjear antes del
+> reinicio natural. La antelación necesaria bajaría a unos **3,1 días en Codex y 3,8 en
+> Claude**, que es lo que propuso el usuario. Y el valor de un reinicio pasaría a medirse en
+> **días muertos evitados**, no en puntos devueltos. Se confirma con el primer canje real
+> observando `reset_at` justo después. Hasta entonces el motor usa el cálculo conservador
+> y lo etiqueta como tal.
+
 ### 8.5 Primera observación real del ratio de Codex
 
 Al ejecutar `aisched status` por primera vez contra la cuenta real (2026-12-02 ~19:45), la

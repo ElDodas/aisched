@@ -410,6 +410,11 @@ ventana sale etiquetada como **estimada**; el momento de canje recomendado es "e
 utilización sea máxima", no "lo más tarde posible"; la distinción de `use_requires_limit`
 entre proveedores se respeta (obligatorio en Codex por técnica, en Claude por aritmética).
 
+**Supuesto por verificar en F2-2**: si canjear arranca una semana nueva (`RESEARCH.md` §8.4,
+nota final), la fase B no está limitada por la caducidad útil. El motor debe modelarlo como un
+parámetro explícito, `redeem_restarts_week`, con valor conservador `false` hasta que se observe
+un canje real, y mostrar en la salida qué supuesto está usando.
+
 ### F2-3 · Presupuesto y avisos · depende de F2-2 · lista · Codex
 
 Comando `aisched budget`: presupuesto semanal restante por proveedor, ritmo actual, y
