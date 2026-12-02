@@ -286,6 +286,33 @@ modificación en lugar de por nombre de directorio.
 **Aceptación**: test con una sesión de ayer modificada hoy y una de hoy más antigua; gana la
 de ayer. La búsqueda rápida sigue sin recorrer el árbol completo.
 
+### F1-12 · Prioridad de Claude y consumo monótono · depende de F1-9 · lista · Codex
+
+**Fallo real observado el 2026-12-02.** El snapshot de `claude-hud` lo escriben todas las
+sesiones abiertas de Claude Code sobre el mismo fichero, y las sesiones dormidas envían
+porcentajes de hace días. Con cuatro sesiones abiertas (tres de ellas de 5 a 7 días) el
+fichero daba semanal 27 % y ventana de 5 h nula; la API, en el mismo instante, 35,5 % y
+62,4 %. Detalle en `ARCHITECTURE.md` §5, invariante 4.
+
+Cambios:
+
+1. **Invertir la prioridad de Claude** en el resolutor: `claude-api` primero, `claude-hud`
+   solo como respaldo cuando la API no esté disponible. Por cuenta.
+2. **Invariante 4, para todas las fuentes y proveedores**: dentro de una misma ventana (mismo
+   `resets_at`), una muestra con menos `UsedPercent` que la anterior conocida es obsoleta
+   aunque su `captured_at` sea nuevo. Se persiste igual (histórico *append-only*), pero
+   marcada como descartada con su motivo, y el resolutor no la publica.
+3. Cuando el respaldo `claude-hud` se use, `status` debe decir explícitamente que es el
+   respaldo y por qué no se usó la API.
+4. Una ventana nula en el snapshot **no borra** una ventana conocida de la API en el mismo
+   periodo: ausente en una fuente no significa ausente.
+
+**Aceptación**: test con el caso real (API 35,5 % y snapshot 27 % en el mismo `resets_at`):
+se publica 35,5; test de una muestra decreciente de Codex en la misma ventana: descartada;
+test de un reinicio legítimo (cambia `resets_at`): el descenso **sí** se acepta, sin romper los
+escenarios 3 y 4 de F1-8; test de ventana nula en el snapshot con ventana conocida en la API.
+Todos los tests existentes siguen pasando.
+
 ### Criterios de aceptación de la Fase 1
 
 1. `aisched status` refleja el estado real de ambos proveedores, con fuente y antigüedad.

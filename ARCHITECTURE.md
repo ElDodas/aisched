@@ -48,7 +48,7 @@ oficial y soportado.
 
 ### ADR-003 — Go como lenguaje
 
-**Decisión**: Go 1.23+.
+**Decisión**: Go 1.26+ (subido desde 1.23 porque `golang.org/x/text` v0.44 lo exige).
 
 Preferencia del usuario, y encaja con la forma del proyecto: un binario estático sin
 dependencias de ejecución, apto para cron y para un *daemon* ligero, con cliente HTTP y
@@ -127,7 +127,7 @@ registra siempre cuál se usó.
 | Proveedor | Prioridad 1 | Prioridad 2 | Prioridad 3 |
 |---|---|---|---|
 | Codex | `wham/usage` + `wham/rate-limit-reset-credits` — verificados en vivo, inventario completo de reinicios | rollout `~/.codex/sessions/**/rollout-*.jsonl` — local, sin red | — |
-| Claude | snapshot de `claude-hud` — oficial, sin red, ya activado | `oauth/usage?cedar_ember=1` — **única vía para los reinicios extraordinarios** | CLI PTY (`claude /status`) |
+| Claude | `oauth/usage?cedar_ember=1` — precisión decimal y **única vía para los reinicios extraordinarios** | snapshot de `claude-hud` — sin red, **solo como respaldo** (ver invariante 4) | CLI PTY (`claude /status`) |
 
 Credenciales: Codex lee el token OAuth de `~/.codex/auth.json`; Claude lo lee del Keychain
 (`Claude Code-credentials`). Cabeceras de Codex confirmadas: `Authorization: Bearer`,
@@ -195,6 +195,19 @@ inventado. El reloj de la ventana arranca con la primera petición, no con el ca
 
 **Invariante 3 — un dato ausente no es un cero.** Si el proveedor no reporta una ventana,
 la ventana está ausente.
+
+**Invariante 4 — dentro de una misma ventana, el consumo no baja.** Si dos muestras
+comparten ventana (mismo `resets_at`), la más reciente no puede tener menos `UsedPercent`
+que la anterior. Una muestra que lo incumpla es **obsoleta aunque su `captured_at` sea
+nuevo**, y se descarta con el motivo registrado.
+
+Motivo, observado el 2026-12-02: el snapshot de `claude-hud` lo escriben **todas** las
+sesiones abiertas de Claude Code, cada 5 segundos y sobre el mismo fichero. Claude Code solo
+actualiza la cuota de una sesión cuando esa sesión hace una petición, de modo que una sesión
+abierta hace una semana sigue enviando los porcentajes de hace una semana. Gana la última que
+escribe. Con cuatro sesiones abiertas el fichero mostraba semanal 27 % y ventana de 5 h
+nula, mientras la API daba 35,5 % y 62,4 %. Un `captured_at` reciente no garantiza un dato
+reciente.
 
 ---
 
