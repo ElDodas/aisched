@@ -58,6 +58,7 @@ func newCommand(now func() time.Time) *cobra.Command {
 		root.AddCommand(cmd)
 	}
 	root.AddCommand(planCommand(now, &format))
+	root.AddCommand(serveCommand(now))
 	return root
 }
 

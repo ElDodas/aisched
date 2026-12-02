@@ -222,3 +222,29 @@ func TestSecondCreditPicksBestWeek(t *testing.T) {
 		t.Fatal("a salvable credit must have a latest start")
 	}
 }
+
+// El calendario canjeando tiene menos días muertos y más puntos que sin canjear.
+func TestTimelineRedeemBeatsNoRedeem(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	st := State{Now: at("2026-12-02 18:40"), Credits: []model.ResetCredit{
+		credit("c1", model.Codex, at("2026-11-12 21:10"), at("2026-12-12 21:10")),
+		credit("c2", model.Codex, at("2026-11-26 05:53"), at("2026-12-26 05:53")),
+	}}
+	r := Analyze(st, p)
+	if !r.Calendar.To.Equal(at("2026-12-14 00:00")) {
+		t.Fatalf("calendar ends %v, want Monday 14 00:00", r.Calendar.To.In(madrid))
+	}
+	if r.Calendar.Points <= r.CalendarNoRedeem.Points {
+		t.Fatalf("redeeming %.1f must beat not redeeming %.1f", r.Calendar.Points, r.CalendarNoRedeem.Points)
+	}
+	if len(r.Calendar.Redeems) == 0 || len(r.CalendarNoRedeem.Redeems) != 0 {
+		t.Fatalf("redeems: with %d, without %d", len(r.Calendar.Redeems), len(r.CalendarNoRedeem.Redeems))
+	}
+	total := 0.0
+	for _, s := range r.CalendarNoRedeem.Slots {
+		total += s.Points
+	}
+	if total > 100*float64(1+len(r.CalendarNoRedeem.Resets))+1e-6 {
+		t.Fatalf("without redeeming, %.1f points exceed one budget per week", total)
+	}
+}

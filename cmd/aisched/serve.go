@@ -1,0 +1,116 @@
+package main
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/eldodas/aisched/internal/config"
+)
+
+//go:embed web/index.html
+var indexHTML []byte
+
+func serveCommand(now func() time.Time) *cobra.Command {
+	var addr string
+	var refresh time.Duration
+	var restarts bool
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "Servir la interfaz web en este equipo (solo loopback)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := loopbackOnly(addr); err != nil {
+				return err
+			}
+			c, err := config.Load()
+			if err != nil {
+				return err
+			}
+			h := newServer(c, now, refresh, restarts)
+			fmt.Fprintf(cmd.OutOrStdout(), "aisched en http://%s\n", addr)
+			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+			return srv.ListenAndServe()
+		},
+	}
+	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8742", "Dirección de escucha; solo se admite loopback")
+	cmd.Flags().DurationVar(&refresh, "refresh", time.Minute, "Antigüedad máxima de los datos servidos")
+	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear arranca una semana nueva (sin verificar)")
+	return cmd
+}
+
+// loopbackOnly impide exponer datos de las cuentas fuera de este equipo.
+func loopbackOnly(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("addr must be host:port: %w", err)
+	}
+	if host == "localhost" {
+		return nil
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("refusing to listen on %q: account data must stay on this machine; use 127.0.0.1", host)
+	}
+	return nil
+}
+
+type planServer struct {
+	mu       sync.Mutex
+	build    func(ctx context.Context) ([]accountPlan, error)
+	now      func() time.Time
+	refresh  time.Duration
+	cached   []byte
+	cachedAt time.Time
+}
+
+func newServer(c config.Config, now func() time.Time, refresh time.Duration, restarts bool) http.Handler {
+	s := &planServer{now: now, refresh: refresh, build: func(ctx context.Context) ([]accountPlan, error) {
+		return buildPlans(ctx, c, now, "", restarts)
+	}}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(indexHTML)
+	})
+	mux.HandleFunc("GET /api/plan", s.handlePlan)
+	return mux
+}
+
+// handlePlan sirve el plan, recalculado como mucho una vez por refresh: cada cálculo
+// consulta las API de los proveedores y guarda una muestra.
+func (s *planServer) handlePlan(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if s.cached == nil || s.now().Sub(s.cachedAt) >= s.refresh {
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		plans, err := s.build(ctx)
+		if err != nil {
+			if s.cached == nil {
+				w.WriteHeader(http.StatusBadGateway)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+				return
+			}
+			// Se sirve el último plan válido; la interfaz muestra su antigüedad.
+		} else {
+			body, err := json.Marshal(map[string]any{"generated_at": s.now(), "accounts": plans})
+			if err != nil {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			s.cached, s.cachedAt = body, s.now()
+		}
+	}
+	_, _ = w.Write(s.cached)
+}

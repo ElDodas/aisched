@@ -40,29 +40,52 @@ func planCommand(now func() time.Time, format *string) *cobra.Command {
 }
 
 type accountPlan struct {
-	Account model.Account `json:"account"`
-	Report  *plan.Report  `json:"report,omitempty"`
-	Rate    plan.Rate     `json:"session_rate"`
-	Skipped string        `json:"skipped,omitempty"`
+	Account    model.Account  `json:"account"`
+	Windows    []model.Window `json:"windows"`
+	Source     string         `json:"source,omitempty"`
+	CapturedAt *time.Time     `json:"captured_at,omitempty"`
+	Fallback   bool           `json:"fallback,omitempty"`
+	Warnings   []string       `json:"warnings"`
+	Report     *plan.Report   `json:"report,omitempty"`
+	Rate       plan.Rate      `json:"session_rate"`
+	Skipped    string         `json:"skipped,omitempty"`
 }
 
 func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, restarts bool) error {
-	accounts, e := selectAccounts(c, accountID)
+	plans, e := buildPlans(ctx, c, now, accountID, restarts)
 	if e != nil {
 		return e
 	}
+	if format == "json" {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(plans)
+	}
+	writePlan(out, plans)
+	return nil
+}
+
+// buildPlans recoge el estado de cada cuenta, lo persiste y ejecuta el motor.
+func buildPlans(ctx context.Context, c config.Config, now func() time.Time, accountID string, restarts bool) ([]accountPlan, error) {
+	accounts, e := selectAccounts(c, accountID)
+	if e != nil {
+		return nil, e
+	}
 	db, e := store.Open(c.DB)
 	if e != nil {
-		return e
+		return nil, e
 	}
 	defer db.Close()
 	status, _, e := gather(ctx, db, c, now, nil, accounts)
 	if e != nil {
-		return e
+		return nil, e
 	}
-	var plans []accountPlan
+	plans := []accountPlan{}
 	for _, pr := range status.Providers {
-		ap := accountPlan{Account: pr.Account}
+		ap := accountPlan{Account: pr.Account, Warnings: pr.Warnings, Fallback: pr.Fallback}
+		if pr.Sample != nil {
+			ap.Windows, ap.Source, ap.CapturedAt = pr.Sample.Windows, pr.Sample.Source, &pr.Sample.CapturedAt
+		}
 		switch {
 		case pr.Account.Policy != model.Maximize:
 			ap.Skipped = "política mixta: el reparto entre reserva y excedente aún no está en el motor"
@@ -71,7 +94,7 @@ func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() tim
 		default:
 			history, err := db.History(ctx, pr.Account.ID, now().Add(-24*time.Hour))
 			if err != nil {
-				return err
+				return nil, err
 			}
 			st := stateFor(now(), pr.Sample, pr.Inventory, history)
 			p := plan.Defaults(pr.Account.Provider, time.Local)
@@ -82,13 +105,7 @@ func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() tim
 		}
 		plans = append(plans, ap)
 	}
-	if format == "json" {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		return enc.Encode(plans)
-	}
-	writePlan(out, plans)
-	return nil
+	return plans, nil
 }
 
 // stateFor traduce la muestra resuelta al estado que necesita el motor.

@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aisched</title>
+<style>
+:root{
+  --bg:#f6f5f2; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e3e1db;
+  --codex:#2f6fde; --codex-soft:#dbe6fb; --claude:#c8642e; --claude-soft:#f6e0d3;
+  --cliente:#7a5bc7; --cliente-soft:#e7e0f6;
+  --ok:#2e8a57; --ok-soft:#d8efe1; --warn:#b97a10; --warn-soft:#f7ead0;
+  --bad:#c23b3b; --bad-soft:#f6dada; --dead:#ecebe7;
+  --mark:#fff8c5; --mark-ink:#7a6200;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#141414; --panel:#1d1d1c; --ink:#ecebe6; --muted:#9a9891; --line:#2e2d2b;
+    --codex:#6a9ef5; --codex-soft:#1d2c47; --claude:#e58a57; --claude-soft:#3d271b;
+    --cliente:#a68cf0; --cliente-soft:#2c2442;
+    --ok:#5cc489; --ok-soft:#173326; --warn:#e3a944; --warn-soft:#3a2d12;
+    --bad:#ef6b6b; --bad-soft:#3d1c1c; --dead:#232321;
+    --mark:#3a3413; --mark-ink:#f0d96a;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#141414; --panel:#1d1d1c; --ink:#ecebe6; --muted:#9a9891; --line:#2e2d2b;
+  --codex:#6a9ef5; --codex-soft:#1d2c47; --claude:#e58a57; --claude-soft:#3d271b;
+  --cliente:#a68cf0; --cliente-soft:#2c2442;
+  --ok:#5cc489; --ok-soft:#173326; --warn:#e3a944; --warn-soft:#3a2d12;
+  --bad:#ef6b6b; --bad-soft:#3d1c1c; --dead:#232321;
+  --mark:#3a3413; --mark-ink:#f0d96a;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased}
+.wrap{max-width:1180px;margin:0 auto;padding:20px 16px 48px}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:6px}
+h1{font-size:20px;margin:0;letter-spacing:-.01em}
+.now{color:var(--muted);font-variant-numeric:tabular-nums}
+.mock{background:var(--mark);color:var(--mark-ink);border-radius:8px;padding:8px 12px;
+  font-size:13px;margin:10px 0 22px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+  margin:30px 0 12px;font-weight:600}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;
+  border-top:4px solid var(--acc)}
+.card.codex{--acc:var(--codex);--acc-soft:var(--codex-soft)}
+.card.claude{--acc:var(--claude);--acc-soft:var(--claude-soft)}
+.card.cliente{--acc:var(--cliente);--acc-soft:var(--cliente-soft)}
+.who{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.who b{font-size:15px}
+.pill{font-size:11.5px;padding:2px 8px;border-radius:99px;background:var(--acc-soft);color:var(--acc);font-weight:600}
+.pill.grey{background:var(--dead);color:var(--muted)}
+.instr{font-size:21px;font-weight:650;line-height:1.25;margin:12px 0 4px;letter-spacing:-.01em}
+.instr.bad{color:var(--bad)} .instr.ok{color:var(--ok)} .instr.idle{color:var(--muted)}
+.why{color:var(--muted);font-size:13.5px;margin:0 0 14px}
+.target{display:flex;align-items:center;gap:10px;background:var(--acc-soft);border-radius:10px;
+  padding:9px 12px;margin-bottom:14px;font-size:13.5px}
+.target .big{font-size:19px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums}
+.dots{margin-left:auto;display:flex;gap:4px}
+.dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--acc)}
+.dot.full{background:var(--acc)} .dot.half{background:linear-gradient(90deg,var(--acc) 50%,transparent 50%)}
+.meter{margin:9px 0}
+.mrow{display:flex;justify-content:space-between;font-size:12.5px;color:var(--muted);margin-bottom:4px;
+  font-variant-numeric:tabular-nums}
+.mrow b{color:var(--ink);font-weight:600}
+.bar{height:10px;border-radius:99px;background:var(--dead);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.u{background:var(--acc)}
+.r{background:repeating-linear-gradient(45deg,var(--ok) 0 4px,var(--ok-soft) 4px 8px)}
+.l{background:repeating-linear-gradient(45deg,var(--bad) 0 4px,var(--bad-soft) 4px 8px)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:6px}
+.legend span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;
+  margin-right:5px;vertical-align:-1px;background:var(--sw)}
+.src{font-size:11.5px;color:var(--muted);margin-top:10px;border-top:1px dashed var(--line);padding-top:8px}
+code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);padding:1px 6px;border-radius:5px}
+
+/* calendario */
+.calhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.seg{display:inline-flex;background:var(--dead);border-radius:9px;padding:3px}
+.seg button{border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;
+  padding:5px 12px;border-radius:7px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--panel);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.gain{font-size:13px;color:var(--muted)}
+.gain b{color:var(--ink)}
+.calwrap{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow-x:auto}
+.cal{display:grid;grid-template-columns:120px repeat(14,minmax(62px,1fr));min-width:1000px}
+.cal > div{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:7px 6px;min-height:70px}
+.cal .hd{min-height:0;text-align:center;font-size:12px;color:var(--muted);padding:8px 4px}
+.cal .hd b{display:block;font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
+.cal .hd.today{background:var(--mark)} .cal .hd.today b{color:var(--mark-ink)}
+.cal .lab{font-size:12.5px;font-weight:600;display:flex;flex-direction:column;justify-content:center;gap:2px}
+.cal .lab small{font-weight:400;color:var(--muted)}
+.cell{position:relative;display:flex;flex-direction:column;gap:4px}
+.cell.past{opacity:.38}
+.cell.today{background:color-mix(in srgb,var(--mark) 45%,transparent)}
+.cell.dead{background:repeating-linear-gradient(-45deg,var(--dead) 0 6px,transparent 6px 12px)}
+.slot{height:15px;border-radius:5px;border:1.5px solid var(--c)}
+.slot.plan{background:var(--cs)}
+.slot.done{background:var(--c)}
+.slot.now{background:linear-gradient(90deg,var(--c) 33%,var(--cs) 33%);animation:p 1.6s ease-in-out infinite}
+@keyframes p{50%{opacity:.55}}
+.tag{font-size:10.5px;line-height:1.2;font-weight:600;padding:2px 4px;border-radius:4px}
+.tag.redeem{background:var(--ok-soft);color:var(--ok)}
+.tag.dl{background:var(--bad-soft);color:var(--bad)}
+.tag.rs{color:var(--muted);font-weight:500}
+.tag.deadt{color:var(--muted);font-weight:500}
+.row-codex{--c:var(--codex);--cs:var(--codex-soft)}
+.row-claude{--c:var(--claude);--cs:var(--claude-soft)}
+.row-cliente{--c:var(--cliente);--cs:var(--cliente-soft)}
+.callegend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}
+.callegend em{font-style:normal;display:inline-flex;align-items:center;gap:6px}
+.sw{width:18px;height:11px;border-radius:4px;border:1.5px solid var(--muted);display:inline-block}
+
+/* tabla */
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:13.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:600;background:color-mix(in srgb,var(--dead) 50%,transparent)}
+tr:last-child td{border-bottom:0}
+td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
+.st{font-weight:650;font-size:12px;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.st.ok{background:var(--ok-soft);color:var(--ok)} .st.warn{background:var(--warn-soft);color:var(--warn)}
+.tbl{overflow-x:auto}
+.foot{margin-top:28px;font-size:12.5px;color:var(--muted)}
+.foot li{margin:3px 0}
+@media (max-width:640px){.instr{font-size:18px}}
+</style>
+<style>
+.err{background:var(--bad-soft);color:var(--bad);border-radius:8px;padding:8px 12px;font-size:13px;margin:10px 0}
+.stale{color:var(--warn);font-weight:600}
+.instr.urgente{color:var(--bad)} .instr.ok{color:var(--ok)} .instr.espera,.instr.info{color:var(--muted)}
+.skip{color:var(--muted);font-size:14px;margin:12px 0}
+.note{font-size:12.5px;color:var(--muted);margin:10px 0 22px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>aisched</h1>
+    <span class="now" id="now"></span>
+    <span class="now" id="fresh"></span>
+  </header>
+  <div id="error"></div>
+  <p class="note">Instrucciones calculadas por el motor. Las semillas de puntos por ventana son estimadas; los supuestos están al final.</p>
+
+  <h2>Ahora</h2>
+  <div class="cards" id="cards"></div>
+
+  <h2>Calendario</h2>
+  <div class="calhead">
+    <div class="seg" role="group" aria-label="Plan">
+      <button id="bCon" aria-pressed="true">Canjeando reinicios</button>
+      <button id="bSin" aria-pressed="false">Sin canjear</button>
+    </div>
+    <span class="gain" id="gain"></span>
+  </div>
+  <div class="calwrap"><div class="cal" id="cal"></div></div>
+  <div class="callegend">
+    <em><span class="sw" style="background:var(--dead)"></span>ventana planificada</em>
+    <em><span class="tag redeem">◆ canjear</span>canjear reinicio</em>
+    <em><span class="tag dl">⚑ límite</span>caducidad útil</em>
+    <em><span class="tag rs">↻</span>reinicio natural</em>
+    <em><span class="sw" style="background:repeating-linear-gradient(-45deg,var(--dead) 0 4px,transparent 4px 8px)"></span>día muerto: cuota agotada esperando al reinicio</em>
+  </div>
+
+  <h2>Reinicios extraordinarios</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>Cuenta</th><th>Caduca de verdad</th><th>Canjear</th><th>Empezar a gastar como tarde</th><th>Valor</th><th>Estado</th></tr></thead>
+    <tbody id="credits"></tbody>
+  </table></div>
+
+  <ul class="foot" id="foot"></ul>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const WD = ['dom','lun','mar','mié','jue','vie','sáb'];
+const D = s => s ? new Date(s) : null;
+const valid = d => d && d.getFullYear() > 1;
+const hm = d => d.toLocaleTimeString('es-ES', {hour:'2-digit', minute:'2-digit'});
+const day = d => valid(d) ? WD[d.getDay()] + ' ' + d.getDate() + ' · ' + hm(d) : 'ya pasó';
+const num = (v, k=1) => (v ?? 0).toLocaleString('es-ES', {minimumFractionDigits:k, maximumFractionDigits:k});
+const sameDay = (a, b) => a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate();
+const NAMES = {'personal-codex':'Codex · personal', 'personal-claude':'Claude · personal', 'cliente-1':'Claude · cliente'};
+const POLICY = {maximize:'maximizar', mixed:'mixta'};
+const rowClass = a => a.id === 'cliente-1' ? 'cliente' : a.provider;
+const STATUS = {salvable:['ok','salvable'], en_riesgo:['warn','en riesgo'], no_salvable:['warn','no salvable']};
+
+let data = null, mode = 'con';
+
+function win(ap, kind) { return (ap.windows || []).find(w => w.kind === kind && w.scope === 'all'); }
+
+function card(ap) {
+  const a = ap.account, cls = rowClass(a);
+  const head = `<div class="who"><b>${esc(NAMES[a.id] || a.id)}</b><span class="pill">${esc(a.plan || '—')}</span><span class="pill">${esc(POLICY[a.policy] || a.policy)}</span></div>`;
+  if (!ap.report) return `<section class="card ${cls}">${head}<p class="skip">${esc(ap.skipped)}</p></section>`;
+  const r = ap.report, adv = r.advice;
+  const s = win(ap, 'session'), w = win(ap, 'weekly');
+  const done = r.today.done != null ? ` · llevas ${num(r.today.done)} desde las ${hm(D(r.today.done_since))}` : '';
+  const dots = r.today.slots.map(sl => `<span class="dot ${sl.current ? 'half' : ''}"></span>`).join('');
+  let meters = '';
+  if (s) meters += `<div class="meter"><div class="mrow"><span>Ventana de 5 h</span><span><b>${num(s.used_percent)} %</b>${s.resets_at ? ' · reinicia ' + hm(D(s.resets_at)) : ' · sin iniciar'}</span></div><div class="bar"><i class="u" style="width:${s.used_percent}%"></i></div></div>`;
+  if (w) {
+    const wk = r.week;
+    const bar = wk.started
+      ? `<i class="u" style="width:${wk.used}%"></i><i class="r" style="width:${wk.reachable}%"></i><i class="l" style="width:${wk.lost}%"></i>`
+      : `<i class="u" style="width:${wk.used}%"></i><i class="r" style="width:${wk.remaining}%"></i>`;
+    const legend = wk.started
+      ? `<span style="--sw:var(--acc)">usado ${num(wk.used)}</span><span style="--sw:var(--ok)">rescatable ${num(wk.reachable)}</span><span style="--sw:var(--bad)">perdido ${num(wk.lost)}</span>`
+      : `<span style="--sw:var(--ok)">semana sin empezar: no se pierde nada</span>`;
+    meters += `<div class="meter"><div class="mrow"><span>Semana</span><span><b>${num(w.used_percent)} %</b>${wk.started ? ' · reinicia ' + day(D(wk.resets_at)) : ''}</span></div><div class="bar">${bar}</div><div class="legend">${legend}</div></div>`;
+  }
+  const age = ap.captured_at ? Math.round((Date.now() - D(ap.captured_at)) / 60000) : null;
+  const src = `Fuente: ${esc(ap.source || '—')}${ap.fallback ? ' (respaldo)' : ''} · ${age === null ? '—' : 'hace ' + age + ' min'}`;
+  return `<section class="card ${cls}">${head}
+    <p class="instr ${esc(adv.severity)}">${esc(adv.text)}</p><p class="why">${esc(adv.why)}</p>
+    <div class="target"><span>Objetivo de hoy</span><span class="big">${num(r.today.target, 0)} pts</span><span>${done}</span><span class="dots">${dots}</span></div>
+    ${meters}<div class="src">${src}</div></section>`;
+}
+
+function calendar() {
+  const accounts = data.accounts.filter(ap => ap.report);
+  if (!accounts.length) { $('cal').innerHTML = ''; return; }
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const days = [...Array(14)].map((_, i) => new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i));
+  let html = '<div class="hd"></div>' + days.map(d => `<div class="hd${sameDay(d, now) ? ' today' : ''}">${WD[d.getDay()]}<b>${d.getDate()}</b></div>`).join('');
+  const gains = [];
+  for (const ap of accounts) {
+    const r = ap.report, tl = mode === 'con' ? r.calendar : r.calendar_no_redeem, cls = rowClass(ap.account);
+    html += `<div class="lab row-${cls}"><span style="color:var(--c)">${esc(NAMES[ap.account.id] || ap.account.id)}</span><small>${esc(ap.account.plan || '')}</small></div>`;
+    let dead = 0;
+    for (const d of days) {
+      const past = d < new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const slots = tl.slots.filter(s => sameDay(D(s.start), d));
+      const tags = [];
+      (tl.redeems || []).filter(x => sameDay(D(x), d)).forEach(() => tags.push(['redeem', '◆ canjear']));
+      (tl.resets || []).filter(x => sameDay(D(x), d)).forEach(x => tags.push(['rs', '↻ ' + hm(D(x))]));
+      if (mode === 'con') r.credits.filter(c => c.status !== 'no_salvable' && sameDay(D(c.useful_expiry), d))
+        .forEach(c => tags.push(['dl', '⚑ ' + hm(D(c.useful_expiry))]));
+      const isDead = !past && !slots.length && !sameDay(d, now);
+      if (isDead) dead++;
+      html += `<div class="cell row-${cls}${past ? ' past' : ''}${sameDay(d, now) ? ' today' : ''}${isDead ? ' dead' : ''}">`
+        + slots.map(s => `<div class="slot ${s.current ? 'now' : 'plan'}" title="${hm(D(s.start))}–${hm(D(s.end))} · ${num(s.points)} pts"></div>`).join('')
+        + tags.map(([c, t]) => `<div class="tag ${c}">${esc(t)}</div>`).join('')
+        + (isDead ? '<div class="tag deadt">agotada</div>' : '') + '</div>';
+    }
+    gains.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: <b>${num(tl.points, 0)} pts</b>, ${dead} días muertos`);
+  }
+  $('cal').innerHTML = html;
+  $('gain').innerHTML = 'Hasta el domingo 2 semanas vista — ' + gains.join(' · ');
+  $('bCon').setAttribute('aria-pressed', mode === 'con');
+  $('bSin').setAttribute('aria-pressed', mode === 'sin');
+}
+
+function credits() {
+  const rows = [];
+  for (const ap of data.accounts.filter(a => a.report)) for (const c of ap.report.credits) {
+    const useful = D(c.useful_expiry), declared = D(c.declared_expiry);
+    const differs = valid(useful) && valid(declared) && Math.abs(useful - declared) > 60000;
+    const [cls, label] = STATUS[c.status] || ['warn', c.status];
+    rows.push(`<tr><td><b>${esc(NAMES[ap.account.id] || ap.account.id)}</b><br><span style="color:var(--muted);font-size:12px">${esc(c.title)}</span></td>
+      <td><b>${day(useful)}</b>${differs ? `<br><span class="strike">${day(declared)}</span>` : ''}</td>
+      <td>${c.status === 'no_salvable' ? '—' : day(D(c.redeem_at)) + ', al llegar al 100 %'}</td>
+      <td>${c.status === 'no_salvable' ? '—' : day(D(c.latest_start))}</td>
+      <td>${num(c.value, 0)}</td><td><span class="st ${cls}">${label}</span></td></tr>`);
+  }
+  $('credits').innerHTML = rows.join('') || '<tr><td colspan="6" style="color:var(--muted)">Sin reinicios disponibles.</td></tr>';
+}
+
+function foot() {
+  const items = ['<b>No hay botón de canjear.</b> El canje lo haces tú en claude.ai o en la web de Codex.',
+    '"Caduca de verdad" = lo que llegue antes: la caducidad que dice el proveedor o el reinicio natural de la semana en la que se canjea.'];
+  for (const ap of data.accounts.filter(a => a.report)) {
+    const p = ap.report.params;
+    items.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: ${num(p.PointsPerWindow, 0)} puntos por ventana (estimado), ${p.WindowsPerDay} ventanas al día, no antes de las ${String(Math.floor(p.DayStart / 3.6e12)).padStart(2, '0')}:00.`);
+  }
+  const anyCredit = data.accounts.find(a => a.report && a.report.credits.length);
+  if (anyCredit) items.push('<b>Supuesto sin comprobar:</b> ' + esc(anyCredit.report.credits[0].assumption) + '. Se confirma con el primer canje real.');
+  $('foot').innerHTML = items.map(i => `<li>${i}</li>`).join('');
+}
+
+function render() {
+  if (!data) return;
+  $('cards').innerHTML = data.accounts.map(card).join('');
+  calendar(); credits(); foot();
+  const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
+  $('fresh').innerHTML = mins > 3 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
+}
+
+async function load() {
+  try {
+    const res = await fetch('/api/plan', {cache: 'no-store'});
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || res.status);
+    data = body; $('error').innerHTML = '';
+  } catch (e) {
+    $('error').innerHTML = `<div class="err">No se pudo actualizar: ${esc(e.message)}. Se muestran los últimos datos.</div>`;
+  }
+  render();
+}
+
+function tick() {
+  const n = new Date();
+  $('now').textContent = n.toLocaleDateString('es-ES', {weekday:'long', day:'numeric', month:'long'}) + ' · ' + hm(n);
+}
+
+$('bCon').onclick = () => { mode = 'con'; calendar(); };
+$('bSin').onclick = () => { mode = 'sin'; calendar(); };
+tick(); setInterval(tick, 30000);
+load(); setInterval(load, 60000);
+</script>
+</body>
+</html>

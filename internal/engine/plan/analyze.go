@@ -233,17 +233,32 @@ type Today struct {
 type Report struct {
 	Week    Week     `json:"week"`
 	Credits []Credit `json:"credits"`
-	Today   Today    `json:"today"`
-	Advice  Advice   `json:"advice"`
-	Params  Params   `json:"params"`
+	// Calendar y CalendarNoRedeem: el mismo horizonte canjeando y sin canjear, para que se
+	// vea lo que aporta cada reinicio en días muertos evitados.
+	Calendar         Timeline `json:"calendar"`
+	CalendarNoRedeem Timeline `json:"calendar_no_redeem"`
+	Today            Today    `json:"today"`
+	Advice           Advice   `json:"advice"`
+	Params           Params   `json:"params"`
 }
 
 // Analyze ejecuta todo el motor para una cuenta con política maximize.
 func Analyze(st State, p Params) Report {
 	r := Report{Week: AnalyzeWeek(st, p), Credits: AnalyzeCredits(st, p), Params: p}
+	horizon := CalendarEnd(st.Now, p)
+	r.Calendar = ProjectTimeline(st, r.Credits, horizon, p)
+	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, p)
 	r.Today = today(st, r, p)
 	r.Advice = advise(st, r, p)
 	return r
+}
+
+// CalendarEnd: final del domingo de la semana siguiente, en hora local. Dos semanas
+// completas de lunes a domingo, como en la maqueta.
+func CalendarEnd(now time.Time, p Params) time.Time {
+	l := now.In(p.Location)
+	monday := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, p.Location).AddDate(0, 0, -((int(l.Weekday()) + 6) % 7))
+	return monday.AddDate(0, 0, 14)
 }
 
 func today(st State, r Report, p Params) Today {
