@@ -218,7 +218,7 @@ function card(ap) {
   return `<section class="card ${cls}">${head}
     <p class="instr ${esc(adv.severity)}">${esc(adv.text)}</p><p class="why">${esc(adv.why)}</p>
     <div class="target"><span>Objetivo de hoy</span><span class="big">${num(r.today.target, 0)} pts</span><span>${done}</span><span class="dots">${dots}</span></div>
-    ${meters}<div class="src">${src}</div></section>`;
+    ${meters}<div class="src">${src} · modo ${esc(r.mode)}: ${esc(r.mode_reason)}</div></section>`;
 }
 
 function calendar() {

@@ -22,6 +22,7 @@ func serveCommand(now func() time.Time) *cobra.Command {
 	var addr string
 	var refresh time.Duration
 	var restarts bool
+	var mode string
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Servir la interfaz web en este equipo (solo loopback)",
@@ -30,11 +31,14 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			if err := loopbackOnly(addr); err != nil {
 				return err
 			}
+			if err := validMode(mode); err != nil {
+				return err
+			}
 			c, err := config.Load()
 			if err != nil {
 				return err
 			}
-			h := newServer(c, now, refresh, restarts)
+			h := newServer(c, now, refresh, options{restarts, mode})
 			fmt.Fprintf(cmd.OutOrStdout(), "aisched en http://%s\n", addr)
 			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
 			return srv.ListenAndServe()
@@ -43,6 +47,7 @@ func serveCommand(now func() time.Time) *cobra.Command {
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8742", "Dirección de escucha; solo se admite loopback")
 	cmd.Flags().DurationVar(&refresh, "refresh", time.Minute, "Antigüedad máxima de los datos servidos")
 	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear arranca una semana nueva (sin verificar)")
+	cmd.Flags().StringVar(&mode, "mode", "adaptativo", "Ritmo: adaptativo, intensivo o equilibrado")
 	return cmd
 }
 
@@ -71,9 +76,9 @@ type planServer struct {
 	cachedAt time.Time
 }
 
-func newServer(c config.Config, now func() time.Time, refresh time.Duration, restarts bool) http.Handler {
+func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) http.Handler {
 	s := &planServer{now: now, refresh: refresh, build: func(ctx context.Context) ([]accountPlan, error) {
-		return buildPlans(ctx, c, now, "", restarts)
+		return buildPlans(ctx, c, now, "", o)
 	}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {

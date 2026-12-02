@@ -248,3 +248,34 @@ func TestTimelineRedeemBeatsNoRedeem(t *testing.T) {
 		t.Fatalf("without redeeming, %.1f points exceed one budget per week", total)
 	}
 }
+
+// Modos: sin reinicios próximos, el adaptativo reparte la semana y el objetivo de hoy baja;
+// con un reinicio que aprovechar, aprieta. Lo rescatable no depende del modo.
+func TestModes(t *testing.T) {
+	st := State{
+		Now:           at("2026-12-03 09:00"),
+		WeeklyStarted: true, WeeklyUsed: 10, WeeklyReset: at("2026-12-09 18:40"),
+	}
+	p := Defaults(model.Codex, madrid)
+	adaptive := Analyze(st, p)
+	if adaptive.Mode != Balanced {
+		t.Fatalf("no credits: adaptive must balance, got %s", adaptive.Mode)
+	}
+	p.Mode = Intensive
+	intensive := Analyze(st, p)
+	if adaptive.Today.Target >= intensive.Today.Target {
+		t.Fatalf("balanced today %.1f must be below intensive %.1f", adaptive.Today.Target, intensive.Today.Target)
+	}
+	if adaptive.Week.Reachable != intensive.Week.Reachable || adaptive.Week.Lost != intensive.Week.Lost {
+		t.Fatal("reachable and lost capacity must not depend on the mode")
+	}
+	// El tope diario nunca planifica menos de una ventana completa.
+	if adaptive.Today.Target < p.PointsPerWindow-1e-9 {
+		t.Fatalf("balanced target %.1f below one full window", adaptive.Today.Target)
+	}
+
+	st.Credits = []model.ResetCredit{credit("c1", model.Codex, at("2026-11-12 21:10"), at("2026-12-12 21:10"))}
+	if r := Analyze(st, Defaults(model.Codex, madrid)); r.Mode != Intensive {
+		t.Fatalf("a credit to chase must switch adaptive to intensive, got %s (%s)", r.Mode, r.ModeReason)
+	}
+}

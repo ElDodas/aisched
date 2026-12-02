@@ -371,10 +371,13 @@ porque es el que resuelve el problema real: no perder reinicios ni cuota.
 
 **Estado (2026-12-02).** F2-1 y F2-2 hechas por Claude en `internal/engine/plan`, con el
 comando `aisched plan`. Verificado contra las cuentas reales. Los tres casos reales de F2-2
-son tests, más el encadenado de dos reinicios. F2-3 **parcial**: hechos el presupuesto
-(rescatable frente a perdido), el objetivo del día y la instrucción única; **faltan** los
-recordatorios a 8 días, 4 días y 24 h y el envío de notificaciones, que van con el daemon.
-F2-4 sin empezar: los modos equilibrado, intensivo y adaptativo.
+son tests, más el encadenado de dos reinicios. F2-3 hecha: presupuesto (rescatable
+frente a perdido), objetivo del día, instrucción única y `aisched notify` con los avisos de
+`ARCHITECTURE.md` §11, sin repetir ninguno y como mucho uno por hora; agentes de `launchd`
+preparados en `deploy/launchd` (`make install-agents`), **no activados**. F2-4 hecha: modos
+intensivo, equilibrado y adaptativo (`--mode`); el modo solo cambia el ritmo de hoy y de la
+semana, los reinicios se analizan siempre en intensivo. Además, adelantado de la Fase 3:
+`aisched serve`, la web en `127.0.0.1:8742` con el diseño aprobado y datos en vivo.
 
 Decisiones tomadas al implementar, no previstas en la especificación:
 
@@ -435,7 +438,7 @@ nota final), la fase B no está limitada por la caducidad útil. El motor debe m
 parámetro explícito, `redeem_restarts_week`, con valor conservador `false` hasta que se observe
 un canje real, y mostrar en la salida qué supuesto está usando.
 
-### F2-3 · Presupuesto y avisos · depende de F2-2 · parcial · Claude
+### F2-3 · Presupuesto y avisos · depende de F2-2 · hecha · Claude
 
 Comando `aisched budget`: presupuesto semanal restante por proveedor, ritmo actual, y
 —separados— **capacidad rescatable y capacidad ya perdida** antes del próximo reinicio.
@@ -453,7 +456,7 @@ separa rescatable de perdido y nunca presenta el restante total como si fuera al
 no se repite más de una vez por umbral y por reinicio; con la cola de tareas vacía informa
 de la capacidad que se perderá y **no propone nada**.
 
-### F2-4 · Bucle de decisión y modos · depende de F2-2 · Codex
+### F2-4 · Bucle de decisión y modos · depende de F2-2 · hecha · Claude
 
 `internal/engine/planner`. Los cuatro pasos de `ARCHITECTURE.md` §6.5, la interfaz
 `Planner` de §6.6, `GreedyPlanner` y los modos equilibrado, intensivo y adaptativo.

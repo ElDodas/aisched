@@ -17,7 +17,7 @@ import (
 )
 
 func planCommand(now func() time.Time, format *string) *cobra.Command {
-	var accountID string
+	var accountID, mode string
 	var restarts bool
 	cmd := &cobra.Command{
 		Use:   "plan",
@@ -31,12 +31,30 @@ func planCommand(now func() time.Time, format *string) *cobra.Command {
 			if e != nil {
 				return e
 			}
-			return runPlan(cmd.Context(), cmd.OutOrStdout(), c, now, *format, accountID, restarts)
+			if err := validMode(mode); err != nil {
+				return err
+			}
+			return runPlan(cmd.Context(), cmd.OutOrStdout(), c, now, *format, accountID, options{restarts, mode})
 		},
 	}
 	cmd.Flags().StringVar(&accountID, "account", "", "Planificar solo esta cuenta")
 	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear un reinicio arranca una semana nueva (sin verificar)")
+	cmd.Flags().StringVar(&mode, "mode", plan.Adaptive, "Ritmo: adaptativo, intensivo o equilibrado")
 	return cmd
+}
+
+// options son los ajustes del motor elegidos por el usuario.
+type options struct {
+	restarts bool
+	mode     string
+}
+
+func validMode(m string) error {
+	switch m {
+	case plan.Adaptive, plan.Intensive, plan.Balanced:
+		return nil
+	}
+	return fmt.Errorf("mode must be adaptativo, intensivo or equilibrado")
 }
 
 type accountPlan struct {
@@ -51,8 +69,8 @@ type accountPlan struct {
 	Skipped    string         `json:"skipped,omitempty"`
 }
 
-func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, restarts bool) error {
-	plans, e := buildPlans(ctx, c, now, accountID, restarts)
+func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, o options) error {
+	plans, e := buildPlans(ctx, c, now, accountID, o)
 	if e != nil {
 		return e
 	}
@@ -66,7 +84,7 @@ func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() tim
 }
 
 // buildPlans recoge el estado de cada cuenta, lo persiste y ejecuta el motor.
-func buildPlans(ctx context.Context, c config.Config, now func() time.Time, accountID string, restarts bool) ([]accountPlan, error) {
+func buildPlans(ctx context.Context, c config.Config, now func() time.Time, accountID string, o options) ([]accountPlan, error) {
 	accounts, e := selectAccounts(c, accountID)
 	if e != nil {
 		return nil, e
@@ -98,7 +116,10 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 			}
 			st := stateFor(now(), pr.Sample, pr.Inventory, history)
 			p := plan.Defaults(pr.Account.Provider, time.Local)
-			p.RedeemRestartsWeek = restarts
+			p.RedeemRestartsWeek = o.restarts
+			if o.mode != "" {
+				p.Mode = o.mode
+			}
 			r := plan.Analyze(st, p)
 			ap.Report = &r
 			ap.Rate = plan.RateOf(history, model.Session, "all")
@@ -204,6 +225,7 @@ func writePlan(out io.Writer, plans []accountPlan) {
 		}
 		r := ap.Report
 		fmt.Fprintf(out, "  ▶ %s   [%s]\n    %s\n", r.Advice.Text, r.Advice.Severity, r.Advice.Why)
+		fmt.Fprintf(out, "  Modo %s: %s\n", r.Mode, r.ModeReason)
 
 		var slots []string
 		for _, s := range r.Today.Slots {

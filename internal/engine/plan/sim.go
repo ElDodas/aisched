@@ -31,7 +31,17 @@ type Params struct {
 	RedeemRestartsWeek bool
 	// Location: zona horaria para contar días.
 	Location *time.Location
+	// Mode: intensivo, equilibrado o adaptativo. Ver Analyze.
+	Mode string
+	// DailyCap: tope de puntos por día. Cero = sin tope (intensivo).
+	DailyCap float64
 }
+
+const (
+	Intensive = "intensivo"
+	Balanced  = "equilibrado"
+	Adaptive  = "adaptativo"
+)
 
 // Defaults devuelve las semillas del proveedor. Origen: valores por omisión de
 // quota-burn-for-t3 (16 y 13) y disponibilidad declarada por el usuario (2 ventanas al día).
@@ -51,6 +61,7 @@ func Defaults(p model.Provider, loc *time.Location) Params {
 		DayStart:        9 * time.Hour,
 		WeekDuration:    7 * 24 * time.Hour,
 		Location:        loc,
+		Mode:            Adaptive,
 	}
 }
 
@@ -81,6 +92,7 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 	}
 	loc := p.Location
 	perDay := map[string]int{}
+	perDayPts := map[string]float64{}
 	day := func(t time.Time) string { return t.In(loc).Format("2006-01-02") }
 	left := budget
 	t := now
@@ -95,7 +107,11 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 				frac = math.Min(1, float64(end.Sub(now))/float64(need))
 			}
 			pts := math.Min(left, rem*p.PointsPerWindow*frac)
+			if p.DailyCap > 0 {
+				pts = math.Min(pts, p.DailyCap)
+			}
 			if pts > 0 {
+				perDayPts[day(now)] += pts
 				slots = append(slots, Slot{Start: now, End: s.ResetsAt, Points: pts, Current: true})
 				left -= pts
 			}
@@ -113,14 +129,18 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 			t = dayStart
 			continue
 		}
-		if perDay[day(t)] >= p.WindowsPerDay {
+		if perDay[day(t)] >= p.WindowsPerDay || (p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
 			t = midnight.AddDate(0, 0, 1).Add(p.DayStart)
 			continue
 		}
 		frac := math.Min(1, float64(deadline.Sub(t))/float64(p.FillTime))
 		pts := math.Min(left, p.PointsPerWindow*frac)
+		if p.DailyCap > 0 {
+			pts = math.Min(pts, p.DailyCap-perDayPts[day(t)])
+		}
 		slots = append(slots, Slot{Start: t, End: t.Add(p.WindowDuration), Points: pts})
 		perDay[day(t)]++
+		perDayPts[day(t)] += pts
 		left -= pts
 		t = t.Add(p.WindowDuration)
 	}

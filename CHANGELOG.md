@@ -220,3 +220,31 @@ comportamiento ni dependencias.
 
 **Añadido**: F1-9 (modelo de cuentas), F1-10 (política mixta), F1-11 (búsqueda de rollouts
 por fecha de modificación); `ARCHITECTURE.md` §10 y §11; `RESEARCH.md` §2.5, §8.5 y §13.
+
+---
+
+### Fase 2 y web local — 2026-12-02 (noche)
+
+Implementado por Claude en esta sesión, por decisión del usuario: aprovechar la cuota de
+Claude que se perdía en el reinicio de las 04:00.
+
+**Añadido**
+
+- `internal/engine/plan`: motor puro. Proyecta ventanas según la disponibilidad (2 al día,
+  no antes de las 09:00), separa rescatable de perdido, encadena los reinicios por caducidad
+  eligiendo la semana de canje que más rinde, calcula caducidad útil y último arranque, y
+  emite una instrucción única por cuenta. Calendario de dos semanas con y sin canjear.
+- Modos intensivo, equilibrado y adaptativo.
+- `aisched plan`, `aisched serve` (web local, solo loopback) y `aisched notify`.
+- Agentes de `launchd` en `deploy/launchd`, con `make install-agents`; no activados.
+
+**Fallos encontrados y corregidos al probar con datos reales**
+
+- El motor canjeaba el segundo reinicio en cuanto llegaba al 100 %, aunque casi no quedara
+  tiempo para volver a gastarlo (valor 46,9). Ahora compara las semanas posibles (valor 100).
+- "Lo hecho hoy" mezclaba semanas por diferencias de redondeo entre fuentes (03:59:59 frente
+  a 04:00) y daba 37,5 cuando eran unos pocos puntos. Ahora: misma fuente, tolerancia de 10
+  minutos, y la salida dice desde qué hora mide.
+
+**Verificado**: 8 paquetes con tests en verde; los tres casos reales del 2026-12-02 son
+tests; el render de la web se ejecutó con los datos reales sin errores.

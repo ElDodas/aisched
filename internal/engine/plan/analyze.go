@@ -240,17 +240,69 @@ type Report struct {
 	Today            Today    `json:"today"`
 	Advice           Advice   `json:"advice"`
 	Params           Params   `json:"params"`
+	// Mode: modo efectivo tras resolver el adaptativo, y por qué.
+	Mode       string `json:"mode"`
+	ModeReason string `json:"mode_reason"`
 }
 
 // Analyze ejecuta todo el motor para una cuenta con política maximize.
 func Analyze(st State, p Params) Report {
-	r := Report{Week: AnalyzeWeek(st, p), Credits: AnalyzeCredits(st, p), Params: p}
+	// Los reinicios y el calendario se analizan siempre en intensivo: es el único ritmo
+	// que permite llegar al 100 % y canjear. El modo solo cambia el ritmo de hoy y de la semana.
+	r := Report{Credits: AnalyzeCredits(st, p), Params: p}
 	horizon := CalendarEnd(st.Now, p)
 	r.Calendar = ProjectTimeline(st, r.Credits, horizon, p)
 	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, p)
+	r.Mode, r.ModeReason = resolveMode(st, r.Credits, p)
+	paced := p
+	if r.Mode == Balanced {
+		paced.DailyCap = balancedCap(st, p)
+	}
+	r.Week = AnalyzeWeek(st, paced)
+	if r.Mode == Balanced {
+		// El tope diario reparte el gasto, pero lo rescatable es lo que cabe a máximo ritmo.
+		full := AnalyzeWeek(st, p)
+		r.Week.Reachable, r.Week.Lost = full.Reachable, full.Lost
+	}
+	p = paced
 	r.Today = today(st, r, p)
 	r.Advice = advise(st, r, p)
 	return r
+}
+
+// resolveMode decide el modo efectivo. Adaptativo: intensivo si hay un reinicio salvable
+// cuya fase de gasto empieza en los próximos 7 días; equilibrado si no.
+func resolveMode(st State, credits []Credit, p Params) (string, string) {
+	switch p.Mode {
+	case Intensive:
+		return Intensive, "elegido: llenar ventanas cuanto antes"
+	case Balanced:
+		return Balanced, "elegido: repartir la semana hasta el reinicio"
+	}
+	for _, c := range credits {
+		if c.Status == Unsalvable || c.RedeemAt.IsZero() {
+			continue
+		}
+		if c.LatestStart.IsZero() || c.LatestStart.Sub(st.Now) <= 7*24*time.Hour {
+			return Intensive, "adaptativo: hay un reinicio que aprovechar; conviene llegar al 100 % cuanto antes"
+		}
+	}
+	return Balanced, "adaptativo: sin reinicios próximos; se reparte la semana hasta el reinicio natural"
+}
+
+// balancedCap reparte lo que queda de semana entre los días que faltan para el reinicio.
+func balancedCap(st State, p Params) float64 {
+	remaining := math.Max(0, 100-st.WeeklyUsed)
+	end := st.Now.Add(p.WeekDuration)
+	if st.WeeklyStarted {
+		end = st.WeeklyReset
+	}
+	days := math.Ceil(end.Sub(st.Now).Hours() / 24)
+	if days < 1 {
+		days = 1
+	}
+	// Nunca por debajo de una ventana completa, para no planificar ventanas a medias.
+	return math.Max(p.PointsPerWindow, remaining/days)
 }
 
 // CalendarEnd: final del domingo de la semana siguiente, en hora local. Dos semanas

@@ -49,7 +49,7 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			plans, err := buildPlans(cmd.Context(), c, now, "", false)
+			plans, err := buildPlans(cmd.Context(), c, now, "", options{mode: "adaptativo"})
 			if err != nil {
 				return err
 			}
