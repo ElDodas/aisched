@@ -174,6 +174,28 @@ Consecuencia práctica de primer orden: **se puede obtener un histórico de cuot
 sin ningún proceso nuevo, sin red y sin credenciales**, activando una opción de un plugin
 ya instalado. Es la vía preferente según el principio de "mecanismos oficiales".
 
+**CONFIRMADO EN VIVO** (2026-12-02 18:33 local). Activado el volcado, el fichero aparece a
+los pocos segundos con el esquema esperado:
+
+```json
+{
+  "updated_at": "2026-12-02T17:33:47.528Z",
+  "five_hour": { "used_percentage": 21, "resets_at": "2026-12-02T21:50:00.000Z" },
+  "seven_day": { "used_percentage": 30, "resets_at": "2026-12-03T03:00:00.000Z" }
+}
+```
+
+Dos observaciones del dato real:
+
+- El snapshot escrito usa **ISO-8601 en los dos bloques**, mientras el JSON de stdin del
+  *statusline* usa epoch en `five_hour`/`seven_day` e ISO en `model_scoped`. El colector
+  tiene que aceptar ambos formatos en cualquier campo.
+- `model_scoped` no aparece: el servidor no devolvió ventanas por modelo en esa lectura.
+  Su ausencia **no** significa que no haya límites por modelo, solo que no se reportaron.
+- **A diferencia de Codex, la ventana semanal de Claude sí tiene un ancla fija.** Con 30 %
+  consumido, el reinicio estaba fijado para 2026-12-03 04:00 local, a 9,4 horas. La ventana
+  está iniciada, así que su `resets_at` es una fecha real.
+
 **CONFIRMADO.** Claude Code no guarda en local ningún fichero con porcentajes de cuota.
 Lo único persistido es coste y tokens: `~/.claude/metrics/costs.jsonl` (una línea por
 *snapshot*, con `model`, `input_tokens`, `output_tokens`, `cache_write_tokens`,
@@ -732,6 +754,30 @@ reinicie o canjear, y agotar la siguiente antes del día 12. Los dos reinicios *
 pueden aprovechar en la misma semana**: cada uno necesita su propia fase de gasto previo.
 
 Este caso es el primer test de aceptación del motor de la Fase 2.
+
+**Segundo caso real, y este es urgente. Claude, mismo instante (2026-12-02 18:34 local):**
+
+| Ventana | Usado | Restante | Reinicio |
+|---|---|---|---|
+| 5 h | 21 % | 79 % | 2026-12-02 22:50 local, en 4,3 h |
+| Semanal | 30 % | **70 %** | 2026-12-03 04:00 local, **en 9,4 h** |
+
+Setenta puntos de presupuesto semanal se evaporan en 9 horas y media. Con la semilla de 13
+puntos por ventana, recuperar 70 puntos exigiría ~5,4 ventanas completas, o sea unas 27
+horas de reloj. En 9,4 horas caben 1,9 ventanas: **se pueden rescatar ~25 puntos y se
+pierden ~45 irremediablemente.**
+
+Es exactamente el escenario que el usuario describe —*"la voy a perder porque se va a
+resetear"*— y demuestra tres cosas:
+
+1. El aviso de tres días es imprescindible: a 9 horas del reinicio ya no hay plan posible,
+   solo daños limitados.
+2. El motor tiene que reportar **cuánto es rescatable y cuánto no**, no solo el total
+   restante. Un "te quedan 70 puntos" aquí es engañoso.
+3. Un reinicio extraordinario de Claude, si lo hubiera, tampoco serviría de nada en esta
+   situación: no hay tiempo para la fase B.
+
+Segundo test de aceptación del motor.
 
 ---
 
