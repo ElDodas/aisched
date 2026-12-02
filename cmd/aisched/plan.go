@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/eldodas/aisched/internal/config"
+	"github.com/eldodas/aisched/internal/engine/plan"
+	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/store"
+)
+
+func planCommand(now func() time.Time, format *string) *cobra.Command {
+	var accountID string
+	var restarts bool
+	cmd := &cobra.Command{
+		Use:   "plan",
+		Short: "Qué hacer ahora: objetivo del día, capacidad en riesgo y reinicios",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if *format != "text" && *format != "json" {
+				return fmt.Errorf("format must be text or json")
+			}
+			c, e := config.Load()
+			if e != nil {
+				return e
+			}
+			return runPlan(cmd.Context(), cmd.OutOrStdout(), c, now, *format, accountID, restarts)
+		},
+	}
+	cmd.Flags().StringVar(&accountID, "account", "", "Planificar solo esta cuenta")
+	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear un reinicio arranca una semana nueva (sin verificar)")
+	return cmd
+}
+
+type accountPlan struct {
+	Account model.Account `json:"account"`
+	Report  *plan.Report  `json:"report,omitempty"`
+	Rate    plan.Rate     `json:"session_rate"`
+	Skipped string        `json:"skipped,omitempty"`
+}
+
+func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, restarts bool) error {
+	accounts, e := selectAccounts(c, accountID)
+	if e != nil {
+		return e
+	}
+	db, e := store.Open(c.DB)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	status, _, e := gather(ctx, db, c, now, nil, accounts)
+	if e != nil {
+		return e
+	}
+	var plans []accountPlan
+	for _, pr := range status.Providers {
+		ap := accountPlan{Account: pr.Account}
+		switch {
+		case pr.Account.Policy != model.Maximize:
+			ap.Skipped = "política mixta: el reparto entre reserva y excedente aún no está en el motor"
+		case pr.Sample == nil:
+			ap.Skipped = "sin datos de cuota; revisa `aisched status`"
+		default:
+			history, err := db.History(ctx, pr.Account.ID, now().Add(-24*time.Hour))
+			if err != nil {
+				return err
+			}
+			st := stateFor(now(), pr.Sample, pr.Inventory, history)
+			p := plan.Defaults(pr.Account.Provider, time.Local)
+			p.RedeemRestartsWeek = restarts
+			r := plan.Analyze(st, p)
+			ap.Report = &r
+			ap.Rate = plan.RateOf(history, model.Session, "all")
+		}
+		plans = append(plans, ap)
+	}
+	if format == "json" {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(plans)
+	}
+	writePlan(out, plans)
+	return nil
+}
+
+// stateFor traduce la muestra resuelta al estado que necesita el motor.
+func stateFor(now time.Time, sample, inventory *model.Sample, history []model.Sample) plan.State {
+	st := plan.State{Now: now}
+	var weeklyReset time.Time
+	for _, w := range sample.Windows {
+		if w.Scope != "all" {
+			continue
+		}
+		reset, ok := w.ResetsAt()
+		switch w.Kind {
+		case model.Session:
+			st.Session = plan.Session{Started: ok && w.Started, UsedPercent: w.UsedPercent, ResetsAt: reset}
+		case model.Weekly:
+			st.WeeklyStarted, st.WeeklyUsed, st.WeeklyReset = ok && w.Started, w.UsedPercent, reset
+			weeklyReset = reset
+		}
+	}
+	if inventory != nil {
+		st.Credits = inventory.ResetCredits
+	} else {
+		st.Credits = sample.ResetCredits
+	}
+	st.DoneToday, st.DoneSince = doneToday(now, st.WeeklyUsed, weeklyReset, sample.Source, history)
+	return st
+}
+
+// doneToday: puntos semanales consumidos desde la primera lectura de hoy en la misma
+// semana. Solo cuenta lecturas de la misma fuente que la actual: mezclar fuentes mete
+// datos viejos (ver invariante 4). Dos reinicios a menos de diez minutos son la misma
+// semana: cada fuente redondea la hora a su manera. Desconocido sin dos lecturas de hoy.
+func doneToday(now time.Time, current float64, reset time.Time, source string, history []model.Sample) (*float64, time.Time) {
+	y, m, d := now.Date()
+	midnight := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
+	sameWeek := func(r time.Time) bool {
+		diff := r.Sub(reset)
+		return diff > -10*time.Minute && diff < 10*time.Minute
+	}
+	var first *float64
+	var firstAt time.Time
+	count := 0
+	for _, s := range history {
+		if s.CapturedAt.Before(midnight) || s.Source != source {
+			continue
+		}
+		for _, w := range s.Windows {
+			if w.Kind != model.Weekly || w.Scope != "all" || w.Stale {
+				continue
+			}
+			v := w.UsedPercent
+			r, ok := w.ResetsAt()
+			switch {
+			case !ok || !w.Started:
+				// Semana sin empezar esta mañana: todo lo gastado es de hoy.
+				v = 0
+			case !sameWeek(r):
+				// Lectura de la semana anterior: la semana actual empezó hoy.
+				v = 0
+			}
+			count++
+			if first == nil || s.CapturedAt.Before(firstAt) {
+				val := v
+				first, firstAt = &val, s.CapturedAt
+			}
+		}
+	}
+	if first == nil || count < 2 {
+		return nil, time.Time{}
+	}
+	done := current - *first
+	if done < 0 {
+		done = 0
+	}
+	return &done, firstAt
+}
+
+func writePlan(out io.Writer, plans []accountPlan) {
+	clock := func(t time.Time) string { return t.Local().Format("15:04") }
+	day := func(t time.Time) string {
+		if t.IsZero() {
+			return "ya pasó"
+		}
+		l := t.Local()
+		return [...]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}[l.Weekday()] + " " + l.Format("2 15:04")
+	}
+	num := func(v float64) string { return strings.Replace(fmt.Sprintf("%.1f", v), ".", ",", 1) }
+	for i, ap := range plans {
+		if i > 0 {
+			fmt.Fprintln(out)
+		}
+		fmt.Fprintf(out, "%s (%s · %s)\n", ap.Account.ID, ap.Account.Provider, unknown(ap.Account.Plan))
+		if ap.Report == nil {
+			fmt.Fprintf(out, "  %s\n", ap.Skipped)
+			continue
+		}
+		r := ap.Report
+		fmt.Fprintf(out, "  ▶ %s   [%s]\n    %s\n", r.Advice.Text, r.Advice.Severity, r.Advice.Why)
+
+		var slots []string
+		for _, s := range r.Today.Slots {
+			slots = append(slots, clock(s.Start)+"–"+clock(s.End))
+		}
+		done := "desconocido"
+		if r.Today.Done != nil {
+			done = num(*r.Today.Done) + " desde las " + clock(r.Today.DoneSince)
+		}
+		fmt.Fprintf(out, "  Hoy: objetivo %s pts · llevas %s · ventanas %s\n", num(r.Today.Target), done, strings.Join(slots, ", "))
+
+		if r.Week.Started {
+			fmt.Fprintf(out, "  Semana: usado %s · rescatable %s · perdido %s · reinicia %s\n",
+				num(r.Week.Used), num(r.Week.Reachable), num(r.Week.Lost), day(r.Week.ResetsAt))
+		} else {
+			fmt.Fprintf(out, "  Semana: sin empezar · el reloj arranca con el primer uso\n")
+		}
+		if ap.Rate.PerHour != nil {
+			fmt.Fprintf(out, "  Ritmo de la ventana de 5 h: %s %%/h (%d lecturas)\n", num(*ap.Rate.PerHour), ap.Rate.Samples)
+		} else {
+			fmt.Fprintf(out, "  Ritmo de la ventana de 5 h: sin dato (%s)\n", ap.Rate.Reason)
+		}
+		if len(r.Credits) > 0 {
+			fmt.Fprintln(out, "  Reinicios:")
+			for _, c := range r.Credits {
+				fmt.Fprintf(out, "    %s · %s · valor %s\n", c.Title, c.Status, num(c.Value))
+				if c.Status == plan.Unsalvable {
+					fmt.Fprintf(out, "      caduca %s · ya no da tiempo a aprovecharlo\n", day(c.DeclaredExpiry))
+					continue
+				}
+				fmt.Fprintf(out, "      canjear %s · sirve hasta %s (declara %s) · empezar a gastar como tarde %s\n",
+					day(c.RedeemAt), day(c.UsefulExpiry), day(c.DeclaredExpiry), day(c.LatestStart))
+			}
+			fmt.Fprintf(out, "    supuesto: %s\n", r.Credits[0].Assumption)
+		}
+		fmt.Fprintf(out, "  Semillas: %s pts por ventana (estimado) · %d ventanas al día desde las %s\n",
+			num(r.Params.PointsPerWindow), r.Params.WindowsPerDay, time.Time{}.Add(r.Params.DayStart).Format("15:04"))
+	}
+}

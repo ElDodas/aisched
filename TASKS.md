@@ -369,7 +369,27 @@ pendiente, el excedente no se ofrece aunque sobre cuota.
 El motor de caducidades es el componente central del proyecto y entra ya en esta fase,
 porque es el que resuelve el problema real: no perder reinicios ni cuota.
 
-### F2-1 · Ritmo de consumo · depende de F1-6 · Codex
+**Estado (2026-12-02).** F2-1 y F2-2 hechas por Claude en `internal/engine/plan`, con el
+comando `aisched plan`. Verificado contra las cuentas reales. Los tres casos reales de F2-2
+son tests, más el encadenado de dos reinicios. F2-3 **parcial**: hechos el presupuesto
+(rescatable frente a perdido), el objetivo del día y la instrucción única; **faltan** los
+recordatorios a 8 días, 4 días y 24 h y el envío de notificaciones, que van con el daemon.
+F2-4 sin empezar: los modos equilibrado, intensivo y adaptativo.
+
+Decisiones tomadas al implementar, no previstas en la especificación:
+
+- **Se elige la mejor semana para canjear**, no la primera en la que se llega al 100 %. En el
+  supuesto conservador, canjear justo antes de un reinicio natural casi no rinde; el motor
+  compara las semanas posibles antes de la caducidad y elige la de más valor.
+- **`DayStart` = 09:00**: no se planifica abrir ventanas antes de esa hora. Supuesto hasta
+  tener las franjas del usuario.
+- **`FillTime` = 5 h**: agotar una ventana cuesta la ventana entera de trabajo. Es lo que
+  describe el usuario; `quota-burn-for-t3` usa 60 minutos. Calibrable.
+- **Lo hecho hoy se mide desde la primera lectura guardada hoy** y la salida dice desde qué
+  hora. Solo con lecturas de la misma fuente, y tratando como la misma semana dos reinicios
+  a menos de diez minutos, porque cada fuente redondea la hora distinto.
+
+### F2-1 · Ritmo de consumo · depende de F1-6 · hecha · Claude
 
 `internal/engine/burnrate`. Tasa lineal **dentro de la ventana actual**, filtrando el
 histórico por el mismo `resets_at` para que un reinicio no contamine la pendiente.
@@ -380,7 +400,7 @@ distintos con soluciones distintas. Patrón de `claude-quota-planner` (MIT), rei
 con menos de un minuto de señal lo señala como tal y no como falta de muestras; un
 reinicio a mitad del histórico no produce una pendiente negativa ni un salto.
 
-### F2-2 · Motor de caducidades · depende de F2-1 · lista · Codex
+### F2-2 · Motor de caducidades · depende de F2-1 · hecha · Claude
 
 `internal/engine/expiry`. Implementa `ARCHITECTURE.md` §6.4: el modelo de dos fases
 `gastar → canjear → gastar`, la **caducidad útil** `min(caducidad_declarada,
@@ -415,7 +435,7 @@ nota final), la fase B no está limitada por la caducidad útil. El motor debe m
 parámetro explícito, `redeem_restarts_week`, con valor conservador `false` hasta que se observe
 un canje real, y mostrar en la salida qué supuesto está usando.
 
-### F2-3 · Presupuesto y avisos · depende de F2-2 · lista · Codex
+### F2-3 · Presupuesto y avisos · depende de F2-2 · parcial · Claude
 
 Comando `aisched budget`: presupuesto semanal restante por proveedor, ritmo actual, y
 —separados— **capacidad rescatable y capacidad ya perdida** antes del próximo reinicio.

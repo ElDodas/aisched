@@ -57,6 +57,7 @@ func newCommand(now func() time.Time) *cobra.Command {
 		}
 		root.AddCommand(cmd)
 	}
+	root.AddCommand(planCommand(now, &format))
 	return root
 }
 
@@ -85,7 +86,7 @@ type weeklyBudget struct {
 	Stale                   bool             `json:"stale"`
 }
 
-func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format string, since *time.Time, accountID string) error {
+func selectAccounts(c config.Config, accountID string) ([]model.Account, error) {
 	accounts := c.EffectiveAccounts()
 	if accountID != "" {
 		var selected []model.Account
@@ -95,15 +96,44 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 			}
 		}
 		if len(selected) == 0 {
-			return fmt.Errorf("unknown account %q; check config.toml", accountID)
+			return nil, fmt.Errorf("unknown account %q; check config.toml", accountID)
 		}
 		accounts = selected
+	}
+	return accounts, nil
+}
+
+func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format string, since *time.Time, accountID string) error {
+	accounts, e := selectAccounts(c, accountID)
+	if e != nil {
+		return e
 	}
 	db, e := store.Open(c.DB)
 	if e != nil {
 		return e
 	}
 	defer db.Close()
+	report, failed, e := gather(ctx, db, c, now, since, accounts)
+	if e != nil {
+		return e
+	}
+	if format == "json" {
+		enc := json.NewEncoder(out)
+		enc.SetIndent("", "  ")
+		if e = enc.Encode(report); e != nil {
+			return e
+		}
+	} else {
+		writeText(out, report)
+	}
+	if failed {
+		return fmt.Errorf("one or more accounts unavailable; review source diagnostics")
+	}
+	return nil
+}
+
+// gather consulta las fuentes de cada cuenta, persiste lo observado y devuelve el estado.
+func gather(ctx context.Context, db *store.Store, c config.Config, now func() time.Time, since *time.Time, accounts []model.Account) (statusReport, bool, error) {
 	report := statusReport{CapturedAt: now(), Providers: []providerReport{}}
 	failed := false
 	for _, account := range accounts {
@@ -135,7 +165,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 			return observeAccount(&result, history, append(historyImport, result.Observations...), now)
 		})
 		if err != nil {
-			return err
+			return report, failed, err
 		}
 		report.Inserted += inserted
 		pr := providerReport{Result: result, Account: account}
@@ -153,19 +183,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 		report.Providers = append(report.Providers, pr)
 		failed = failed || result.Failed
 	}
-	if format == "json" {
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		if e = enc.Encode(report); e != nil {
-			return e
-		}
-	} else {
-		writeText(out, report)
-	}
-	if failed {
-		return fmt.Errorf("one or more accounts unavailable; review source diagnostics")
-	}
-	return nil
+	return report, failed, nil
 }
 
 func writeText(out io.Writer, report statusReport) {

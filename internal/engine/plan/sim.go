@@ -1,0 +1,171 @@
+// Package plan es el motor de planificación: convierte el estado de cuota de una cuenta
+// en capacidad alcanzable, capacidad perdida, análisis de reinicios extraordinarios y una
+// instrucción para el usuario. Son funciones puras: sin red, sin disco y sin time.Now().
+package plan
+
+import (
+	"math"
+	"time"
+
+	"github.com/eldodas/aisched/internal/model"
+)
+
+// Params reúne los supuestos del motor. Todos son estimaciones calibrables, salvo
+// WindowDuration, que es un dato del proveedor.
+type Params struct {
+	// PointsPerWindow: puntos de presupuesto semanal que consume una ventana de 5 h completa.
+	PointsPerWindow float64
+	// WindowDuration: duración de reloj de la ventana corta.
+	WindowDuration time.Duration
+	// FillTime: tiempo de trabajo necesario para agotar una ventana completa. No es la
+	// duración de la ventana: es el tiempo efectivo.
+	FillTime time.Duration
+	// WindowsPerDay: ventanas que el usuario puede atender en un día.
+	WindowsPerDay int
+	// DayStart: hora local antes de la cual no se planifica abrir una ventana nueva.
+	DayStart time.Duration
+	// WeekDuration: duración de la ventana semanal.
+	WeekDuration time.Duration
+	// RedeemRestartsWeek: si canjear un reinicio arranca una semana nueva. Sin verificar;
+	// el valor conservador es false. Ver RESEARCH.md §8.4.
+	RedeemRestartsWeek bool
+	// Location: zona horaria para contar días.
+	Location *time.Location
+}
+
+// Defaults devuelve las semillas del proveedor. Origen: valores por omisión de
+// quota-burn-for-t3 (16 y 13) y disponibilidad declarada por el usuario (2 ventanas al día).
+func Defaults(p model.Provider, loc *time.Location) Params {
+	if loc == nil {
+		loc = time.Local
+	}
+	pp := 16.0
+	if p == model.Claude {
+		pp = 13
+	}
+	return Params{
+		PointsPerWindow: pp,
+		WindowDuration:  5 * time.Hour,
+		FillTime:        5 * time.Hour,
+		WindowsPerDay:   2,
+		DayStart:        9 * time.Hour,
+		WeekDuration:    7 * 24 * time.Hour,
+		Location:        loc,
+	}
+}
+
+// Slot es una ventana de trabajo proyectada.
+type Slot struct {
+	Start   time.Time `json:"start"`
+	End     time.Time `json:"end"`
+	Points  float64   `json:"points"`
+	Current bool      `json:"current"`
+}
+
+// Session describe la ventana corta vigente. Zero value = sin iniciar o desconocida.
+type Session struct {
+	Started     bool
+	UsedPercent float64
+	ResetsAt    time.Time
+	// OpenedToday: la ventana vigente cuenta como una de las del día.
+	OpenedToday bool
+}
+
+// Project simula, a partir de now, las ventanas que el usuario puede atender antes de
+// deadline y los puntos que consumiría en cada una, sin pasar de budget.
+// Las ventanas son secuenciales: una no empieza hasta que la anterior se reinicia.
+func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slot {
+	var slots []Slot
+	if budget <= 0 || !deadline.After(now) {
+		return slots
+	}
+	loc := p.Location
+	perDay := map[string]int{}
+	day := func(t time.Time) string { return t.In(loc).Format("2006-01-02") }
+	left := budget
+	t := now
+
+	if s.Started && s.ResetsAt.After(now) {
+		rem := math.Max(0, 100-s.UsedPercent) / 100
+		if rem > 0 {
+			end := minTime(s.ResetsAt, deadline)
+			need := time.Duration(rem * float64(p.FillTime))
+			frac := 1.0
+			if need > 0 {
+				frac = math.Min(1, float64(end.Sub(now))/float64(need))
+			}
+			pts := math.Min(left, rem*p.PointsPerWindow*frac)
+			if pts > 0 {
+				slots = append(slots, Slot{Start: now, End: s.ResetsAt, Points: pts, Current: true})
+				left -= pts
+			}
+		}
+		perDay[day(now)]++
+		t = s.ResetsAt
+	} else if s.OpenedToday {
+		perDay[day(now)]++
+	}
+
+	for i := 0; i < 400 && left > 1e-9 && t.Before(deadline); i++ {
+		local := t.In(loc)
+		midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+		if dayStart := midnight.Add(p.DayStart); local.Before(dayStart) {
+			t = dayStart
+			continue
+		}
+		if perDay[day(t)] >= p.WindowsPerDay {
+			t = midnight.AddDate(0, 0, 1).Add(p.DayStart)
+			continue
+		}
+		frac := math.Min(1, float64(deadline.Sub(t))/float64(p.FillTime))
+		pts := math.Min(left, p.PointsPerWindow*frac)
+		slots = append(slots, Slot{Start: t, End: t.Add(p.WindowDuration), Points: pts})
+		perDay[day(t)]++
+		left -= pts
+		t = t.Add(p.WindowDuration)
+	}
+	return slots
+}
+
+// Total suma los puntos de un conjunto de ventanas.
+func Total(slots []Slot) float64 {
+	var sum float64
+	for _, s := range slots {
+		sum += s.Points
+	}
+	return sum
+}
+
+// ReachAt devuelve cuándo se alcanza target puntos con esas ventanas, suponiendo consumo
+// lineal dentro de cada una a lo largo de FillTime. ok=false si no se alcanza.
+func ReachAt(slots []Slot, target float64, p Params) (time.Time, bool) {
+	if target <= 1e-9 {
+		if len(slots) > 0 {
+			return slots[0].Start, true
+		}
+		return time.Time{}, false
+	}
+	acc := 0.0
+	for _, s := range slots {
+		if acc+s.Points >= target-1e-9 {
+			frac := (target - acc) / p.PointsPerWindow
+			return s.Start.Add(time.Duration(frac * float64(p.FillTime))), true
+		}
+		acc += s.Points
+	}
+	return time.Time{}, false
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
+}

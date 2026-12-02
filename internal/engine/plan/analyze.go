@@ -1,0 +1,331 @@
+package plan
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/eldodas/aisched/internal/model"
+)
+
+// State es lo que el motor necesita saber de una cuenta en un instante.
+type State struct {
+	Now           time.Time
+	Session       Session
+	WeeklyStarted bool
+	WeeklyUsed    float64
+	WeeklyReset   time.Time
+	Credits       []model.ResetCredit
+	// DoneToday: puntos semanales consumidos desde DoneSince, la primera lectura de hoy.
+	// Puede quedarse corto si hoy se gastó antes de la primera lectura guardada.
+	DoneToday *float64
+	DoneSince time.Time
+}
+
+// Week es el estado de la semana en curso: cuánto queda, cuánto da tiempo a gastar
+// antes del reinicio natural y cuánto se pierde sin remedio.
+type Week struct {
+	Started   bool      `json:"started"`
+	Used      float64   `json:"used"`
+	Remaining float64   `json:"remaining"`
+	Reachable float64   `json:"reachable"`
+	Lost      float64   `json:"lost"`
+	ResetsAt  time.Time `json:"resets_at,omitempty"`
+	Slots     []Slot    `json:"slots"`
+}
+
+// AnalyzeWeek separa capacidad rescatable de capacidad ya perdida.
+func AnalyzeWeek(st State, p Params) Week {
+	w := Week{Started: st.WeeklyStarted, Used: st.WeeklyUsed, Remaining: math.Max(0, 100-st.WeeklyUsed)}
+	if !st.WeeklyStarted {
+		// Sin iniciar: el reloj no corre y nada se pierde.
+		w.Reachable = w.Remaining
+		return w
+	}
+	w.ResetsAt = st.WeeklyReset
+	w.Slots = Project(st.Now, st.WeeklyReset, st.Session, w.Remaining, p)
+	w.Reachable = math.Min(w.Remaining, Total(w.Slots))
+	w.Lost = math.Max(0, w.Remaining-w.Reachable)
+	return w
+}
+
+// Credit es el plan de un reinicio extraordinario.
+type Credit struct {
+	ID             string    `json:"id"`
+	Title          string    `json:"title"`
+	DeclaredExpiry time.Time `json:"declared_expiry"`
+	// UsefulExpiry: lo que llegue antes, la caducidad declarada o el reinicio natural de la
+	// semana en la que se canjea. Pasado el reinicio natural la cuota se rellena sola.
+	UsefulExpiry time.Time `json:"useful_expiry"`
+	RedeemAt     time.Time `json:"redeem_at"`
+	// LatestStart: último momento para empezar a gastar y llegar al 100 % antes de
+	// UsefulExpiry. Cero si ya pasó.
+	LatestStart   time.Time `json:"latest_start,omitempty"`
+	Value         float64   `json:"value"`
+	Status        string    `json:"status"`
+	ApplicableNow *bool     `json:"applicable_now"`
+	Assumption    string    `json:"assumption"`
+}
+
+const (
+	Salvable   = "salvable"
+	AtRisk     = "en_riesgo"
+	Unsalvable = "no_salvable"
+)
+
+// AnalyzeCredits planifica los reinicios disponibles en orden de caducidad, encadenados:
+// gastar la semana, canjear, y el siguiente reinicio parte del estado tras el canje.
+func AnalyzeCredits(st State, p Params) []Credit {
+	type unit struct{ c model.ResetCredit }
+	var units []unit
+	for _, c := range st.Credits {
+		for i := 0; i < c.Available(st.Now); i++ {
+			units = append(units, unit{c})
+		}
+	}
+	sort.SliceStable(units, func(i, j int) bool { return units[i].c.ExpiresAt.Before(units[j].c.ExpiresAt) })
+
+	assumption := "conservador: canjear no reinicia el reloj semanal (sin verificar)"
+	if p.RedeemRestartsWeek {
+		assumption = "canjear arranca una semana nueva (sin verificar)"
+	}
+
+	t, used, reset, started, sess := st.Now, st.WeeklyUsed, st.WeeklyReset, st.WeeklyStarted, st.Session
+	var out []Credit
+	for _, u := range units {
+		exp := u.c.ExpiresAt
+		res := Credit{ID: u.c.ID, Title: u.c.Title, DeclaredExpiry: exp, ApplicableNow: u.c.ApplicableNow, Assumption: assumption}
+		if !exp.After(t) {
+			res.Status, res.UsefulExpiry = Unsalvable, exp
+			out = append(out, res)
+			continue
+		}
+		// Se evalúa cada semana en la que se podría canjear antes de la caducidad y se elige
+		// la que más rinde: canjear en cuanto se llega al 100 % no siempre es lo mejor si
+		// casi no queda tiempo para volver a gastar.
+		type option struct {
+			redeem, useful, latest time.Time
+			value                  float64
+			after                  func()
+		}
+		var best *option
+		for week := 0; week < 12; week++ {
+			if !started {
+				first := Project(t, exp, sess, 100-used, p)
+				if len(first) == 0 {
+					break
+				}
+				reset, started = first[0].Start.Add(p.WeekDuration), true
+			}
+			deadline := minTime(reset, exp)
+			need := math.Max(0, 100-used)
+			slots := Project(t, deadline, sess, need, p)
+			var o option
+			if a, ok := ReachAt(slots, need, p); ok {
+				o = option{redeem: a, useful: deadline, value: redeemValue(a, reset, 100, p),
+					latest: latestStart(t, deadline, reset, used, p)}
+				r := reset
+				o.after = func() {
+					t, used, sess = a, 0, Session{OpenedToday: true}
+					reset = r
+					if p.RedeemRestartsWeek {
+						reset = a.Add(p.WeekDuration)
+					}
+				}
+			} else if !reset.Before(exp) {
+				// La caducidad llega antes de agotar la semana: canje parcial en el último momento.
+				r := reset
+				o = option{redeem: exp, useful: exp, value: redeemValue(exp, reset, used+Total(slots), p)}
+				o.after = func() { t, used, sess, reset = exp, 0, Session{}, r }
+			}
+			if o.after != nil && (best == nil || o.value > best.value+0.5) {
+				cp := o
+				best = &cp
+			}
+			if (best != nil && best.value >= 90) || !reset.Before(exp) {
+				break
+			}
+			// Siguiente semana: la cuota se rellena sola en el reinicio natural.
+			t, used, sess = maxTime(t, reset), 0, Session{}
+			reset = reset.Add(p.WeekDuration)
+		}
+		if best == nil {
+			res.Status, res.UsefulExpiry = Unsalvable, exp
+		} else {
+			res.RedeemAt, res.UsefulExpiry, res.LatestStart, res.Value = best.redeem, best.useful, best.latest, best.value
+			res.Status = statusFor(best.value)
+			best.after()
+		}
+		out = append(out, res)
+	}
+	return out
+}
+
+// redeemValue: puntos que aporta canjear en a con spent puntos consumidos.
+// Con reinicio de semana, se recupera todo lo gastado. En el supuesto conservador, solo
+// lo que dé tiempo a volver a gastar antes del reinicio natural.
+func redeemValue(a, reset time.Time, spent float64, p Params) float64 {
+	spent = math.Min(100, math.Max(0, spent))
+	if p.RedeemRestartsWeek {
+		return spent
+	}
+	again := Total(Project(a, reset, Session{OpenedToday: true}, 100, p))
+	return math.Min(spent, again)
+}
+
+// latestStart busca el último instante desde el que, empezando de cero en ventanas,
+// todavía se llega al 100 % antes de deadline (y, en el supuesto conservador, queda
+// tiempo para volver a gastarlo). Búsqueda binaria con resolución de un minuto.
+func latestStart(from, deadline, reset time.Time, used float64, p Params) time.Time {
+	need := math.Max(0, 100-used)
+	ok := func(x time.Time) bool {
+		slots := Project(x, deadline, Session{}, need, p)
+		a, reached := ReachAt(slots, need, p)
+		if !reached {
+			return false
+		}
+		return redeemValue(a, reset, 100, p) >= 90
+	}
+	if !ok(from) {
+		return time.Time{}
+	}
+	lo, hi := from, deadline
+	for hi.Sub(lo) > time.Minute {
+		mid := lo.Add(hi.Sub(lo) / 2)
+		if ok(mid) {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+func statusFor(value float64) string {
+	switch {
+	case value >= 90:
+		return Salvable
+	case value > 0.5:
+		return AtRisk
+	default:
+		return Unsalvable
+	}
+}
+
+// Advice es la instrucción única que la interfaz muestra en grande.
+type Advice struct {
+	Severity string `json:"severity"` // urgente | accion | espera | ok | info
+	Text     string `json:"text"`
+	Why      string `json:"why"`
+}
+
+// Today: objetivo del día y lo que ya se lleva hecho.
+type Today struct {
+	Target    float64   `json:"target"`
+	Done      *float64  `json:"done"`
+	DoneSince time.Time `json:"done_since,omitempty"`
+	Slots     []Slot    `json:"slots"`
+}
+
+// Report es la salida completa del motor para una cuenta.
+type Report struct {
+	Week    Week     `json:"week"`
+	Credits []Credit `json:"credits"`
+	Today   Today    `json:"today"`
+	Advice  Advice   `json:"advice"`
+	Params  Params   `json:"params"`
+}
+
+// Analyze ejecuta todo el motor para una cuenta con política maximize.
+func Analyze(st State, p Params) Report {
+	r := Report{Week: AnalyzeWeek(st, p), Credits: AnalyzeCredits(st, p), Params: p}
+	r.Today = today(st, r, p)
+	r.Advice = advise(st, r, p)
+	return r
+}
+
+func today(st State, r Report, p Params) Today {
+	horizon := st.Now.Add(p.WeekDuration)
+	if st.WeeklyStarted {
+		horizon = st.WeeklyReset
+	}
+	slots := Project(st.Now, horizon, st.Session, r.Week.Remaining, p)
+	y, m, d := st.Now.In(p.Location).Date()
+	var todays []Slot
+	pts := 0.0
+	for _, s := range slots {
+		if sy, sm, sd := s.Start.In(p.Location).Date(); sy == y && sm == m && sd == d {
+			todays = append(todays, s)
+			pts += s.Points
+		}
+	}
+	t := Today{Target: pts, Slots: todays}
+	if st.DoneToday != nil {
+		done := *st.DoneToday
+		t.Done = &done
+		t.DoneSince = st.DoneSince
+		t.Target += done
+	}
+	return t
+}
+
+func advise(st State, r Report, p Params) Advice {
+	clock := func(t time.Time) string { return t.In(p.Location).Format("15:04") }
+	date := func(t time.Time) string {
+		return weekday(t.In(p.Location)) + " " + t.In(p.Location).Format("2") + " a las " + clock(t)
+	}
+	var next *Credit
+	for i := range r.Credits {
+		if r.Credits[i].Status != Unsalvable {
+			next = &r.Credits[i]
+			break
+		}
+	}
+
+	// 1. Semana agotada con un reinicio útil: canjear ya.
+	if st.WeeklyStarted && st.WeeklyUsed >= 99 && next != nil && st.Now.Before(next.UsefulExpiry) {
+		return Advice{"accion", "Canjea ahora el reinicio",
+			fmt.Sprintf("La semana está agotada y el reinicio sirve hasta el %s. Cada hora que esperes es tiempo muerto.", date(next.UsefulExpiry))}
+	}
+	// 2. Capacidad perdiéndose en menos de 24 h.
+	if r.Week.Started && r.Week.Lost >= 1 && r.Week.ResetsAt.Sub(st.Now) <= 24*time.Hour {
+		return Advice{"urgente", fmt.Sprintf("Exprime hasta las %s: se pierden ~%.0f puntos", clock(r.Week.ResetsAt), r.Week.Lost),
+			fmt.Sprintf("La semana va al %s %% y se reinicia a las %s. Caben ~%.0f puntos más; el resto ya no da tiempo.",
+				comma(st.WeeklyUsed), clock(r.Week.ResetsAt), r.Week.Reachable)}
+	}
+	// 3. Último momento para arrancar la fase de gasto de un reinicio.
+	if next != nil && !next.LatestStart.IsZero() && next.LatestStart.Sub(st.Now) <= 24*time.Hour {
+		return Advice{"urgente", "Empieza a gastar hoy para no perder el reinicio",
+			fmt.Sprintf("Para llegar al 100 %% antes del %s tienes que empezar como tarde el %s.", date(next.UsefulExpiry), date(next.LatestStart))}
+	}
+	// 4. Ventana corta agotada.
+	if st.Session.Started && st.Session.UsedPercent >= 99 && st.Session.ResetsAt.After(st.Now) {
+		return Advice{"espera", "Espera a las " + clock(st.Session.ResetsAt), "La ventana de 5 h está agotada; a esa hora se abre la siguiente."}
+	}
+	// 5. Objetivo de hoy pendiente.
+	pending := r.Today.Target
+	if r.Today.Done != nil {
+		pending -= *r.Today.Done
+	}
+	if pending >= 0.5 {
+		why := fmt.Sprintf("Hoy caben %d ventanas.", len(r.Today.Slots))
+		if next != nil && !next.RedeemAt.IsZero() {
+			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
+		}
+		return Advice{"accion", fmt.Sprintf("Abre sesión: objetivo de hoy %.0f puntos", r.Today.Target), why}
+	}
+	if !st.WeeklyStarted {
+		return Advice{"info", "Semana sin empezar", "El reloj semanal no corre hasta el primer uso; no se está perdiendo nada."}
+	}
+	return Advice{"ok", "Objetivo de hoy cumplido, para", "Gastar más hoy no adelanta nada: el límite de ventanas del día ya está cubierto."}
+}
+
+func comma(v float64) string {
+	return strings.Replace(fmt.Sprintf("%.1f", v), ".", ",", 1)
+}
+
+func weekday(t time.Time) string {
+	return [...]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}[t.Weekday()]
+}
