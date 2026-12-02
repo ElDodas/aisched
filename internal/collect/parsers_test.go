@@ -109,13 +109,23 @@ func TestSnapshotDatesAndAbsence(t *testing.T) {
 }
 
 func TestClaudeAPIFixtureAndCounts(t *testing.T) {
-	b := fixture(t, "claude-api.json")
+	b := fixture(t, "claude-api-real.json")
 	s, e := ParseClaudeAPI(b, frozen)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if len(s.Windows) != 2 || s.Windows[0].UsedPercent != 23.6 || s.Windows[1].UsedPercent != 30.4 || len(s.ResetCredits) != 1 || *s.AvailableCount != 1 || len(s.SevenDayBreakdown) == 0 {
+	if len(s.Windows) != 2 || len(s.ResetCredits) != 1 || s.AvailableCount == nil ||
+		*s.AvailableCount != 1 || len(s.SevenDayBreakdown) == 0 || len(s.Warnings) != 0 {
 		t.Fatal(s)
+	}
+	for i, want := range []struct {
+		kind model.WindowKind
+		used float64
+	}{{model.Session, 64.7}, {model.Weekly, 35.8}} {
+		w := s.Windows[i]
+		if w.Kind != want.kind || w.Scope != "all" || w.UsedPercent != want.used || w.Source != "claude-api" {
+			t.Fatalf("ventana %d: %+v", i, w)
+		}
 	}
 	r := s.ResetCredits[0]
 	if r.UsableNow == nil || !*r.UsableNow || r.UseRequiresLimit == nil || *r.UseRequiresLimit || len(r.Scope) != 2 {
@@ -157,7 +167,7 @@ func TestClaudeAPIFixtureAndCounts(t *testing.T) {
 }
 
 func TestClaudeCanonicalAndFallbackWindows(t *testing.T) {
-	b := fixture(t, "claude-api.json")
+	b := fixture(t, "claude-api-real.json")
 	v := doc(t, b)
 	v["limits"] = []any{
 		map[string]any{"kind": "five_hour", "percent": 24, "percent_precise": 23.6},
@@ -175,15 +185,42 @@ func TestClaudeCanonicalAndFallbackWindows(t *testing.T) {
 	if _, ok := s.Windows[0].ResetsAt(); !ok {
 		t.Fatal("legacy reset fallback")
 	}
+	if !strings.Contains(strings.Join(s.Warnings, "\n"), `unknown limit kind "unknown"`) {
+		t.Fatal(s.Warnings)
+	}
 	delete(v, "limits")
 	v["seven_day_oauth_apps"] = v["seven_day"]
 	v["seven_day"] = nil
 	v["seven_day_opus"] = map[string]any{"utilization": 0, "resets_at": nil}
 	v["five_hour"].(map[string]any)["utilization_precise"] = nil
 	s, e = ParseClaudeAPI(encode(v), frozen)
-	if e != nil || len(s.Windows) != 3 || s.Windows[0].UsedPercent != 24 {
+	if e != nil || len(s.Windows) != 3 || s.Windows[0].UsedPercent != 65 {
 		t.Fatal(s, e)
 	}
+}
+
+func TestClaudePartialLimits(t *testing.T) {
+	b := fixture(t, "claude-api-real.json")
+	t.Run("sin ventana semanal", func(t *testing.T) {
+		v := doc(t, b)
+		v["limits"] = v["limits"].([]any)[:1]
+		s, err := ParseClaudeAPI(encode(v), frozen)
+		if err != nil || len(s.Windows) != 2 || s.Windows[1].Kind != model.Weekly ||
+			s.Windows[1].Source != "claude-api" || s.Windows[1].UsedPercent != 35.8 {
+			t.Fatal(s, err)
+		}
+	})
+	t.Run("sin porcentaje de sesión", func(t *testing.T) {
+		v := doc(t, b)
+		session := v["limits"].([]any)[0].(map[string]any)
+		delete(session, "percent")
+		delete(session, "percent_precise")
+		s, err := ParseClaudeAPI(encode(v), frozen)
+		if err != nil || len(s.Windows) != 2 || s.Windows[1].Kind != model.Session ||
+			s.Windows[1].Source != "claude-api" || s.Windows[1].UsedPercent != 64.7 {
+			t.Fatal(s, err)
+		}
+	})
 }
 
 func TestRolloutParser(t *testing.T) {

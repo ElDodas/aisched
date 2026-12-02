@@ -189,6 +189,7 @@ type Sample struct {
 	Stale                    bool            `json:"stale"`
 	PendingWeeklyReset       bool            `json:"pending_weekly_reset"`
 	DiscardReason            string          `json:"discard_reason,omitempty"`
+	Warnings                 []string        `json:"-"` // Avisos de la captura actual.
 }
 
 func (s Sample) Validate() error {

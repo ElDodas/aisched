@@ -53,6 +53,7 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 			return nil
 		}
 		out.Observations = append(out.Observations, s)
+		out.Warnings = append(out.Warnings, s.Warnings...)
 		if s.InventoryKnown {
 			copy := inventoryOnly(s)
 			out.Inventory = &copy

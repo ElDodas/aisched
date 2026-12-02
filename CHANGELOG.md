@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Implementación F1-13 — 2026-12-02
+
+- La API de Claude publica la ventana semanal general `weekly_all` con precisión decimal.
+- Los tipos de límite desconocidos generan un aviso y se interpretan mediante `group` si se
+  reconoce el grupo. Si `limits[]` omite una ventana general, se consulta su campo superior.
+
 ### Implementación F1-12 — 2026-12-02
 
 - La API de Claude tiene prioridad por cuenta. `status` indica cuándo se usa el respaldo

@@ -313,7 +313,7 @@ test de un reinicio legítimo (cambia `resets_at`): el descenso **sí** se acept
 escenarios 3 y 4 de F1-8; test de ventana nula en el snapshot con ventana conocida en la API.
 Todos los tests existentes siguen pasando.
 
-### F1-13 · Ventana semanal de la API de Claude ignorada · depende de F1-12 · lista · Codex
+### F1-13 · Ventana semanal de la API de Claude ignorada · depende de F1-12 · en revisión · Codex
 
 **Fallo real, observado el 2026-12-02 al invertir la prioridad en F1-12.** La API de Claude
 **nunca** ha producido la ventana semanal: en la base de datos real todas las semanales de
@@ -322,8 +322,8 @@ principal, la cuenta se queda sin ventana semanal.
 
 Causa: en la respuesta real, `limits[]` usa `"kind": "weekly_all"` con `"group": "weekly"`
 (esquema documentado en `RESEARCH.md` §2.2). El `switch` de `claude_api.go` solo reconoce
-`"seven_day"` y `"weekly"`, así que la descarta. El fixture `testdata/claude-api.json` tiene
-`limits: null`, de modo que ningún test ejercitó la forma real.
+`"seven_day"` y `"weekly"` antes de la corrección. El fixture anterior
+`testdata/claude-api.json` no ejercitaba la forma real de `limits[]`.
 
 Cambios:
 

@@ -9,7 +9,7 @@ revisada.
 | Fase | Estado | Progreso |
 |---|---|---|
 | 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
-| 1 — Monitorización | **en revisión** | F1-1 a F1-8 verificadas contra las cuentas reales; F1-9 a F1-12 implementadas y verificadas localmente |
+| 1 — Monitorización | **en revisión** | F1-1 a F1-8 verificadas contra las cuentas reales; F1-9 a F1-13 implementadas y verificadas localmente |
 | 2 — Motor de planificación | lista | cuatro tareas especificadas; arranca al cerrar la revisión de la Fase 1 |
 | 3 — Calendario dinámico | no iniciada | — |
 | 4 — Gestión de tareas | no iniciada | — |

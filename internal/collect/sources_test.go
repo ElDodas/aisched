@@ -123,7 +123,7 @@ func TestCodexAPIRequests(t *testing.T) {
 
 func TestClaudeAPIRequests(t *testing.T) {
 	credentials := []byte(`{"claudeAiOauth":{"accessToken":"synthetic-access","expiresAt":1,"scopes":["user:profile"],"subscriptionType":"pro"}}`)
-	b := fixture(t, "claude-api.json")
+	b := fixture(t, "claude-api-real.json")
 	calls := 0
 	c := ClaudeAPI{Now: func() time.Time {
 		return frozen
@@ -259,7 +259,7 @@ func TestCollectorsDetectRuntimeVersion(t *testing.T) {
 	executable(t, dir, "security", `echo '{"claudeAiOauth":{"accessToken":"synthetic-access","scopes":["user:profile"]}}'`)
 	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Host == "api.anthropic.com" {
-			return response(200, string(fixture(t, "claude-api.json"))), nil
+			return response(200, string(fixture(t, "claude-api-real.json"))), nil
 		}
 		if strings.HasSuffix(r.URL.Path, "usage") {
 			return response(200, string(fixture(t, "codex-usage.json"))), nil
@@ -360,6 +360,27 @@ type cacheFunc func(context.Context, string) (model.Sample, error)
 
 func (f cacheFunc) Latest(c context.Context, id string) (model.Sample, error) {
 	return f(c, id)
+}
+
+func TestResolverWarnsOnUnknownClaudeLimitKind(t *testing.T) {
+	v := doc(t, fixture(t, "claude-api-real.json"))
+	weekly := v["limits"].([]any)[1].(map[string]any)
+	weekly["kind"] = "new_weekly_kind"
+	v["seven_day"] = nil
+	r := Resolver{ClaudeAPI: SourceFunc(func(context.Context) (model.Sample, error) {
+		return ParseClaudeAPI(encode(v), frozen)
+	})}
+	result := r.Resolve(context.Background(), model.Account{ID: model.PersonalClaude, Provider: model.Claude})
+	if result.Failed || result.Fallback || result.Sample == nil || len(result.Sample.Windows) != 2 {
+		t.Fatal(result)
+	}
+	w := result.Sample.Windows[1]
+	if w.Kind != model.Weekly || w.UsedPercent != 35.8 || w.Source != "claude-api" {
+		t.Fatal(w)
+	}
+	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], `unknown limit kind "new_weekly_kind"`) {
+		t.Fatal(result.Warnings)
+	}
 }
 
 func TestResolverPrioritiesAndFallback(t *testing.T) {

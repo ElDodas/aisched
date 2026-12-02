@@ -239,6 +239,8 @@ Datos que el endpoint aporta y el snapshot del *statusline* no:
   sección 3: la precisión fina existe, solo que no en el *statusline*.
 - **`limits[]`** — forma canónica de las ventanas, con `kind`, `group`, `percent`,
   `percent_precise`, `severity`, `scope` y `is_active`.
+  La captura completa anonimizada del 2026-12-02 usa `session` con `group: session`
+  para 5 h y `weekly_all` con `group: weekly` para la semanal general.
 - **`seven_day_breakdown`** — `window_started_at` (el ancla real de la ventana semanal) y
   reparto del consumo por producto: `claude_code` 96 % del uso y 30 % del límite.
   Es la señal de atribución que necesita la Fase 5.

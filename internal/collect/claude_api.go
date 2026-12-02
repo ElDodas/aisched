@@ -190,20 +190,21 @@ func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
 			k := model.WindowKind("")
 			switch l.Kind {
 			case "five_hour", "session":
-
 				k = model.Session
-
-			case "seven_day", "weekly":
-
+			case "seven_day", "weekly", "weekly_all":
 				k = model.Weekly
-
 			case "weekly_scoped":
-
 				k = model.WeeklyScoped
-
 			default:
-
-				continue
+				s.Warnings = append(s.Warnings, fmt.Sprintf("claude-api: unknown limit kind %q", l.Kind))
+				switch l.Group {
+				case "session":
+					k = model.Session
+				case "weekly":
+					k = model.Weekly
+				default:
+					continue
+				}
 			}
 			scope := "all"
 			if k == model.WeeklyScoped {
@@ -242,6 +243,21 @@ func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
 				}
 			}
 			add(&claudeWindow{Utilization: l.Percent, Precise: l.Precise, Reset: reset}, k, scope)
+		}
+		var hasSession, hasWeekly bool
+		for _, w := range s.Windows {
+			switch w.Kind {
+			case model.Session:
+				hasSession = true
+			case model.Weekly:
+				hasWeekly = true
+			}
+		}
+		if !hasSession {
+			add(v.Five, model.Session, "all")
+		}
+		if !hasWeekly {
+			add(v.Seven, model.Weekly, "all")
 		}
 	} else {
 		add(v.Five, model.Session, "all")
