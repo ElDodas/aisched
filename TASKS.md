@@ -24,14 +24,11 @@ Convención de identificadores: `F<fase>-<n>`. Estado: `bloqueada` · `lista` ·
 | Lectura en vivo de los endpoints de Codex | Autorizada y realizada; esquemas en `RESEARCH.md` §2.1 |
 | Snapshot de `claude-hud` | Activado en `~/.claude/claude-hud.json` |
 | Repositorio git | Creado, rama `main` |
+| Lectura del Keychain de Claude | Autorizada y realizada; `cedar_ember` confirmado en `RESEARCH.md` §2.2 |
+| Disponibilidad personal | **2 ventanas de 5 h al día** |
+| Avisos de caducidad | Aviso principal **calculado** en `ultimo_arranque_A`, más recordatorios fijos a 8 días, 4 días y 24 h. Tres días fijos se descartan: con 2 ventanas al día hacen falta 6,2 días en Codex y 7,7 en Claude (`RESEARCH.md` §8.4) |
 
-## Bloqueantes abiertos (usuario)
-
-| ID | Decisión | Bloquea |
-|---|---|---|
-| D-1 | Autorizar la lectura del Keychain (`Claude Code-credentials`) para obtener los reinicios extraordinarios de Claude, que no están en el snapshot del *statusline* | F1-5 |
-| D-2 | Definir la disponibilidad personal: cuántas ventanas de 5 h puedes atender por día y en qué franjas | F2-2 (el cálculo del último arranque útil es teórico sin este dato) |
-| D-3 | Antelación de los avisos: tres días fijos o escalonado 7/3/1 días | F2-3 |
+**No quedan bloqueantes.** La Fase 1 y la Fase 2 están listas para implementar.
 
 ---
 
@@ -130,7 +127,7 @@ ignora líneas no parseables sin abortar; `source == "codex-rollout"`; marca la 
 real, que puede ser de días; no recorre el árbol completo cuando solo se pide la última
 muestra. Fixture: la muestra documentada en `RESEARCH.md` §2.1.
 
-### F1-5 · Colectores de Claude · depende de F1-2; el segundo, de D-1 · Codex
+### F1-5 · Colectores de Claude · depende de F1-2 · lista · Codex
 
 `internal/collect/claude_snapshot.go` — lee el snapshot que `claude-hud` ya escribe en
 `~/.local/share/aisched/claude-usage.json`. Esquema real:
@@ -138,18 +135,29 @@ muestra. Fixture: la muestra documentada en `RESEARCH.md` §2.1.
 `model_scoped[].{display_name,utilization,resets_at}` con `utilization` 0–100 y
 **`resets_at` en ISO-8601**. Los dos formatos de fecha coexisten.
 
-`internal/collect/claude_api.go` — `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1`
-con `Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20` y token con *scope*
-`user:profile`. **Única vía para los reinicios extraordinarios de Claude**: bloque
-`cedar_ember`, con `eligible`, `resets_left`, `resets_total`, `paused`, `starts_at`,
-`ends_at`, `usable_now`. Reglas de recuento en `RESEARCH.md` §2.2.
+`internal/collect/claude_api.go` — `GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1`.
+Credenciales del Keychain, servicio `Claude Code-credentials`, bloque `claudeAiOauth`.
+Cabeceras: `Authorization: Bearer`, `anthropic-beta: oauth-2025-04-20` y
+`User-Agent: claude-cli/<versión real detectada> (external, cli)`.
 
-**Aceptación**: el colector de snapshot parsea los dos formatos de fecha; `used_percentage`
-ausente o nulo deja la ventana ausente, nunca a cero; respeta el umbral de frescura
-(300 000 ms por omisión) y marca la muestra como obsoleta si lo supera. El colector de API
-está **desactivado por omisión** y requiere opción explícita de configuración; un token sin
-`user:profile` produce un error accionable que nombra el problema; `usable_now` se persiste
-pero **no** se usa para contar reinicios disponibles.
+**El `User-Agent` es un requisito funcional.** Con una versión antigua la respuesta llega
+con `cedar_ember.eligible: false` e `ineligible_reason: "cli_version"` y **sin inventario**.
+Hay que detectar la versión de Claude Code instalada en tiempo de ejecución, no fijarla.
+Esquemas reales completos en `RESEARCH.md` §2.2: usarlos como fixtures literales.
+
+Preferir `utilization_precise` sobre `utilization` cuando esté presente, y usar `limits[]`
+como forma canónica de las ventanas. Persistir `seven_day_breakdown`
+(`window_started_at` y reparto por producto) para la Fase 5.
+
+**Aceptación**: el colector de snapshot parsea los dos formatos de fecha (epoch e
+ISO-8601) en cualquier campo; `used_percentage` ausente o nulo deja la ventana ausente,
+nunca a cero; respeta el umbral de frescura (300 000 ms por omisión) y marca la muestra como
+obsoleta si lo supera. El colector de API detecta la versión de Claude Code y produce un
+error accionable si `ineligible_reason == "cli_version"`; un token sin `user:profile`
+produce un error que nombra el problema; `usable_now` y `use_requires_limit` se persisten,
+y las reglas de recuento de `RESEARCH.md` §2.2 se respetan (`usable_now` **no** se usa para
+contar disponibles); `seven_day_opus`/`seven_day_sonnet` en `null` dejan las ventanas
+ausentes y **no** se interpretan como ausencia de límites por modelo.
 **Seguridad**: el token del Keychain no se copia a disco, no se registra y no sale del
 proceso salvo hacia `api.anthropic.com`.
 
@@ -227,35 +235,53 @@ distintos con soluciones distintas. Patrón de `claude-quota-planner` (MIT), rei
 con menos de un minuto de señal lo señala como tal y no como falta de muestras; un
 reinicio a mitad del histórico no produce una pendiente negativa ni un salto.
 
-### F2-2 · Motor de caducidades · depende de F2-1, D-2 · Codex
+### F2-2 · Motor de caducidades · depende de F2-1 · lista · Codex
 
 `internal/engine/expiry`. Implementa `ARCHITECTURE.md` §6.4: el modelo de dos fases
-`gastar → canjear → gastar`, el cálculo de `ultimo_canje_util` y `ultimo_arranque_A`, y la
+`gastar → canjear → gastar`, la **caducidad útil** `min(caducidad_declarada,
+proximo_reinicio_natural)`, el cálculo de `ultimo_canje_util` y `ultimo_arranque_A`, y la
 detección de reinicios **no salvables**.
 
-Comando `aisched resets`: por cada reinicio extraordinario, caducidad, si es aplicable
-ahora, último momento útil para canjearlo, último momento para empezar la fase previa, y si
-ya no es salvable.
+Disponibilidad: **2 ventanas de 5 h al día**, configurable.
 
-**Aceptación**: el caso real de `RESEARCH.md` §8.1 (dos reinicios, caducidades 2026-12-12 y
-2026-12-26, ambas ventanas sin iniciar) es un test de aceptación con el resultado esperado
-escrito; un reinicio cuya fase previa ya no cabe se reporta como no salvable y **no** genera
-una recomendación imposible; toda cifra derivada de los puntos por ventana sale etiquetada
-como **estimada**; con la disponibilidad personal sin definir, el motor usa un valor por
-omisión explícito y lo dice.
+Comando `aisched resets`: por cada reinicio, caducidad declarada, **caducidad útil**, si es
+aplicable ahora, último momento útil para canjearlo, último momento para empezar la fase
+previa, y si ya no es salvable.
 
-### F2-3 · Presupuesto y avisos · depende de F2-2, D-3 · Codex
+**Tres tests de aceptación con el resultado esperado escrito**, todos con los datos reales
+del 2026-12-02:
+
+1. `RESEARCH.md` §8.1 — Codex, dos reinicios (caducidades 2026-12-12 21:10 y 2026-12-26
+   05:53), ambas ventanas sin iniciar. La caducidad útil del primero debe salir
+   **2026-12-09 18:40**, tres días antes de la declarada.
+2. `RESEARCH.md` §8.1, segundo caso — Claude, 30,4 % consumido, reinicio natural en 9,4 h.
+   Debe reportar ~25 puntos rescatables y ~45 perdidos, no "quedan 70".
+3. `RESEARCH.md` §8.2 — Claude `full-reset-2611`, caducidad declarada 2026-12-10 23:00,
+   reinicio natural 2026-12-10 04:00. Caducidad útil: **04:00**.
+
+**Aceptación adicional**: un reinicio cuya fase previa ya no cabe se reporta como no
+salvable y **no** genera una recomendación imposible; toda cifra derivada de los puntos por
+ventana sale etiquetada como **estimada**; el momento de canje recomendado es "en cuanto la
+utilización sea máxima", no "lo más tarde posible"; la distinción de `use_requires_limit`
+entre proveedores se respeta (obligatorio en Codex por técnica, en Claude por aritmética).
+
+### F2-3 · Presupuesto y avisos · depende de F2-2 · lista · Codex
 
 Comando `aisched budget`: presupuesto semanal restante por proveedor, ritmo actual, y
-capacidad que se perderá en el próximo reinicio si no se usa.
+—separados— **capacidad rescatable y capacidad ya perdida** antes del próximo reinicio.
 
-Avisos con la antelación de D-3, con mensaje accionable del tipo *"tienes un reinicio que
-caduca el día 12; para aprovecharlo tienes que empezar a gastar la cuota semanal el día
-7"*.
+Avisos:
 
-**Aceptación**: el aviso nombra la fecha de arranque, no solo la de caducidad; no se repite
-más de una vez por umbral y por reinicio; con la cola de tareas vacía informa de la
-capacidad que se perderá y **no propone nada**.
+- **Aviso principal calculado**, disparado en `ultimo_arranque_A`, con mensaje accionable:
+  *"tienes un reinicio con caducidad útil el día 9; para aprovecharlo tienes que empezar a
+  gastar la cuota semanal el día 3"*.
+- **Recordatorios fijos** a 8 días, 4 días y 24 h de la **caducidad útil**.
+- **Un aviso de cierre** cuando un reinicio pasa a no salvable, para dejar de recordarlo.
+
+**Aceptación**: el aviso nombra la fecha de arranque, no solo la de caducidad; la salida
+separa rescatable de perdido y nunca presenta el restante total como si fuera alcanzable;
+no se repite más de una vez por umbral y por reinicio; con la cola de tareas vacía informa
+de la capacidad que se perderá y **no propone nada**.
 
 ### F2-4 · Bucle de decisión y modos · depende de F2-2 · Codex
 

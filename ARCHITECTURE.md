@@ -220,20 +220,42 @@ secuenciales: una no empieza hasta que la anterior se reinicia. Agotar un presup
 semanal son ~6 ventanas, o sea **30 horas de reloj como mínimo**, y en la práctica más
 porque hay que estar delante. Cuatro ventanas en un día son veinte horas y eso no ocurre.
 
-Cálculo que expone el motor:
+**La caducidad útil no es la declarada.** Después de un reinicio natural la cuota vuelve a
+100 % por sí sola, así que un reinicio extraordimado canjeado más tarde no aporta nada: su
+valor se desploma a cero en el reinicio natural, no en la fecha del proveedor.
+
+```
+caducidad_util = min(caducidad_declarada, proximo_reinicio_natural)
+```
+
+Con los datos reales eso le quita 3 días de vida útil al reinicio de Codex y 19 horas al de
+Claude (`RESEARCH.md` §8.2).
+
+Cálculo completo que expone el motor:
 
 ```
 ventanas_necesarias     = presupuesto_restante / puntos_por_ventana
 horas_de_reloj_minimas  = ventanas_necesarias × duración_ventana
 dias_necesarios         = ventanas_necesarias / ventanas_por_dia(disponibilidad)
 
-ultimo_canje_util   = caducidad − tiempo_fase_B
+caducidad_util      = min(caducidad_declarada, proximo_reinicio_natural)
+ultimo_canje_util   = caducidad_util − tiempo_fase_B
 ultimo_arranque_A   = ultimo_canje_util − tiempo_fase_A − margen
 ```
 
-`ventanas_por_dia` viene de la disponibilidad personal del usuario (Fase 3), no de dividir
-24 entre 5. Si `ultimo_arranque_A` ya pasó, el reinicio **no es salvable** y el motor lo
-dice en lugar de proponer un plan imposible.
+`ventanas_por_dia` viene de la disponibilidad personal del usuario, no de dividir 24 entre
+5. Valor actual: **2**. Si `ultimo_arranque_A` ya pasó, el reinicio **no es salvable** y el
+motor lo dice en lugar de proponer un plan imposible.
+
+**Momento de canje óptimo**: en cuanto la utilización sea máxima, y nunca después de
+`caducidad_util`. Llegar al 100 % tres días antes del límite y esperar no aporta nada;
+canjear ya adelanta el ciclo siguiente, y más ciclos al mes es más capacidad.
+
+**Diferencia por proveedor en el requisito de gasto previo.** Codex exige haber consumido
+(`applicable_available_count: 0` con las ventanas a cero). Claude no
+(`use_requires_limit: false`), pero la aritmética lo exige igual: canjear al 31 % devuelve
+100 % y gana 31 puntos netos; canjear al 100 % gana 100. **Obligatorio en Codex por
+técnica, en Claude por aritmética.**
 
 **Avisa, no automatiza.** Antelación configurable (tres días por omisión) con un mensaje
 accionable: *"tienes un reinicio que caduca el día 12; para aprovecharlo tienes que empezar
@@ -262,10 +284,16 @@ Valores semilla, todos **estimados** y calibrables (origen: valores por omisión
 | Puntos semanales por ventana completa de Codex | 16 |
 | Puntos semanales por ventana completa de Claude | 13 |
 | Tiempo para llenar una ventana completa | 60 min |
+| **Ventanas de 5 h por día (disponibilidad del usuario)** | **2** |
 | Reserva de cuota semanal | 10 % |
 | Reserva de cuota de sesión | 5 % |
 | Antelación sobre la fecha límite | 60 min |
-| Antelación del aviso de caducidad | 3 días |
+| Recordatorios fijos de caducidad | 8 días · 4 días · 24 h |
+
+El aviso principal **no es un valor fijo**: se dispara en `ultimo_arranque_A`, calculado.
+Los recordatorios fijos son solo red de seguridad. Razón en `RESEARCH.md` §8.4: con 2
+ventanas al día, encadenar las dos fases de gasto necesita 6,2 días en Codex y 7,7 en
+Claude, así que un aviso a tres días llega cuando ya no hay plan posible.
 
 **Modo Observación como estado inicial**: el sistema calcula y recomienda sin que nada
 dependa de él. Es además el único modo que existe, porque este proyecto no ejecuta.

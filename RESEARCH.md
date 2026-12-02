@@ -218,7 +218,71 @@ selección distinto en app y en CLI:
    Añade `overage_spend_limit` y `prepaid/credits`.
 3. **CLI PTY**: automatización de `claude /status`. No reporta créditos de reinicio.
 
-**DOCUMENTADO — reinicios extraordinarios de Claude.** Son los *Limit Reset Credits*
+**CONFIRMADO EN VIVO** (2026-12-02 18:40 local, Keychain autorizado por el usuario).
+`GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1` → HTTP 200.
+Credenciales en el Keychain, servicio `Claude Code-credentials`, bloque `claudeAiOauth`
+(`accessToken`, `expiresAt`, `scopes`, `subscriptionType`, `rateLimitTier`).
+Plan real: **Claude Pro**, `rateLimitTier: default_claude_ai`. Los *scopes* del token
+incluyen `user:profile`, requisito del endpoint.
+
+**El `User-Agent` es un requisito funcional, no cosmético.** Con
+`claude-cli/2.1.0 (external, cli)` la respuesta trajo
+`cedar_ember.eligible: false` con `ineligible_reason: "cli_version"`. Repitiendo con la
+versión real instalada (`claude-cli/2.1.334 (external, cli)`) la misma petición devolvió el
+inventario completo. El colector debe detectar la versión de Claude Code en ejecución, no
+fijarla.
+
+Datos que el endpoint aporta y el snapshot del *statusline* no:
+
+- **`utilization_precise`** — precisión decimal: 23,6 % y 30,4 % frente a los 24 y 31
+  enteros. **Corrige la limitación de granularidad** que se había anotado en la
+  sección 3: la precisión fina existe, solo que no en el *statusline*.
+- **`limits[]`** — forma canónica de las ventanas, con `kind`, `group`, `percent`,
+  `percent_precise`, `severity`, `scope` y `is_active`.
+- **`seven_day_breakdown`** — `window_started_at` (el ancla real de la ventana semanal) y
+  reparto del consumo por producto: `claude_code` 96 % del uso y 30 % del límite.
+  Es la señal de atribución que necesita la Fase 5.
+- **`cedar_ember`** — el inventario de reinicios.
+- `extra_usage` / `spend` — límite mensual de 20,00 EUR, desactivado (`out_of_credits`).
+
+Estado real en esa lectura:
+
+| Ventana | `utilization` | `utilization_precise` | Reinicio |
+|---|---|---|---|
+| `five_hour` | 24 | 23,6 | 2026-12-02 22:50 local |
+| `seven_day` | 31 | 30,4 | 2026-12-03 04:00 local |
+
+`seven_day_opus`, `seven_day_sonnet`, `seven_day_cowork` y `seven_day_oauth_apps` llegaron
+en `null`: en plan Pro no hay ventanas por modelo en este momento. Su ausencia no prueba
+que no existan.
+
+**Inventario de reinicios de Claude, confirmado:**
+
+```json
+{ "eligible": true, "at_limit": false, "cooldown_until": null,
+  "weekly_resets_at": "2026-12-03T03:00:00+00:00",
+  "grants": [{
+    "id": "full-reset-2611",
+    "label": "One full limit reset (November 2026)",
+    "resets_total": 1, "resets_left": 1,
+    "starts_at": "2026-11-10T21:30:00+00:00",
+    "ends_at":   "2026-12-10T22:00:00+00:00",
+    "clears": ["five_hour", "seven_day", "seven_day_overage_included"],
+    "paused": false, "usable_now": true, "use_requires_limit": false,
+    "percent_used": { "five_hour": 24, "seven_day": 31 },
+    "type": "full", "gives_back_weekly": false
+  }] }
+```
+
+**`use_requires_limit: false` es la diferencia clave con Codex.** El reinicio de Claude se
+puede canjear sin haber agotado la cuota; el de Codex no era aplicable con las ventanas a
+cero (`applicable_available_count: 0`). Pero la conclusión económica es la misma, y es más
+importante que la técnica: canjear con un 31 % consumido devuelve 100 %, así que la ganancia
+neta son 31 puntos; canjear al 100 % devuelve 100 puntos. **La fase de gasto previo es
+obligatoria en Codex por técnica y en Claude por aritmética.** Se canjea lo más tarde y lo
+más lleno posible.
+
+**DOCUMENTADO — detalle adicional de los reinicios de Claude.** Son los *Limit Reset Credits*
 ("Reset for free" en Claude → Settings → Usage). Llegan en el bloque `cedar_ember` de la
 misma respuesta de uso. Semántica según CodexBar:
 
@@ -778,6 +842,109 @@ resetear"*— y demuestra tres cosas:
    situación: no hay tiempo para la fase B.
 
 Segundo test de aceptación del motor.
+
+### 8.2 La caducidad útil no es la caducidad declarada
+
+Regla derivada de los datos reales, y no la hace ninguna herramienta existente:
+
+```
+caducidad_util = min(caducidad_del_reinicio, proximo_reinicio_natural)
+```
+
+Después de un reinicio natural la cuota vuelve a 100 % por sí sola, así que un reinicio
+extraordinario canjeado más tarde no aporta nada. Su valor **se desploma a cero en el
+reinicio natural**, no en la fecha que anuncia el proveedor.
+
+Aplicado a los datos del 2026-12-02:
+
+| Reinicio | Caducidad declarada | Reinicio natural | **Caducidad útil** |
+|---|---|---|---|
+| Claude `full-reset-2611` | 2026-12-10 23:00 | 2026-12-10 04:00 | **2026-12-10 04:00** |
+| Codex, concedido 12-nov | 2026-12-12 21:10 | 2026-12-09 18:40¹ | **2026-12-09 18:40** |
+| Codex, concedido 26-nov | 2026-12-26 05:53 | depende del ciclo | por calcular |
+
+¹ Solo si la ventana semanal arranca hoy; está sin iniciar, así que esta fecha se mueve con
+el primer uso.
+
+El reinicio de Codex tiene por tanto **3 días menos de vida útil** que los que anuncia, y
+el de Claude 19 horas menos.
+
+**Y el momento de canje óptimo**: en cuanto la utilización sea máxima, no más tarde. Si se
+llega al 100 % tres días antes del límite, canjear ya; la ganancia neta ya es máxima y
+canjear antes adelanta el ciclo siguiente, lo que da más ciclos al mes. Formulado:
+
+```
+canjear cuando  utilizacion ≈ 100 %
+y nunca después de  caducidad_util
+```
+
+### 8.3 Plan de diciembre con la disponibilidad real del usuario
+
+Disponibilidad declarada: **2 ventanas de 5 horas al día**. Con las semillas de 16 puntos
+por ventana en Codex y 13 en Claude:
+
+| | Puntos/día | Días para agotar 100 puntos |
+|---|---|---|
+| Codex | 32 | **3,1** |
+| Claude | 26 | **3,8** |
+
+Dos consecuencias inmediatas:
+
+**1. Un presupuesto semanal se agota en la mitad de la semana.** Quedan ~3,9 días muertos
+por ciclo natural en Codex y ~3,2 en Claude. Ese hueco es precisamente lo que un reinicio
+extraordinario rellena, y por eso los reinicios valen mucho con esta disponibilidad:
+convierten tiempo muerto en capacidad.
+
+**2. La ventana semanal sin iniciar no se pierde, pero cuesta ciclos.** El usuario lo
+planteó así: *"si no la uso la tomo por culo"*. Matiz importante: la cuota **no se pierde**
+por no empezar, porque el reloj no arranca. Lo que se pierde es **tiempo de calendario**:
+cada día de retraso en arrancar es un día menos para meter ciclos en el mes. Con 29 días de
+diciembre por delante caben 4 ciclos naturales de Codex (400 puntos) y, con los dos
+reinicios, 6 ciclos (600 puntos) que requieren 18,6 días de trabajo. **Los dos reinicios
+valen un +50 % de capacidad de Codex este mes**, pero solo si los ciclos no se solapan con
+tiempo muerto.
+
+Secuencia que sale del cálculo, con los datos del 2026-12-02 18:40:
+
+**Codex** — ambas ventanas al 0 %, sin iniciar.
+
+1. Empezar **hoy**. Cada día de retraso es capacidad de calendario perdida.
+2. Agotar el presupuesto semanal hacia el **6 de diciembre**.
+3. Canjear el reinicio del 12-nov al llegar al 100 %. **Límite real: 9 de diciembre**, no
+   el 12.
+4. Agotar de nuevo hacia el 9-10 de diciembre.
+5. Canjear el reinicio del 26-nov cuando se vuelva a llenar. Límite: 26 de diciembre.
+
+**Claude** — 30,4 % consumido, reinicio natural en 9,4 horas.
+
+1. La semana en curso está perdida en su mayoría: de 70 puntos restantes, ~25 son
+   rescatables en 9,4 horas y ~45 no.
+2. Semana nueva desde el 3 de diciembre a las 04:00. Agotarla hacia el **7 de diciembre**.
+3. Canjear `full-reset-2611` al llegar al 100 %. **Límite útil: 10 de diciembre a las
+   04:00**, no las 23:00 que declara.
+
+Todas estas cifras dependen de las semillas de 16 y 13 puntos, que son **estimadas**. El
+primer trabajo de la Fase 5 es sustituirlas por medidas propias.
+
+### 8.4 Antelación de los avisos: tres días no basta
+
+Con la disponibilidad real, aprovechar un reinicio exige dos fases de gasto:
+
+| | Fase A | Fase B | **Antelación mínima** |
+|---|---|---|---|
+| Codex | 3,1 días | 3,1 días | **6,2 días** |
+| Claude | 3,8 días | 3,8 días | **7,7 días** |
+
+Un aviso a tres días llega cuando ya es imposible encadenar las dos fases. Recomendación:
+
+- **Aviso principal calculado**, disparado en `ultimo_arranque_A`, con el mensaje que pidió
+  el usuario: *"tienes un reinicio con caducidad útil el día 9; para aprovecharlo tienes
+  que empezar a gastar la cuota semanal el día 3"*. Es el único aviso que se adapta a la
+  disponibilidad y al presupuesto reales.
+- **Recordatorios fijos** a **8 días**, **4 días** y **24 horas** de la caducidad útil,
+  como red de seguridad por si el cálculo falla o la disponibilidad cambia.
+- Un aviso adicional cuando un reinicio pasa a **no salvable**, para cerrarlo y no seguir
+  recordándolo.
 
 ---
 
