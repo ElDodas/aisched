@@ -1,44 +1,427 @@
-// aisched para macOS: icono en la barra de menús con la instrucción de cada cuenta y una
-// ventana propia con la web local. No calcula nada: todo sale de `aisched serve`
-// (127.0.0.1:8742). Ver ARCHITECTURE.md, ADR-005.
+// aisched para macOS: panel en la barra de menús con el estado de cada cuenta y una ventana
+// con la web local. No calcula nada: todo sale de `aisched serve` (127.0.0.1:8742).
+// Ver ARCHITECTURE.md, ADR-005.
 import AppKit
+import SwiftUI
 import WebKit
 
 let baseURL = URL(string: "http://127.0.0.1:8742/")!
 let planURL = URL(string: "http://127.0.0.1:8742/api/plan")!
 let refreshEvery: TimeInterval = 60
 
+// MARK: - Datos de /api/plan
+
 struct PlanResponse: Decodable {
-    struct AccountPlan: Decodable {
-        struct Account: Decodable { let id: String }
-        struct Report: Decodable {
-            struct Advice: Decodable { let severity: String; let text: String; let why: String? }
-            let advice: Advice?
-        }
-        let account: Account
-        let report: Report?
-    }
+    let generatedAt: Date?
     let accounts: [AccountPlan]
 }
 
+struct AccountPlan: Decodable, Identifiable {
+    struct Account: Decodable { let id: String; let provider: String; let plan: String? }
+    let account: Account
+    let source: String?
+    let report: Report?
+    let warnings: [String]?
+    var id: String { account.id }
+}
+
+struct Report: Decodable {
+    let week: Week?
+    let today: Today?
+    let advice: Advice?
+    let credits: [Credit]?
+    let mode: String?
+    let modeReason: String?
+}
+
+struct Week: Decodable {
+    let started: Bool
+    let used: Double
+    let remaining: Double
+    let reachable: Double
+    let lost: Double
+    let resetsAt: Date?
+}
+
+struct Today: Decodable {
+    let target: Double
+    let done: Double?
+}
+
+struct Advice: Decodable {
+    let severity: String
+    let text: String
+    let why: String?
+}
+
+struct Credit: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let status: String
+    let value: Double?
+    let redeemAt: Date?
+    let usefulExpiry: Date?
+    let latestStart: Date?
+}
+
+// Las horas llegan en ISO-8601, con y sin fracción de segundo.
+private let isoDecoder: JSONDecoder = {
+    let d = JSONDecoder()
+    d.keyDecodingStrategy = .convertFromSnakeCase
+    let withFraction = ISO8601DateFormatter()
+    withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    let plain = ISO8601DateFormatter()
+    d.dateDecodingStrategy = .custom { decoder in
+        let s = try decoder.singleValueContainer().decode(String.self)
+        if let t = withFraction.date(from: s) ?? plain.date(from: s) { return t }
+        throw DecodingError.dataCorruptedError(in: try decoder.singleValueContainer(),
+                                               debugDescription: "fecha no válida: \(s)")
+    }
+    return d
+}()
+
+// MARK: - Formato
+
+enum Fmt {
+    static let locale = Locale(identifier: "es_ES")
+
+    static func pts(_ v: Double) -> String {
+        let f = NumberFormatter()
+        f.locale = locale
+        f.maximumFractionDigits = v < 10 && v != v.rounded() ? 1 : 0
+        return f.string(from: v as NSNumber) ?? "\(Int(v))"
+    }
+
+    static func hour(_ t: Date) -> String {
+        let f = DateFormatter(); f.locale = locale; f.dateFormat = "HH:mm"
+        return f.string(from: t)
+    }
+
+    static func dayHour(_ t: Date) -> String {
+        let f = DateFormatter(); f.locale = locale; f.dateFormat = "EEE d 'a las' HH:mm"
+        return f.string(from: t)
+    }
+
+    static func day(_ t: Date) -> String {
+        let f = DateFormatter(); f.locale = locale; f.dateFormat = "EEE d"
+        return f.string(from: t)
+    }
+
+    // "en 4 h 5 min", "en 3 días"
+    static func within(_ t: Date, from now: Date = Date()) -> String {
+        let s = t.timeIntervalSince(now)
+        if s <= 0 { return "ya" }
+        let h = Int(s) / 3600, m = (Int(s) % 3600) / 60
+        if h >= 48 { return "en \(h / 24) días" }
+        if h >= 1 { return m > 0 ? "en \(h) h \(m) min" : "en \(h) h" }
+        return "en \(max(1, m)) min"
+    }
+}
+
+enum Severity {
+    static let order = ["urgente": 0, "accion": 1, "espera": 2, "info": 3, "ok": 4]
+
+    static func color(_ s: String?) -> Color {
+        switch s {
+        case "urgente": return Color(nsColor: .systemRed)
+        case "accion": return Color(nsColor: .systemOrange)
+        case "espera": return Color(nsColor: .systemBlue)
+        default: return Color(nsColor: .systemGreen)
+        }
+    }
+
+    static func symbol(_ s: String?) -> String {
+        switch s {
+        case "urgente": return "exclamationmark.triangle.fill"
+        case "accion": return "bolt.fill"
+        case "espera": return "clock.fill"
+        default: return "checkmark.circle.fill"
+        }
+    }
+}
+
+// MARK: - Estado compartido
+
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate {
+final class PlanModel: ObservableObject {
+    @Published var accounts: [AccountPlan] = []
+    @Published var generatedAt: Date?
+    @Published var error: String?
+    @Published var loading = false
+    @Published var tick = Date()
+
+    var topSeverity: String? {
+        accounts.compactMap { $0.report?.advice?.severity }
+            .min { (Severity.order[$0] ?? 9) < (Severity.order[$1] ?? 9) }
+    }
+
+    var onConnectionRefused: (() -> Void)?
+
+    func refresh() {
+        guard !loading else { return }
+        loading = true
+        var req = URLRequest(url: planURL)
+        req.timeoutInterval = 100 // el servidor puede tardar si consulta las API
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        URLSession.shared.dataTask(with: req) { data, _, err in
+            let decoded = data.flatMap { try? isoDecoder.decode(PlanResponse.self, from: $0) }
+            let refused = (err as? URLError)?.code == .cannotConnectToHost
+            let msg = err?.localizedDescription
+            Task { @MainActor in
+                self.loading = false
+                if let decoded {
+                    self.accounts = decoded.accounts
+                    self.generatedAt = decoded.generatedAt
+                    self.error = nil
+                } else {
+                    self.error = msg ?? "respuesta no válida de aisched"
+                    if refused { self.onConnectionRefused?() }
+                }
+                self.tick = Date()
+            }
+        }.resume()
+    }
+}
+
+// MARK: - Panel
+
+struct PanelView: View {
+    @ObservedObject var model: PlanModel
+    var openWindow: () -> Void
+    var quit: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            Divider()
+            if let err = model.error, model.accounts.isEmpty {
+                errorBox(err)
+            } else {
+                ForEach(Array(model.accounts.enumerated()), id: \.element.id) { i, ap in
+                    if i > 0 { Divider().padding(.horizontal, 14) }
+                    AccountCard(plan: ap, now: model.tick)
+                }
+            }
+            Divider()
+            footer
+        }
+        .frame(width: 380)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "gauge.with.dots.needle.67percent")
+                .foregroundStyle(Severity.color(model.topSeverity))
+            Text("aisched").font(.system(size: 13, weight: .semibold))
+            Spacer()
+            if model.loading {
+                ProgressView().controlSize(.small)
+            } else if let t = model.generatedAt {
+                Text("actualizado \(Fmt.hour(t))")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+
+    private func errorBox(_ err: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("aisched no responde", systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(Color(nsColor: .systemRed))
+            Text(err).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text("Reintentando. Si persiste: make install-agents")
+                .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button(action: openWindow) {
+                Label("Abrir planificador", systemImage: "calendar")
+            }
+            Button(action: { model.refresh() }) {
+                Image(systemName: "arrow.clockwise")
+            }
+            .help("Actualizar")
+            Spacer()
+            Button(action: quit) { Text("Salir") }
+                .help("Cerrar aisched")
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+    }
+}
+
+struct AccountCard: View {
+    let plan: AccountPlan
+    let now: Date
+
+    private var week: Week? { plan.report?.week }
+    private var advice: Advice? { plan.report?.advice }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 12, weight: .semibold))
+                if let m = plan.report?.mode {
+                    Text(m).font(.system(size: 10))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Color.secondary.opacity(0.15), in: Capsule())
+                        .foregroundStyle(.secondary)
+                        .help(plan.report?.modeReason ?? "")
+                }
+                Spacer()
+                if let w = week, w.started, let r = w.resetsAt {
+                    Text("semana \(Fmt.within(r, from: now))")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                        .help("Se reinicia el \(Fmt.dayHour(r))")
+                }
+            }
+
+            if let a = advice {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: Severity.symbol(a.severity))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Severity.color(a.severity))
+                        .padding(.top, 1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(a.text)
+                            .font(.system(size: 13, weight: .medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let why = a.why {
+                            Text(why)
+                                .font(.system(size: 11)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+            }
+
+            if let w = week, w.started { WeekBar(week: w) }
+
+            if let t = plan.report?.today {
+                HStack(spacing: 4) {
+                    Text("Hoy").font(.system(size: 11, weight: .medium))
+                    Text("\(Fmt.pts(t.done ?? 0)) de \(Fmt.pts(t.target)) puntos")
+                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                    if let w = week, w.lost >= 1 {
+                        Text("· se pierden \(Fmt.pts(w.lost))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color(nsColor: .systemRed))
+                    }
+                }
+            }
+
+            ForEach(nextCredits) { c in
+                HStack(spacing: 5) {
+                    Image(systemName: c.status == "no_salvable" ? "xmark.circle" : "arrow.counterclockwise.circle")
+                        .font(.system(size: 10)).foregroundStyle(.secondary)
+                    Text(creditLine(c)).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if let w = plan.warnings, !w.isEmpty {
+                Text(w.joined(separator: " · "))
+                    .font(.system(size: 10)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+    }
+
+    private var title: String {
+        let p = plan.account.provider == "codex" ? "Codex" : "Claude"
+        let owner = plan.account.id.hasPrefix("personal-") ? "" : " · \(plan.account.id)"
+        return p + (plan.account.plan.map { " \($0.capitalized)" } ?? "") + owner
+    }
+
+    // Solo los dos primeros reinicios: el panel no es un informe.
+    private var nextCredits: [Credit] {
+        (plan.report?.credits ?? [])
+            .sorted { ($0.usefulExpiry ?? .distantFuture) < ($1.usefulExpiry ?? .distantFuture) }
+            .prefix(2).map { $0 }
+    }
+
+    private func creditLine(_ c: Credit) -> String {
+        if c.status == "no_salvable" { return "Reinicio sin salvar: ya no da tiempo" }
+        guard let r = c.redeemAt, let e = c.usefulExpiry else { return c.title }
+        let value = (c.value ?? 100) < 95 ? " (\(Fmt.pts(c.value ?? 0)) %)" : ""
+        return "Canjear \(Fmt.day(r)) · sirve hasta \(Fmt.dayHour(e))\(value)"
+    }
+}
+
+// WeekBar: gastado, alcanzable y lo que se va a perder.
+struct WeekBar: View {
+    let week: Week
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            GeometryReader { geo in
+                let w = geo.size.width
+                HStack(spacing: 1) {
+                    bar(.accentColor, width: w * week.used / 100)
+                    bar(Color.accentColor.opacity(0.35), width: w * max(0, week.reachable) / 100)
+                    bar(Color(nsColor: .systemRed).opacity(0.28), width: w * max(0, week.lost) / 100)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(height: 6)
+            HStack(spacing: 8) {
+                legend("gastado \(Fmt.pts(week.used)) %", .accentColor)
+                legend("alcanzable \(Fmt.pts(week.reachable))", Color.accentColor.opacity(0.35))
+                if week.lost >= 1 {
+                    legend("perdido \(Fmt.pts(week.lost))", Color(nsColor: .systemRed).opacity(0.5))
+                }
+            }
+        }
+    }
+
+    private func bar(_ c: Color, width: Double) -> some View {
+        RoundedRectangle(cornerRadius: 3).fill(c).frame(width: max(0, width))
+    }
+
+    private func legend(_ text: String, _ c: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(c).frame(width: 6, height: 6)
+            Text(text).font(.system(size: 10)).foregroundStyle(.secondary)
+        }
+    }
+}
+
+// MARK: - Aplicación
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let model = PlanModel()
+    private let popover = NSPopover()
     private var window: NSWindow?
     private var webView: WKWebView?
-    private var plan: PlanResponse?
-    private var lastError: String?
     private var server: Process?
     private var timer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
-        setIcon(severity: nil)
-        refresh()
+        model.onConnectionRefused = { [weak self] in self?.startServerIfNeeded() }
+        popover.behavior = .transient
+        popover.contentViewController = NSHostingController(
+            rootView: PanelView(model: model,
+                                openWindow: { [weak self] in self?.openWindow() },
+                                quit: { NSApp.terminate(nil) }))
+
+        statusItem.button?.action = #selector(togglePanel)
+        statusItem.button?.target = self
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        setIcon()
+
+        model.refresh()
         timer = Timer.scheduledTimer(withTimeInterval: refreshEvery, repeats: true) { _ in
-            Task { @MainActor in self.refresh() }
+            Task { @MainActor in
+                self.model.refresh()
+                self.setIcon()
+            }
         }
     }
 
@@ -46,35 +429,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         server?.terminate()
     }
 
-    // MARK: datos
-
-    private func refresh() {
-        var req = URLRequest(url: planURL)
-        req.timeoutInterval = 100 // el servidor puede tardar si consulta las API
-        URLSession.shared.dataTask(with: req) { data, _, err in
-            let decoded = data.flatMap { try? JSONDecoder().decode(PlanResponse.self, from: $0) }
-            let msg = err?.localizedDescription
-            let refused = (err as? URLError)?.code == .cannotConnectToHost
-            Task { @MainActor in
-                if let decoded {
-                    self.plan = decoded
-                    self.lastError = nil
-                } else {
-                    self.lastError = msg ?? "respuesta no válida de aisched"
-                    if refused { self.startServerIfNeeded() }
-                }
-                self.setIcon(severity: self.topSeverity())
-                self.rebuildMenu()
-            }
-        }.resume()
+    @objc private func togglePanel() {
+        guard let button = statusItem.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            model.refresh()
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            popover.contentViewController?.view.window?.makeKey()
+        }
+        setIcon()
     }
 
-    // Si el agente de launchd no está activo, la app arranca su propio servidor.
+    private func setIcon() {
+        let name: String
+        switch model.topSeverity {
+        case "urgente": name = "exclamationmark.triangle.fill"
+        case "accion": name = "gauge.with.dots.needle.67percent"
+        default: name = "gauge.with.dots.needle.33percent"
+        }
+        let img = NSImage(systemSymbolName: name, accessibilityDescription: "aisched")
+        img?.isTemplate = true
+        statusItem.button?.image = img
+        statusItem.button?.toolTip = model.accounts.compactMap { a in
+            a.report?.advice.map { "\(a.account.id): \($0.text)" }
+        }.joined(separator: "\n")
+    }
+
+    // Si el agente `serve` de launchd no responde, la app arranca su propio servidor.
     private func startServerIfNeeded() {
         guard server == nil || server?.isRunning == false else { return }
         let bin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/aisched")
         guard FileManager.default.isExecutableFile(atPath: bin.path) else {
-            lastError = "No se encuentra \(bin.path). Ejecuta `make install`."
+            model.error = "No se encuentra \(bin.path). Ejecuta `make install`."
             return
         }
         let p = Process()
@@ -85,98 +472,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         do {
             try p.run()
             server = p
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.model.refresh() }
         } catch {
-            lastError = "No se pudo arrancar aisched serve: \(error.localizedDescription)"
+            model.error = "No se pudo arrancar aisched serve: \(error.localizedDescription)"
         }
-    }
-
-    private static let rank = ["urgente": 0, "accion": 1, "espera": 2, "info": 3, "ok": 4]
-
-    private func topSeverity() -> String? {
-        plan?.accounts.compactMap { $0.report?.advice?.severity }
-            .min { (Self.rank[$0] ?? 9) < (Self.rank[$1] ?? 9) }
-    }
-
-    private func setIcon(severity: String?) {
-        let name: String
-        switch severity {
-        case "urgente": name = "exclamationmark.circle.fill"
-        case "accion": name = "gauge.with.dots.needle.67percent"
-        default: name = "gauge.with.dots.needle.33percent"
-        }
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "aisched")
-        img?.isTemplate = true
-        statusItem.button?.image = img
-        statusItem.button?.toolTip = plan?.accounts.compactMap { a in
-            a.report?.advice.map { "\(a.account.id): \($0.text)" }
-        }.joined(separator: "\n") ?? "aisched"
-    }
-
-    // MARK: menú
-
-    func menuWillOpen(_ menu: NSMenu) { rebuildMenu() }
-
-    private func rebuildMenu() {
-        guard let menu = statusItem.menu else { return }
-        menu.removeAllItems()
-        if let err = lastError {
-            menu.addItem(disabled("Sin datos: \(err)"))
-            menu.addItem(.separator())
-        }
-        for a in plan?.accounts ?? [] {
-            menu.addItem(disabled(a.account.id, bold: true))
-            if let adv = a.report?.advice {
-                let mark = adv.severity == "urgente" ? "⚠︎ " : ""
-                let item = disabled(mark + adv.text)
-                item.toolTip = adv.why
-                menu.addItem(item)
-            } else {
-                menu.addItem(disabled("sin plan"))
-            }
-            menu.addItem(.separator())
-        }
-        menu.addItem(withTitle: "Abrir planificador", action: #selector(openWindow), keyEquivalent: "o").target = self
-        menu.addItem(withTitle: "Actualizar", action: #selector(reloadAll), keyEquivalent: "r").target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Salir de aisched", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    }
-
-    private func disabled(_ title: String, bold: Bool = false) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        if bold {
-            item.attributedTitle = NSAttributedString(string: title,
-                attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)])
-        }
-        item.isEnabled = false
-        return item
-    }
-
-    @objc private func reloadAll() {
-        refresh()
-        webView?.reload()
     }
 
     // MARK: ventana
 
     @objc private func openWindow() {
+        popover.performClose(nil)
         if window == nil {
             let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
             web.navigationDelegate = self
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 860),
                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
                              backing: .buffered, defer: false)
-            w.title = "aisched"
+            w.title = "aisched — planificador"
             w.contentView = web
             w.isReleasedWhenClosed = false
+            w.delegate = self
             w.setFrameAutosaveName("aisched.main")
             if w.frame.origin == .zero { w.center() }
             window = w
             webView = web
             web.load(URLRequest(url: baseURL))
         }
+        // Con la ventana abierta la app aparece en el Dock y en el conmutador de aplicaciones.
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    // Al cerrar la ventana vuelve a ser solo barra de menús.
+    func windowWillClose(_ notification: Notification) {
+        DispatchQueue.main.async { NSApp.setActivationPolicy(.accessory) }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

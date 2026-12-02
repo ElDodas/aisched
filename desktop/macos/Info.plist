@@ -6,6 +6,7 @@
   <key>CFBundleDisplayName</key><string>aisched</string>
   <key>CFBundleIdentifier</key><string>local.aisched.app</string>
   <key>CFBundleExecutable</key><string>aisched-app</string>
+  <key>CFBundleIconFile</key><string>aisched</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>0.3.0</string>
   <key>CFBundleVersion</key><string>1</string>

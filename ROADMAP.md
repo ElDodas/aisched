@@ -97,7 +97,8 @@ duración de las tareas.
 recálculo ante cambios; vista de consumo previsto y presupuesto restante; identificación
 de capacidad en riesgo de perderse; recomendación de cuándo aprovechar un reinicio
 extraordinario. Exportación y sincronización con calendarios externos **al final de la
-fase**, no antes.
+fase**, no antes. La sincronización en ambos sentidos con el calendario, pedida por el
+usuario el 2026-12-02, se diseña aquí y se completa en la Fase 7.
 
 **Criterios de aceptación**: un cambio de cuota o de reinicio produce un recálculo
 coherente sin intervención manual; la capacidad en riesgo se identifica con antelación
@@ -165,3 +166,18 @@ modelos locales y otros proveedores.
 
 **Criterios de aceptación**: añadir un proveedor nuevo requiere un colector y nada más;
 las notificaciones son accionables y no ruidosas.
+
+### Petición del usuario, 2026-12-02
+
+Dos integraciones pedidas de forma explícita, para cuando el segundo cerebro esté de vuelta:
+
+1. **Conexión con el segundo cerebro.** Leer de él el trabajo pendiente y los proyectos,
+   para que el plan proponga trabajo real y no solo "gasta cuota".
+2. **Sincronización de sesiones con el calendario.** Las ventanas planificadas aparecen
+   como eventos; los compromisos del calendario recortan la disponibilidad. Es la cara
+   externa de la disponibilidad por franjas de la Fase 3.
+
+El objetivo que une las dos: **leer calendario, segundo cerebro y `aisched` a la vez y
+cruzar esa información** en un solo plan. Implica que la Fase 3 deje la disponibilidad
+modelada como dato de entrada (no supuestos fijos) y que la Fase 4 acepte una cola de
+tareas de origen externo.

@@ -379,6 +379,11 @@ intensivo, equilibrado y adaptativo (`--mode`); el modo solo cambia el ritmo de 
 semana, los reinicios se analizan siempre en intensivo. Además, adelantado de la Fase 3:
 `aisched serve`, la web en `127.0.0.1:8742` con el diseño aprobado y datos en vivo.
 
+**App de escritorio (2026-12-02).** `desktop/macos` (ADR-005): panel en la barra de menús
+con la instrucción, la barra de semana y los próximos reinicios de cada cuenta, ventana con
+la web, icono propio y arranque de `aisched serve` si el agente no responde. `make
+install-app`. Agentes `launchd` de avisos, web y app **activados** por el usuario.
+
 Decisiones tomadas al implementar, no previstas en la especificación:
 
 - **Se elige la mejor semana para canjear**, no la primera en la que se llega al 100 %. En el

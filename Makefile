@@ -41,16 +41,24 @@ uninstall-agents:
 		if [ -f $(AGENTS)/local.aisched.$$a.plist ]; then mv $(AGENTS)/local.aisched.$$a.plist $(DISABLED)/; fi; \
 	done
 
-.PHONY: app install-app
+.PHONY: app icon install-app
 APP := build/aisched.app
 
 # App nativa de barra de menús (Swift, sin dependencias externas). ADR-005.
-app:
-	mkdir -p $(APP)/Contents/MacOS
+app: icon
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
 	cp desktop/macos/Info.plist $(APP)/Contents/Info.plist
-	swiftc -O -swift-version 5 -framework AppKit -framework WebKit \
+	cp build/aisched.icns $(APP)/Contents/Resources/aisched.icns
+	swiftc -O -swift-version 5 -framework AppKit -framework SwiftUI -framework WebKit \
 		desktop/macos/main.swift -o $(APP)/Contents/MacOS/aisched-app
 	codesign --force --sign - $(APP)
+
+# Icono de la aplicación, generado en la compilación.
+icon:
+	mkdir -p build
+	swiftc -O desktop/macos/makeicon.swift -o build/makeicon
+	./build/makeicon build/aisched.iconset
+	iconutil -c icns build/aisched.iconset -o build/aisched.icns
 
 # Instala la app en ~/Applications y la abre al iniciar sesión.
 install-app: install app

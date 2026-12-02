@@ -9,6 +9,13 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ### App de escritorio — 2026-12-02
 
+- El panel de la barra de menús pasa a SwiftUI: instrucción completa de cada cuenta con su
+  motivo, barra de semana (gastado, alcanzable y perdido), objetivo del día y próximos
+  reinicios. Antes era un menú de texto que recortaba las frases.
+- La ventana del planificador aparece en el Dock y en el conmutador de aplicaciones
+  mientras está abierta; al cerrarla la app vuelve a ser solo barra de menús.
+- Icono propio de la aplicación, generado en la compilación (`make icon`).
+
 - **ADR-005**: envoltorio nativo en Swift en lugar de Tauri; no instala nada.
 - `desktop/macos/`: icono en la barra de menús con la instrucción de cada cuenta,
   ventana propia con la web y arranque de `aisched serve` si el agente no responde.
