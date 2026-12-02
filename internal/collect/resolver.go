@@ -1,0 +1,141 @@
+package collect
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/eldodas/aisched/internal/model"
+)
+
+type Cache interface {
+	Latest(context.Context, model.Provider)(model.Sample, error)
+}
+
+type InventoryCache interface {
+	LatestInventory(context.Context, model.Provider)(model.Sample, error)
+}
+
+type Resolver struct {
+	Now Clock
+	Cache Cache
+	CodexAPI Source
+	CodexLocal Source
+	ClaudeLocal Source
+	ClaudeAPI Source
+}
+
+type Result struct {
+	Provider model.Provider `json:"provider"`
+	Sample *model.Sample `json:"sample"`
+	Inventory *model.Sample `json:"inventory,omitempty"`
+	Observations []model.Sample `json:"-"`
+	Warnings []string `json:"warnings"`
+	FromCache bool `json:"from_cache"`
+	Failed bool `json:"failed"`
+}
+
+func (r Resolver) Resolve(ctx context.Context, p model.Provider) Result {
+	out := Result{Provider: p, Warnings: []string{}}
+	attempt := func(source Source) *model.Sample {
+		if source == nil {
+			return nil
+		}
+		s, e := source.Collect(ctx)
+		if e != nil {
+			out.Warnings = append(out.Warnings, e.Error())
+			return nil
+		}
+		if e = s.Validate(); e != nil || s.Provider != p {
+			out.Warnings = append(out.Warnings, "invalid source sample; refresh or update the collector")
+			return nil
+		}
+		out.Observations = append(out.Observations, s)
+		if s.InventoryKnown {
+			copy := inventoryOnly(s)
+			out.Inventory = &copy
+		}
+		return &s
+	}
+	if p == model.Codex {
+		out.Sample = attempt(r.CodexAPI)
+		if out.Sample == nil || len(out.Sample.Windows) == 0 {
+			out.Sample = attempt(r.CodexLocal)
+		}
+	} else {
+		local := attempt(r.ClaudeLocal)
+		api := attempt(r.ClaudeAPI)
+		out.Sample = local
+		if local == nil || local.Stale || len(local.Windows) == 0 {
+			if api != nil {
+				out.Sample = api
+			}
+		}
+	}
+	if out.Sample != nil && len(out.Sample.Windows) == 0 {
+		out.Warnings = append(out.Warnings, "usage windows not reported; refresh the provider session")
+		out.Sample = nil
+	}
+	if out.Sample == nil {
+		out.Failed = true
+		if r.Cache != nil {
+			s, e := r.Cache.Latest(ctx, p)
+			if e == nil {
+				out.Sample = &s
+				out.FromCache = true
+				out.Sample.Stale = true
+				if p == model.Claude {
+					out.Sample.AvailableCount = nil
+					out.Sample.ApplicableAvailableCount = nil
+				}
+				if s.InventoryKnown && out.Inventory == nil {
+					copy := cachedInventory(s)
+					out.Inventory = &copy
+				}
+			}
+		}
+		if out.Sample == nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("%s: no known usage; open a provider session or explicitly enable its API", p))
+		}
+	}
+	// La antigüedad es la captura original, también cuando se restaura desde SQLite.
+	if out.Inventory == nil {
+		if cache, ok := r.Cache.(InventoryCache); ok {
+			if s, e := cache.LatestInventory(ctx, p); e == nil {
+				copy := cachedInventory(s)
+				out.Inventory = &copy
+			}
+		}
+	}
+	if out.Inventory == nil {
+		out.Warnings = append(out.Warnings, "reset inventory unknown; explicitly enable provider API to refresh it")
+	}
+	return out
+}
+
+func Age(now, captured time.Time) time.Duration {
+	d := now.Sub(captured)
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+func inventoryOnly(s model.Sample) model.Sample {
+	s = s.Clone()
+	s.Windows = nil
+	s.Tokens = nil
+	s.SevenDayBreakdown = nil
+	s.Credits = nil
+	return s
+}
+
+func cachedInventory(s model.Sample) model.Sample {
+	s = inventoryOnly(s)
+	s.Stale = true
+	if s.Provider == model.Claude {
+		s.AvailableCount = nil
+		s.ApplicableAvailableCount = nil
+	}
+	return s
+}

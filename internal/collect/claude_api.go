@@ -1,0 +1,252 @@
+package collect
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os/exec"
+	"time"
+
+	"github.com/eldodas/aisched/internal/model"
+)
+
+type ClaudeAPI struct {
+	Now Clock
+	Enabled bool
+	Client *http.Client
+	Timeout time.Duration
+	Credentials func(context.Context) ([]byte, error)
+	Version func(context.Context) (string, error)
+}
+
+func KeychainCredentials(ctx context.Context) ([]byte, error) {
+	b, e := exec.CommandContext(ctx, "security", "find-generic-password", "-s", "Claude Code-credentials", "-w").Output()
+	if e != nil {
+		return nil, unavailable("claude-api", "Keychain credentials unavailable", "sign in with Claude Code and allow access to Claude Code-credentials")
+	}
+	return b, nil
+}
+
+func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
+	if !c.Enabled {
+		return model.Sample{}, unavailable("claude-api", "internal API disabled", "set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config")
+	}
+	ctx, cancel := collectionContext(ctx, c.Timeout)
+	defer cancel()
+	cred := c.Credentials
+	if cred == nil {
+		cred = KeychainCredentials
+	}
+	b, e := cred(ctx)
+	if e != nil {
+		return model.Sample{}, unavailable("claude-api", "Keychain credentials unavailable", "sign in with Claude Code and allow Keychain access")
+	}
+	var a struct {
+		OAuth struct {
+			Token string `json:"accessToken"`
+			Expires int64 `json:"expiresAt"`
+			Scopes []string `json:"scopes"`
+			Plan string `json:"subscriptionType"`
+		} `json:"claudeAiOauth"`
+	}
+	if decode(b, &a) != nil || a.OAuth.Token == "" {
+		return model.Sample{}, unavailable("claude-api", "invalid Keychain credentials", "sign in with Claude Code")
+	}
+	profile := false
+	for _, s := range a.OAuth.Scopes {
+		if s == "user:profile" {
+			profile = true
+		}
+	}
+	if !profile {
+		return model.Sample{}, &AuthError{Source: "claude-api", MissingScope: true}
+	}
+	version := c.Version
+	if version == nil {
+		version = func(ctx context.Context) (string, error) {
+			return DetectVersion(ctx, "claude")
+		}
+	}
+	v, e := version(ctx)
+	if e != nil {
+		return model.Sample{}, e
+	}
+	if !safeVersion(v) {
+		return model.Sample{}, unavailable("claude-api", "invalid CLI version", "update Claude Code")
+	}
+	now := c.Now()
+	b, e = get(ctx, c.Client, c.Timeout, "https://api.anthropic.com/api/oauth/usage?cedar_ember=1", map[string]string{"Authorization": "Bearer " + a.OAuth.Token, "anthropic-beta": "oauth-2025-04-20", "User-Agent": "claude-cli/" + v + " (external, cli)"}, "claude-api", a.OAuth.Expires > 0 && now.UnixMilli() >= a.OAuth.Expires)
+	if e != nil {
+		return model.Sample{}, e
+	}
+	s, e := ParseClaudeAPI(b, now)
+	s.Plan = a.OAuth.Plan
+	return s, e
+}
+
+func precise(p, v *float64) *float64 {
+	if p != nil {
+		return p
+	}
+	return v
+}
+
+func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
+	s := model.Sample{Provider: model.Claude, Source: "claude-api", CapturedAt: now.UTC(), Confidence: model.Confirmed}
+	var v struct {
+		Five *claudeWindow `json:"five_hour"`
+		Seven *claudeWindow `json:"seven_day"`
+		OAuth *claudeWindow `json:"seven_day_oauth_apps"`
+		Opus *claudeWindow `json:"seven_day_opus"`
+		Sonnet *claudeWindow `json:"seven_day_sonnet"`
+		Limits *[]struct {
+			Kind string `json:"kind"`
+			Group string `json:"group"`
+			Scope json.RawMessage `json:"scope"`
+			Percent *float64 `json:"percent"`
+			Precise *float64 `json:"percent_precise"`
+			Reset flexTime `json:"resets_at"`
+			Active *bool `json:"is_active"`
+		} `json:"limits"`
+		Breakdown json.RawMessage `json:"seven_day_breakdown"`
+		Cedar *struct {
+			Eligible bool `json:"eligible"`
+			Reason string `json:"ineligible_reason"`
+			Grants []struct {
+				ID string `json:"id"`
+				Label string `json:"label"`
+				Total int `json:"resets_total"`
+				Left int `json:"resets_left"`
+				Start time.Time `json:"starts_at"`
+				End time.Time `json:"ends_at"`
+				Clears []string `json:"clears"`
+				Paused bool `json:"paused"`
+				Usable *bool `json:"usable_now"`
+				Requires *bool `json:"use_requires_limit"`
+			} `json:"grants"`
+		} `json:"cedar_ember"`
+	}
+	if decode(b, &v) != nil {
+		return model.Sample{}, unavailable(s.Source, "invalid API data", "update aisched")
+	}
+	if v.Cedar != nil && v.Cedar.Reason == "cli_version" {
+		return model.Sample{}, unavailable(s.Source, "Claude rejected CLI version (cli_version)", "update Claude Code and retry")
+	}
+	add := func(w *claudeWindow, k model.WindowKind, scope string) {
+		if w == nil {
+			return
+		}
+		used := precise(w.Precise, w.Utilization)
+		if used == nil {
+			return
+		}
+		d := 7 * 24 * time.Hour
+		if k == model.Session {
+			d = 5 * time.Hour
+		}
+		s.Windows = append(s.Windows, model.NewWindow(k, scope, *used, d, w.Reset.Time, true))
+	}
+	if v.Limits != nil {
+		for _, l := range *v.Limits {
+			k := model.WindowKind("")
+			switch l.Kind {
+			case "five_hour", "session":
+
+				k = model.Session
+
+			case "seven_day", "weekly":
+
+				k = model.Weekly
+
+			case "weekly_scoped":
+
+				k = model.WeeklyScoped
+
+			default:
+
+				continue
+			}
+			scope := "all"
+			if k == model.WeeklyScoped {
+				var name string
+				_ = json.Unmarshal(l.Scope, &name)
+				if name == "" {
+					var obj struct {
+						Model string `json:"model"`
+						Name string `json:"display_name"`
+					}
+					_ = json.Unmarshal(l.Scope, &obj)
+					name = obj.Model
+					if name == "" {
+						name = obj.Name
+					}
+				}
+				if name == "" {
+					name = l.Group
+				}
+				scope = name
+			}
+			reset := l.Reset
+			if reset.IsZero() {
+				switch k {
+				case model.Session:
+
+					if v.Five != nil {
+						reset = v.Five.Reset
+					}
+
+				case model.Weekly:
+
+					if v.Seven != nil {
+						reset = v.Seven.Reset
+					}
+				}
+			}
+			add(&claudeWindow{Utilization: l.Percent, Precise: l.Precise, Reset: reset}, k, scope)
+		}
+	} else {
+		add(v.Five, model.Session, "all")
+		weekly := v.Seven
+		if weekly == nil {
+			weekly = v.OAuth
+		}
+		add(weekly, model.Weekly, "all")
+		add(v.Opus, model.WeeklyScoped, "opus")
+		add(v.Sonnet, model.WeeklyScoped, "sonnet")
+	}
+	s.SevenDayBreakdown = v.Breakdown
+	if v.Cedar != nil {
+		s.InventoryKnown = true
+		count := 0
+		s.AvailableCount = &count
+		for _, g := range v.Cedar.Grants {
+			status := "available"
+			if g.Left == 0 {
+				status = "redeemed"
+			} else if !now.Before(g.End) {
+				status = "expired"
+			}
+			scopes := []model.WindowKind{}
+			for _, c := range g.Clears {
+				switch c {
+				case "five_hour":
+
+					scopes = append(scopes, model.Session)
+
+				case "seven_day":
+
+					scopes = append(scopes, model.Weekly)
+				}
+			}
+			r := model.ResetCredit{ID: g.ID, Provider: model.Claude, Title: g.Label, Scope: scopes, Status: status, GrantedAt: g.Start, ExpiresAt: g.End, ApplicableNow: g.Usable, SupportedByPlan: v.Cedar.Eligible, UsableNow: g.Usable, UseRequiresLimit: g.Requires, ResetsTotal: g.Total, ResetsLeft: g.Left, Paused: g.Paused}
+			s.ResetCredits = append(s.ResetCredits, r)
+			if v.Cedar.Eligible {
+				count += r.Available(now)
+			}
+		}
+	}
+	if v.Limits == nil && v.Five == nil && v.Seven == nil && v.OAuth == nil && v.Cedar == nil {
+		return model.Sample{}, unavailable(s.Source, "missing usage data", "update aisched")
+	}
+	return finish(s)
+}

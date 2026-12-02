@@ -53,7 +53,17 @@ Objetivo: conocer en cualquier momento el estado real de cuota y el inventario d
 reinicios de ambos proveedores, con procedencia y antigüedad explícitas, y acumular
 histórico.
 
-### F1-1 · Esqueleto del proyecto · lista · Codex
+**Implementación inicial de F1-1 a F1-8 preparada para revisión (2026-12-02).** Los criterios
+no se dan por cumplidos todavía: este entorno no tiene Go instalado y la red no
+permite descargarlo. `go build ./...`, `go test ./...` y `go vet ./...` se intentaron
+y terminaron con `go: command not found`. Pendientes: resolver dependencias y generar
+`go.sum`, aplicar `gofmt`, ejecutar las comprobaciones y verificar cobertura >80 %
+en `internal/engine` y `internal/collect`, además del binario sin CGO y su ayuda.
+La revisión sintáctica alternativa de los fuentes Go no sustituye esas comprobaciones.
+Además, F1-4 necesita revisar la búsqueda rápida si una sesión de un día antiguo sigue
+recibiendo eventos: el supuesto y el respaldo `--since` están documentados en README.
+
+### F1-1 · Esqueleto del proyecto · en revisión · Codex
 
 Módulo Go `github.com/eldodas/aisched`, Go 1.23+. Estructura de
 `ARCHITECTURE.md` §3: `cmd/aisched`, `internal/collect`, `internal/store`,
@@ -70,7 +80,7 @@ Rutas por omisión de `ARCHITECTURE.md` §8, respetando `XDG_DATA_HOME` y
 `aisched --help` lista los comandos; binario estático (sin CGO).
 **Prohibido**: credenciales o rutas absolutas del usuario en el repositorio.
 
-### F1-2 · Modelo normalizado · depende de F1-1 · Codex
+### F1-2 · Modelo normalizado · depende de F1-1 · en revisión · Codex
 
 `internal/model`. Los tipos de `ARCHITECTURE.md` §5: `Window`, `ResetCredit`, `Sample`,
 `TokenUsage`, con los enumerados `Provider`, `WindowKind` y `Confidence`.
@@ -88,7 +98,7 @@ Rutas por omisión de `ARCHITECTURE.md` §8, respetando `XDG_DATA_HOME` y
 `RESEARCH.md` §2.1 (todo a 0 % con `reset_after_seconds` = 18000 y 604800) produce dos
 ventanas con `Started == false`.
 
-### F1-3 · Colector de la API de Codex · depende de F1-2 · Codex
+### F1-3 · Colector de la API de Codex · depende de F1-2 · en revisión · Codex
 
 `internal/collect/codex_api.go`. Dos peticiones GET con el token OAuth de
 `~/.codex/auth.json`:
@@ -112,7 +122,7 @@ reinicios".
 **Prohibido**: cualquier petición que no sea GET. No tocar la ruta de canje.
 **Seguridad**: el token no aparece en logs, errores, trazas ni mensajes. Ni truncado.
 
-### F1-4 · Colector de rollouts de Codex · depende de F1-2 · Codex
+### F1-4 · Colector de rollouts de Codex · depende de F1-2 · en revisión · Codex
 
 `internal/collect/codex_rollout.go`. Recorre
 `~/.codex/sessions/<año>/<mes>/<día>/rollout-*.jsonl` y extrae de los `event_msg` de tipo
@@ -127,7 +137,7 @@ ignora líneas no parseables sin abortar; `source == "codex-rollout"`; marca la 
 real, que puede ser de días; no recorre el árbol completo cuando solo se pide la última
 muestra. Fixture: la muestra documentada en `RESEARCH.md` §2.1.
 
-### F1-5 · Colectores de Claude · depende de F1-2 · lista · Codex
+### F1-5 · Colectores de Claude · depende de F1-2 · en revisión · Codex
 
 `internal/collect/claude_snapshot.go` — lee el snapshot que `claude-hud` ya escribe en
 `~/.local/share/aisched/claude-usage.json`. Esquema real:
@@ -161,7 +171,7 @@ ausentes y **no** se interpretan como ausencia de límites por modelo.
 **Seguridad**: el token del Keychain no se copia a disco, no se registra y no sale del
 proceso salvo hacia `api.anthropic.com`.
 
-### F1-6 · Persistencia · depende de F1-2 · Codex
+### F1-6 · Persistencia · depende de F1-2 · en revisión · Codex
 
 `internal/store`. Esquema SQLite de `ARCHITECTURE.md` §5 con migraciones versionadas.
 Histórico *append-only*.
@@ -172,7 +182,7 @@ uso; tests de migración desde base vacía y desde la versión anterior; los rei
 guardan por `id`, de modo que un reinicio canjeado o caducado se detecta por cambio de
 `status` y no por desaparición.
 
-### F1-7 · Resolución de fuentes y comandos `status` y `collect` · depende de F1-3..F1-6 · Codex
+### F1-7 · Resolución de fuentes y comandos `status` y `collect` · depende de F1-3..F1-6 · en revisión · Codex
 
 `internal/collect/resolver.go` más los comandos. El resolutor aplica la prioridad por
 proveedor de `ARCHITECTURE.md` §4 y, ante un fallo, **devuelve el último dato conocido con
@@ -185,7 +195,7 @@ y antigüedad de cada dato. Con todas las fuentes caídas informa de qué falta 
 arreglarlo, y sale con código distinto de cero. `--format json` disponible.
 `aisched collect` es idempotente y apto para cron.
 
-### F1-8 · Tests de escenarios de consumo y reinicio · depende de F1-6 · Codex
+### F1-8 · Tests de escenarios de consumo y reinicio · depende de F1-6 · en revisión · Codex
 
 Batería con reloj inyectado que cubra:
 

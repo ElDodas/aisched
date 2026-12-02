@@ -9,7 +9,7 @@ revisada.
 | Fase | Estado | Progreso |
 |---|---|---|
 | 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
-| 1 — Monitorización | **lista** | ocho tareas especificadas en `TASKS.md` |
+| 1 — Monitorización | **en revisión** | código inicial de F1-1 a F1-8; validación sin Go y búsqueda rápida de sesiones antiguas pendientes |
 | 2 — Motor de planificación | lista parcialmente | cuatro tareas especificadas; F2-2 y F2-3 bloqueadas por D-2 y D-3 |
 | 3 — Calendario dinámico | no iniciada | — |
 | 4 — Gestión de tareas | no iniciada | — |
@@ -41,7 +41,7 @@ antes que OR-Tools; ADR-003 Go.
 
 ---
 
-## Fase 1 — Monitorización · lista
+## Fase 1 — Monitorización · en revisión
 
 **Objetivo**: conocer en cualquier momento el estado real de cuota y el inventario de
 reinicios de ambos proveedores, con procedencia y antigüedad explícitas, y acumular

@@ -1,0 +1,10 @@
+{ "credits": [
+  { "id": "RateLimitResetCredit_5df272eb...", "reset_type": "codex_rate_limits",
+    "is_supported_by_plan": true, "status": "available",
+    "granted_at": "2026-11-12T20:10:09Z", "expires_at": "2026-12-12T20:10:09Z",
+    "redeem_started_at": null, "redeemed_at": null,
+    "title": "Full reset (Weekly + 5 hr)" },
+  { "id": "RateLimitResetCredit_6159bcea...", "status": "available",
+    "granted_at": "2026-11-26T04:53:50Z", "expires_at": "2026-12-26T04:53:50Z",
+    "title": "Full reset (Weekly + 5 hr)" }
+] }

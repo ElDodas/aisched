@@ -4,8 +4,8 @@ Capa independiente de gestión de recursos para suscripciones de **Codex** y
 **Claude Code**: lee las cuotas reales, acumula histórico, simula ventanas y reinicios, y
 recomienda cuándo trabajar con cada proveedor para aprovechar al máximo lo contratado.
 
-> **Estado: Fase 0 cerrada, arquitectura decidida.** Fase 1 lista para implementar.
-> Todavía no hay código.
+> **Estado: implementación inicial de Fase 1, en revisión.** Build, tests, vet y cobertura
+> pendientes: el entorno de implementación no dispone de Go ni de red para instalarlo.
 
 ---
 
@@ -115,7 +115,79 @@ No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 
 ## Instalación
 
-Pendiente. No hay código todavía: la Fase 1 arranca cuando la arquitectura esté aprobada.
+Requiere Go 1.23+ y acceso al proxy de módulos para resolver las dependencias.
+La implementación aún no ha sido compilada en el entorno de trabajo.
+
+```sh
+go mod tidy
+gofmt -w cmd internal
+make check
+mkdir -p bin
+CGO_ENABLED=0 go build -o bin/aisched ./cmd/aisched
+./bin/aisched --help
+```
+
+`go.mod` fija las dos dependencias directas del MVP: Cobra y SQLite sin CGO.
+`go mod tidy` debe generar `go.sum`; su generación queda pendiente por la restricción
+de red del entorno. `make check` ejecuta build, tests con cobertura y vet. Antes de
+cerrar F1-8 se debe comprobar cobertura **superior al 80 %** en los dos paquetes
+`internal/collect` e `internal/engine`.
+
+```sh
+./bin/aisched status
+./bin/aisched status --format json
+./bin/aisched collect
+./bin/aisched collect --since 2026-11-25T00:00:00Z --format json
+```
+
+Ambos comandos guardan las lecturas nuevas de forma idempotente. `collect` puede
+invocarse desde cron. Si faltan todas las fuentes de un proveedor, la salida conserva
+el dato histórico, muestra su fecha original y los remedios, y devuelve código 1.
+El JSON se escribe también cuando hay fallos parciales. Un dato ausente se presenta
+como desconocido, nunca como cero.
+
+La configuración se lee de `$XDG_CONFIG_HOME/aisched/config.toml` (por defecto
+`~/.config/aisched/config.toml`). Véase [`config.example.toml`](config.example.toml).
+Se admite el subconjunto de claves escalares del ejemplo, con cadenas entre comillas,
+comentarios en líneas separadas y sin secciones ni expansión de `~`.
+
+| Variable | Qué sobreescribe |
+|---|---|
+| `AISCHED_CONFIG` | Ruta de configuración |
+| `AISCHED_DB` | Base SQLite; por defecto `$XDG_DATA_HOME/aisched/aisched.db` |
+| `AISCHED_CLAUDE_SNAPSHOT` | Snapshot; por defecto `$XDG_DATA_HOME/aisched/claude-usage.json` |
+| `AISCHED_CODEX_AUTH` | Credenciales OAuth; por defecto `~/.codex/auth.json` |
+| `AISCHED_CODEX_SESSIONS` | Directorio de rollouts; por defecto `~/.codex/sessions` |
+| `AISCHED_ALLOW_CODEX_API` | Activación explícita de API interna de Codex (`true`/`false`) |
+| `AISCHED_ALLOW_CLAUDE_API` | Activación explícita de API interna de Claude (`true`/`false`) |
+| `AISCHED_TIMEOUT` | Timeout total de un colector de API, por defecto `30s` |
+| `AISCHED_FRESHNESS` | Umbral de antigüedad local, por defecto `5m` (300 000 ms) |
+
+Si `XDG_DATA_HOME` no está definido se usa `~/.local/share`. Las variables de
+entorno prevalecen sobre el fichero. Las API internas están **desactivadas por
+omisión**; para habilitarlas se requiere establecer su opción explícitamente. No se
+renuevan tokens: un error de autenticación pide iniciar sesión mediante la CLI del
+proveedor. Claude requiere `user:profile`; `claude setup-token` no basta.
+La detección de versión usa `codex --version` o `claude --version`; el acceso al
+Keychain usa `security` en macOS. Ningún comando modifica sus configuraciones.
+
+El snapshot tiene prioridad en las cuotas de Claude; su API aporta el inventario
+como observación separada, con fuente y fecha propias. Un inventario histórico se
+marca obsoleto; en Claude no se restaura un recuento actual desde caché. Los campos
+no reportados sobre modelos siguen siendo desconocidos.
+
+La lectura rápida de rollouts consulta los días en orden inverso y se detiene en el
+primer día con eventos válidos. **Supuesto de esta optimización:** la muestra más
+reciente está en el día más reciente con eventos. Para sesiones antiguas que sigan
+recibiendo eventos, `collect --since` inspecciona todos los días y filtra por la fecha
+de cada evento. La búsqueda rápida de última muestra en ese caso queda por revisar.
+
+La salvaguarda semanal retiene una caída a ≤1 % cuando baja más de un punto antes del
+reinicio natural. Se publica tras otra captura posterior con consumo no decreciente
+y la misma ancla (tolerancia de 60 s). Una lectura duplicada no confirma el salto.
+Mientras se confirma, la ventana conserva fuente y fecha anteriores y la salida
+incluye `pending_weekly_reset` y un aviso. Son umbrales de implementación sin
+calibración propia; no se han modificado los valores de planificación de la Fase 2.
 
 ---
 

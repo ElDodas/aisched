@@ -1,0 +1,138 @@
+// Package config resuelve rutas XDG y opciones explícitas sin dependencias extra.
+package config
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Config struct {
+	DB string
+	Snapshot string
+	File string
+	Auth string
+	Sessions string
+	AllowCodexAPI bool
+	AllowClaudeAPI bool
+	Timeout time.Duration
+	Freshness time.Duration
+}
+
+func Load() (Config, error) {
+	home, e := os.UserHomeDir()
+	if e != nil {
+		return Config{}, fmt.Errorf("home directory unavailable")
+	}
+	env := func(k, fallback string) string {
+		if v := os.Getenv(k); v != "" {
+			return v
+		}
+		return fallback
+	}
+	data := env("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
+	conf := env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	c := Config{DB: filepath.Join(data, "aisched", "aisched.db"), Snapshot: filepath.Join(data, "aisched", "claude-usage.json"), File: env("AISCHED_CONFIG", filepath.Join(conf, "aisched", "config.toml")), Auth: filepath.Join(home, ".codex", "auth.json"), Sessions: filepath.Join(home, ".codex", "sessions"), Timeout: 30 * time.Second, Freshness: 300000 * time.Millisecond}
+	f, e := os.Open(c.File)
+	if e != nil && !os.IsNotExist(e) {
+		return c, fmt.Errorf("configuration unreadable; check AISCHED_CONFIG")
+	}
+	if e == nil {
+		defer f.Close()
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			line := strings.TrimSpace(sc.Text())
+			if line == "" || strings.HasPrefix(line, "#") {
+				continue
+			}
+			parts := strings.SplitN(line, "=", 2)
+			if len(parts) != 2 {
+				return c, fmt.Errorf("configuration expects key = value")
+			}
+			key := strings.TrimSpace(parts[0])
+			value := strings.TrimSpace(parts[1])
+			if err := c.set(key, value); err != nil {
+				return c, err
+			}
+		}
+		if sc.Err() != nil {
+			return c, fmt.Errorf("configuration read failed")
+		}
+	}
+	for envKey, key := range map[string]string{"AISCHED_DB": "db", "AISCHED_CLAUDE_SNAPSHOT": "claude_snapshot", "AISCHED_CODEX_AUTH": "codex_auth", "AISCHED_CODEX_SESSIONS": "codex_sessions", "AISCHED_ALLOW_CODEX_API": "allow_codex_api", "AISCHED_ALLOW_CLAUDE_API": "allow_claude_api", "AISCHED_TIMEOUT": "timeout", "AISCHED_FRESHNESS": "freshness"} {
+		if value, ok := os.LookupEnv(envKey); ok {
+			if key == "db" || key == "claude_snapshot" || key == "codex_auth" || key == "codex_sessions" || key == "timeout" || key == "freshness" {
+				value = strconv.Quote(value)
+			}
+			if err := c.set(key, value); err != nil {
+				return c, err
+			}
+		}
+	}
+	return c, nil
+}
+// Subconjunto deliberado de TOML: claves escalares documentadas, sin secciones.
+
+func (c *Config)set(key, value string) error {
+	bad := func() error {
+		return fmt.Errorf("invalid configuration key or value for %s", key)
+	}
+	switch key {
+	case "allow_codex_api", "allow_claude_api":
+
+		v, e := strconv.ParseBool(value)
+		if e != nil {
+			return bad()
+		}
+		if key == "allow_codex_api" {
+			c.AllowCodexAPI = v
+		} else {
+			c.AllowClaudeAPI = v
+		}
+
+	case "db", "claude_snapshot", "codex_auth", "codex_sessions", "timeout", "freshness":
+
+		v, e := strconv.Unquote(value)
+		if e != nil || v == "" {
+			return bad()
+		}
+		switch key {
+		case "db":
+
+			c.DB = v
+
+		case "claude_snapshot":
+
+			c.Snapshot = v
+
+		case "codex_auth":
+
+			c.Auth = v
+
+		case "codex_sessions":
+
+			c.Sessions = v
+
+		default:
+
+			d, e := time.ParseDuration(v)
+			if e != nil || d <= 0 {
+				return bad()
+			}
+			if key == "timeout" {
+				c.Timeout = d
+			} else {
+				c.Freshness = d
+			}
+		}
+
+	default:
+
+		return bad()
+	}
+	return nil
+}

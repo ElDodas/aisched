@@ -1,0 +1,10 @@
+# Las API internas requieren activación explícita. Solo se hacen peticiones GET.
+allow_codex_api = false
+allow_claude_api = false
+timeout = "30s"
+freshness = "5m"
+# Rutas opcionales (cadenas entre comillas, sin expansión de ~):
+# db = "/ruta/a/aisched.db"
+# claude_snapshot = "/ruta/a/claude-usage.json"
+# codex_auth = "/ruta/a/auth.json"
+# codex_sessions = "/ruta/a/sessions"

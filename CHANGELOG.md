@@ -7,6 +7,31 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Implementación F1-1 a F1-8 — 2026-12-02 (en revisión)
+
+- Módulo Go `github.com/eldodas/aisched`, CLI Cobra `status`/`collect`, rutas XDG,
+  configuración escalar y variables de entorno; reloj inyectado.
+- Modelo validado con fecha de reinicio protegida, procedencia, confianza, tokens,
+  inventario e información de atribución semanal de Claude.
+- Colectores GET de Codex y Claude con activación explícita, timeout, credenciales
+  en memoria, errores tipados, detección de versiones y bloqueo de redirecciones.
+- Fuentes locales: snapshot de Claude con fechas mixtas y antigüedad original;
+  rollouts de Codex con importación histórica por `--since`.
+- SQLite con dos migraciones, tablas normalizadas, clave idempotente y protección
+  append-only mediante triggers; histórico de reinicios consultable por identidad.
+- Resolución por prioridad, recuperación de datos obsoletos con avisos y separación
+  de procedencia del inventario y de las ventanas; doble confirmación de caídas
+  semanales sospechosas conservada entre ejecuciones mediante el histórico.
+- Fixtures de investigación, tests de parsers, fuentes, persistencia, CLI y nueve
+  escenarios de consumo/reinicio. `Makefile` con comandos de comprobación.
+
+**Validación pendiente:** los comandos de build, tests y vet se intentaron, pero
+Go no está instalado. La descarga del compilador también está bloqueada por la red.
+Faltan `go.sum`, `gofmt`, resultados ejecutados y medición de cobertura; la fase no
+se considera cerrada. La revisión de sintaxis con un parser local no verifica tipos,
+comportamiento ni dependencias.
+
+
 ### Fase 0 cerrada — 2026-12-02 (segunda iteración)
 
 **Decidido**
