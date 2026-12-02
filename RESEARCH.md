@@ -11,20 +11,15 @@ dinámica del consumo de suscripciones de Codex y Claude Code.
 
 ## 0. Nota previa sobre el documento de partida
 
-El archivo `AI-Usage-Scheduler-PLAN.md` **no existe** en el repositorio ni en
-`~/Downloads`, `~/Desktop`, `~/Documents` ni en el resto de `~/Dev`. La investigación se ha
-realizado a partir del roadmap aportado en la conversación.
+El archivo `AI-Usage-Scheduler-PLAN.md` **no existe** en el sistema. La investigación se ha
+realizado a partir del roadmap aportado en la conversación y de las URL que el usuario
+confirmó después.
 
-Consecuencia: dos de los repositorios referenciados no se han podido identificar con
-certeza porque solo se conoce su nombre abreviado:
-
-| Nombre en el plan | Estado | Candidato más probable |
+| Nombre en el plan | Estado | Repositorio |
 |---|---|---|
-| CodexBar | **Identificado** | `steipete/CodexBar` |
-| Quota Burn for T3 | **No confirmado** | `ceptln/quota-burner` (no hay ningún repositorio público que combine "quota burn" y "T3") |
-| CQ | **No confirmado** | Ningún `cq` público trata de cuotas de IA. Candidatos descartados: `mozilla-ai/cq`, `baldimario/cq`, `markus-wa/cq`, `nccgroup/cq`. Posibles sustitutos funcionales: `grzegorz-raczek-unit8/claude-quota`, `babs/claude-quota`, `InertiaUK/claude-quota-proxy` |
-
-Para cerrar este punto hace falta el documento original o las URL exactas.
+| CodexBar | **Confirmado** | `steipete/CodexBar` |
+| Quota Burn for T3 | **Confirmado** | `Nejilu/quota-burn-for-t3` |
+| CQ | **No identificado** | El usuario no conserva la referencia. Ningún `cq` público trata de cuotas de IA (descartados `mozilla-ai/cq`, `baldimario/cq`, `markus-wa/cq`, `nccgroup/cq`). Se cierra como no aplicable |
 
 ---
 
@@ -84,21 +79,64 @@ app-server, remote-control, app, completion, update, doctor, sandbox, debug, app
 queue, archive, delete, migrate-rollouts, migrate-nfs-db, unarchive, fork, cloud,
 exec-server, features`. No hay vía oficial de consulta en frío por CLI.
 
-**DOCUMENTADO.** CodexBar obtiene la cuota en frío contra dos endpoints no documentados
-por OpenAI, usando el token OAuth de `~/.codex/auth.json`:
+**CONFIRMADO EN VIVO** (2026-12-02, con autorización del usuario, solo lectura). Los dos
+endpoints internos funcionan directamente con el token OAuth de `~/.codex/auth.json`, sin
+necesidad de CodexBar. Cabeceras: `Authorization: Bearer <access_token>`,
+`chatgpt-account-id: <account_id>`, `User-Agent: codex_cli_rs/<versión>`.
 
-- `GET https://chatgpt.com/backend-api/wham/usage` — ventanas `rate_limit.primary_window`
-  y `rate_limit.secondary_window`. Configurable vía `chatgpt_base_url` en
-  `~/.codex/config.toml`.
-- `GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` — **inventario de
-  reinicios extraordinarios**, con sus caducidades. CodexBar lo consulta una vez por
-  refresco y expone cada caducidad disponible. **CodexBar no canjea ni modifica estos
-  créditos.**
+`GET https://chatgpt.com/backend-api/wham/usage` → HTTP 200. Respuesta real:
 
-**PENDIENTE DE AUTORIZACIÓN.** La verificación en vivo de estos endpoints con el token
-local fue bloqueada por el clasificador de permisos de esta sesión. Queda como primera
-tarea de validación de la Fase 1, bien autorizando la llamada, bien instalando el CLI de
-CodexBar y usando `codexbar usage --format json`.
+```json
+{
+  "plan_type": "plus",
+  "rate_limit": {
+    "allowed": true, "limit_reached": false,
+    "primary_window":   { "used_percent": 0, "limit_window_seconds": 18000,  "reset_after_seconds": 18000,  "reset_at": 1796250240 },
+    "secondary_window": { "used_percent": 0, "limit_window_seconds": 604800, "reset_after_seconds": 604800, "reset_at": 1796837040 }
+  },
+  "model_usage": { "gpt-6-astra": { "available": true, "available_at": null, "credits_would_enable": false } },
+  "credits": { "has_credits": false, "unlimited": false, "overage_limit_reached": false, "balance": "0" },
+  "spend_control": { "reached": false, "individual_limit": null },
+  "rate_limit_reset_credits": { "available_count": 2, "applicable_available_count": 0 }
+}
+```
+
+Aporta sobre el rollout local: `limit_window_seconds`, `reset_after_seconds`,
+`allowed`, `limit_reached`, `model_usage` por modelo, `spend_control` y el **resumen de
+reinicios extraordinarios en la misma llamada**.
+
+`GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits` → HTTP 200.
+Inventario real:
+
+```json
+{ "credits": [
+  { "id": "RateLimitResetCredit_5df272eb...", "reset_type": "codex_rate_limits",
+    "is_supported_by_plan": true, "status": "available",
+    "granted_at": "2026-11-12T20:10:09Z", "expires_at": "2026-12-12T20:10:09Z",
+    "redeem_started_at": null, "redeemed_at": null,
+    "title": "Full reset (Weekly + 5 hr)" },
+  { "id": "RateLimitResetCredit_6159bcea...", "status": "available",
+    "granted_at": "2026-11-26T04:53:50Z", "expires_at": "2026-12-26T04:53:50Z",
+    "title": "Full reset (Weekly + 5 hr)" }
+] }
+```
+
+Hechos que se derivan de esta lectura:
+
+- Un reinicio extraordinario de Codex reinicia **ambas ventanas a la vez** ("Weekly + 5
+  hr"), no solo la de 5 horas.
+- La caducidad es de **30 días exactos desde la concesión**.
+- `status` tiene al menos los valores `available`, y los campos `redeem_started_at` /
+  `redeemed_at` permiten distinguir canjeado de en curso.
+- El usuario tiene **2 reinicios disponibles**, con caducidades 2026-12-12 y 2026-12-26.
+
+**Consecuencia arquitectónica: CodexBar deja de ser necesario.** Un cliente HTTP propio
+de dos endpoints obtiene más datos que el contrato `dashboard-v1` y sin dependencia
+externa. CodexBar pasa de dependencia a referencia de implementación.
+
+**No verificado y prohibido verificar**: la ruta de canje. Ni este proyecto ni CodexBar
+canjean reinicios. `quota-burn-for-t3` advierte además que la ruta real de canje de
+ninguno de los dos proveedores está validada de extremo a extremo.
 
 **DOCUMENTADO.** Codex también expone un RPC local vía `codex app-server`
 (daemon en `~/.codex/app-server-daemon`), que CodexBar usa como vía alternativa.
@@ -183,6 +221,36 @@ lo correcto es *detectar y recomendar*, nunca ejecutar.
 | Reinicios extraordinarios | `wham/rate-limit-reset-credits` | `cedar_ember` en `oauth/usage` |
 | Consumo en frío sin red | No | No |
 | Histórico de tokens/coste | rollout jsonl | `~/.claude/metrics/costs.jsonl` + transcripts |
+
+### 2.4 Mecánica de las ventanas: dos hallazgos que cambian el modelo
+
+**CONFIRMADO. La ventana se ancla al primer uso, no al calendario.** En la lectura en vivo,
+con `used_percent: 0`, los dos `reset_after_seconds` eran **exactamente la duración
+completa de la ventana** (18 000 s y 604 800 s) y `reset_at` era simplemente
+"ahora + duración". Es decir: cuando no hay consumo, la ventana **no ha empezado** y el
+`reset_at` reportado es un valor provisional, no una fecha real.
+
+Implicaciones para el motor:
+
+- No existe "el día en que se reinicia la cuota semanal" mientras no haya consumo. El reloj
+  arranca con la primera petición.
+- Un `reset_at` leído con `used_percent == 0` **no debe persistirse como fecha de reinicio**.
+  Hay que marcarlo como ventana no iniciada.
+- Esto da un grado de libertad al planificador que no existía en el modelo inicial: hasta
+  cierto punto se **elige** cuándo empieza la semana, retrasando el primer uso.
+
+**CONFIRMADO. Un reinicio extraordinario solo es aplicable si hay cuota que reiniciar.**
+La respuesta traía `available_count: 2` pero `applicable_available_count: 0`, con ambas
+ventanas al 0 %. Un reinicio guardado existe y no caduca por ello, pero **no se puede
+canjear sobre una cuota vacía**: no hay nada que reiniciar.
+
+Implicación central, y es la que explica el problema real del usuario: **para aprovechar un
+reinicio extraordinario hay que gastar primero la cuota.** La secuencia obligada es
+`gastar → canjear → volver a gastar`, y las tres etapas tienen que caber antes de la
+caducidad del reinicio. Un reinicio se pierde no por olvidarse de canjearlo, sino por no
+haber dejado tiempo para las dos fases de gasto.
+
+De aquí sale el requisito del **motor de caducidades** (sección 8.1).
 
 ---
 
@@ -316,7 +384,86 @@ tokens. Es exactamente la disciplina que pide la Fase 5.
 **Conclusión**: no adoptarlo como dependencia (proyecto de un solo autor, sin tracción,
 solo Claude). Reimplementar sus dos patrones en nuestro motor, con atribución.
 
-### 4.3 `ceptln/quota-burner` — probable "Quota Burn"
+### 4.3 `Nejilu/quota-burn-for-t3` — "Quota Burn for T3", el precedente más cercano al objetivo real
+
+| Campo | Valor |
+|---|---|
+| Licencia | MIT · JavaScript (React + Node + SQLite) · 159 KB · 0 estrellas · último push 2026-10-16 |
+
+Compañero de [T3 Code](https://github.com/pingdotgg/t3code) que **programa objetivos
+alrededor de los reinicios de cuota**. Es el único proyecto encontrado que resuelve
+exactamente el problema del usuario, y además con Codex y ChatGPT Plus como objetivo
+primario. Modo **Observación** por defecto: calcula decisiones sin lanzar trabajo ni usar
+reinicios.
+
+**De aquí viene la cifra del 16 %.** El proyecto documenta sus valores por omisión como
+**16 puntos semanales por ventana de Codex** y **13 por ventana de Claude**, y dice
+literalmente que son estimaciones ajustables, no garantías del proveedor, y que *"no existe
+un ratio universal del 13 % verificado para Claude"*. Confirma el nivel **ESTIMADO** que ya
+teníamos para el 16 % y aporta un punto de partida para Claude, igualmente estimado.
+
+**Su bucle de decisión es el algoritmo que necesitamos.** Reproducido de
+`docs/CONFIGURATION.md`:
+
+1. Comprobar modo global, política de cuenta, objetivo seleccionado y validez de la cuota.
+2. Restar la reserva semanal a la cuota semanal restante.
+3. Proyectar capacidad desde la sesión actual hasta la fecha límite relevante (reinicio
+   semanal, o una fecha límite anterior), truncando cada ventana proyectada en ese límite.
+4. Limitar cada sesión proyectada por su reserva **y por el tiempo disponible**.
+   Convertir tiempo en puntos semanales con
+   `puntos_por_ventana / minutos_para_llenar_una_ventana`. Una sesión final de 15 minutos
+   no cuenta como ventana completa.
+5. **Encontrar el arranque más tardío que aún deja capacidad proyectada suficiente para
+   gastar el presupuesto.** Restarle el margen de antelación. Si la capacidad ya es
+   insuficiente, arrancar en cuanto el resto de comprobaciones lo permita.
+6. Mientras hay trabajo, vigilar reservas y frescura. Al llegar a la reserva de sesión,
+   parar y esperar cuota fresca; al llegar a la semanal, parar hasta el siguiente
+   presupuesto o reinicio.
+
+El paso 5 es exactamente la pregunta del usuario: *"¿cuál es el punto más límite para
+activar un reinicio y que dé tiempo a gastarlo del todo?"*.
+
+Sus valores por omisión, utilizables como semilla:
+
+| Ajuste | Por omisión |
+|---|---|
+| Cuota semanal a reservar | 10 % restante |
+| Cuota de sesión a reservar | 5 % restante |
+| Tiempo para llenar una ventana completa | 60 minutos |
+| Antelación sobre la fecha límite | 60 minutos |
+| Refresco de cuota | 60 segundos (configurable 30–600) |
+| Uso automático de reinicios extraordinarios | **desactivado** |
+
+Modos de programación: `Automático`, `Campaña inmediata`, `Campaña programada`,
+`Antes de un reinicio planificado` (con fecha límite elegida, por ejemplo antes de que
+caduque un reinicio manual) y `Probar un turno`.
+
+Reglas de reinicios extraordinarios: siempre opt-in, por acción manual confirmada o por
+regla explícita de campaña; las reglas admiten hora, proximidad de caducidad, umbral de
+cuota restante, máximo de créditos a usar y créditos a conservar. *"Ningún reinicio se
+canjea como efecto secundario de la instalación."* Y una advertencia importante: *"la ruta
+real de canje de ninguno de los dos proveedores ha sido validada de extremo a extremo"*.
+
+**Por qué no lo adoptamos tal cual**:
+
+- Requiere **T3 Code** como ejecutor y exige desactivar su `autoResumeLimitedThreads`.
+  El usuario orquesta con Claude Code y Codex CLI, no con T3.
+- **Ejecuta** el trabajo: lanza objetivos para gastar cuota. Nuestro proyecto es una capa de
+  planificación que no ejecuta nada, y el principio es proponer trabajo útil ya existente
+  en la cola, no generar trabajo para llenar el hueco.
+- Windows primero, con lanzadores `.cmd`; en macOS no hay ruta soportada.
+- Soporte de Claude declarado **experimental**: *"el mapeo de cuota y la programación
+  tienen pruebas simuladas; la ejecución real y los créditos de reinicio no se han validado
+  de extremo a extremo"*.
+- No aprende el ritmo de consumo: *"the calculation ... does not learn a usage rate
+  automatically"*. Nuestra Fase 5 sí debe hacerlo.
+
+**Qué reutilizamos**: el bucle de decisión de los pasos 2 a 5, los valores semilla de la
+tabla anterior, el concepto de reserva de sesión y semanal, el modo Observación como
+estado inicial seguro, y las reglas de opt-in de reinicios. Todo reimplementado, con
+atribución.
+
+### 4.4 `ceptln/quota-burner` — máquina de estados de cola de tareas
 
 | Campo | Valor |
 |---|---|
@@ -344,7 +491,7 @@ La forma correcta de integrar la idea es la inversa: el planificador detecta cap
 que se va a perder y **propone trabajo útil ya existente en la cola**, nunca genera
 trabajo para llenar el hueco.
 
-### 4.4 Otros proyectos revisados
+### 4.5 Otros proyectos revisados
 
 | Proyecto | Licencia | Valor para nosotros |
 |---|---|---|
@@ -370,20 +517,33 @@ dependencias entre tareas y presupuesto semanal. **Ese es el hueco real del proy
 
 Estimación por fase, sobre el esfuerzo de implementación:
 
+Revisada tras confirmar en vivo los endpoints de Codex y analizar `quota-burn-for-t3`.
+"Reutilizable" significa aquí **conocimiento, esquemas y algoritmos ya resueltos**; solo en
+la Fase 1 hay además código ejecutable aprovechable sin escribirlo.
+
 | Fase | Reutilizable | De dónde | A construir |
 |---|---|---|---|
-| 1 — Monitorización | **~85 %** | `codexbar dashboard/usage/serve/guard/hooks watch`, `claude-hud` snapshot, rollout jsonl de Codex, `ccusage` | Normalización a un esquema propio, persistencia, marcas de antigüedad |
-| 2 — Motor de planificación | **~10 %** | Fórmula de ritmo y patrón semilla/calibración de `claude-quota-planner` | Simulación de ventanas, asignación, modos equilibrado/intensivo/adaptativo |
-| 3 — Calendario dinámico | **~0 %** | — | Todo |
-| 4 — Gestión de tareas | **~15 %** | Contrato de estados de `quota-burner` como referencia de diseño | Cola, dependencias, flujo Claude→Codex, reserva para revisiones |
+| 1 — Monitorización | **~70 %** | Esquemas de endpoint confirmados en vivo, snapshot de `claude-hud` (código real, cero trabajo), rollout jsonl, `ccusage` | Cliente HTTP propio, normalización, persistencia, marcas de antigüedad |
+| 2 — Motor de planificación | **~45 %** | Bucle de decisión y valores semilla de `quota-burn-for-t3`; fórmula de ritmo de `claude-quota-planner` | Motor de caducidades de reinicios, modos equilibrado/intensivo/adaptativo, varias ventanas por día |
+| 3 — Calendario dinámico | **~10 %** | Modos de campaña de `quota-burn-for-t3` | Disponibilidad personal, horario diario y semanal, recálculo |
+| 4 — Gestión de tareas | **~15 %** | Máquina de estados de `ceptln/quota-burner` como referencia | Cola, dependencias, flujo Claude→Codex, reserva para revisiones |
 | 5 — Aprendizaje | **~20 %** | Patrón semilla + calibración; `ccusage` y `costs.jsonl` como señal | Atribución tarea↔consumo, márgenes de incertidumbre |
-| 6 — Integración | **~40 %** | Patrón de servidor MCP; códigos de salida de `codexbar guard`; *hooks* | API y CLI propias, contrato de presupuesto |
-| 7 — Segundo cerebro | **~30 %** | Web UI de `codexbar serve`, widgets, plugins de Obsidian existentes | Dashboard propio, notificaciones, integración con proyectos |
+| 6 — Integración | **~30 %** | Patrón de servidor MCP; códigos de salida de `codexbar guard` como modelo de contrato | API, CLI y MCP propios |
+| 7 — Segundo cerebro | **~25 %** | Plugins de Obsidian existentes, patrones de dashboard | Dashboard propio, notificaciones, integración con proyectos |
 
-**Respuesta directa a la pregunta: alrededor de un 30–35 % del proyecto completo.**
-Pero el reparto es muy desigual y es la cifra importante: **cerca del 90 % de la capa de
-datos ya está resuelta y prácticamente el 0 % de la capa de planificación**. Todo el valor
-diferencial del proyecto está en lo que hay que construir.
+**Respuesta directa a la pregunta: alrededor de un 35 % del proyecto completo.**
+
+El reparto es lo importante y ha cambiado respecto a la primera estimación:
+
+- **La capa de datos está resuelta como conocimiento, no como dependencia.** Al confirmar
+  en vivo los dos endpoints de Codex, CodexBar deja de hacer falta: lo que aporta son los
+  esquemas, y ya los tenemos. La única pieza de código de terceros que usamos sin escribirla
+  es el volcado de cuota de `claude-hud`, que ya está instalado.
+- **El motor de planificación sube del 10 % al 45 %**: `quota-burn-for-t3` resuelve el
+  cálculo del arranque más tardío, que era el núcleo del problema.
+- **Lo que sigue sin existir en ningún sitio** es el motor de caducidades de reinicios
+  extraordinarios (sección 8.1), la calibración automática del ritmo, la disponibilidad
+  personal y la cola de tareas con dependencias. Ahí está el valor diferencial.
 
 ---
 
@@ -401,43 +561,49 @@ Añadir planificador y calendario dentro de `steipete/CodexBar`.
   haría falta de todas formas una capa aparte.
 - **Veredicto**: **descartada.**
 
-### Alternativa B — Aplicación independiente con CodexBar como dependencia *(recomendada)*
+### Alternativa B — Aplicación independiente con CodexBar como dependencia
 
 Aplicación propia que consume `codexbar dashboard` / `codexbar serve` como fuente
 primaria, con respaldos nativos por proveedor.
 
-- **A favor**: cumple "no reinventar" y "arquitectura modular"; el contrato `dashboard-v1`
-  está versionado y pensado para terceros; lenguaje y plataforma libres; el motor queda
-  separado de la obtención de datos y de la ejecución de agentes, tal como pide el
-  principio de separación; CodexBar es sustituible sin tocar el motor.
-- **En contra**: dependencia de un binario externo; el usuario debe instalarlo; el riesgo
-  de los endpoints internos lo heredamos.
+- **A favor**: el contrato `dashboard-v1` está versionado y pensado para terceros.
+- **En contra, y es decisivo tras la verificación en vivo**: el contrato `dashboard-v1`
+  es *display-oriented* y aplana datos que necesitamos. La llamada directa devuelve
+  `limit_window_seconds`, `reset_after_seconds`, `applicable_available_count`,
+  `model_usage` y el inventario completo de reinicios con `granted_at`, `expires_at`,
+  `status`, `redeem_started_at` y `redeemed_at`. CodexBar expone de eso un resumen
+  (`N disponibles`, próxima caducidad), que es insuficiente para el motor de caducidades.
+  Añade además un binario de 372 MB, una instalación extra y una indirección.
+- **Veredicto**: **descartada como dependencia. Conservada como referencia de
+  implementación**, que es su aportación real: los esquemas, el orden de precedencia de
+  fuentes de Claude y la salvaguarda de reinicios dudosos.
+
+### Alternativa C — Implementación nativa *(recomendada)*
+
+Clientes HTTP propios contra `wham/usage`, `wham/rate-limit-reset-credits` y
+`oauth/usage`, más las dos fuentes locales.
+
+- **A favor**: **verificada en vivo y funcionando** (sección 2.1); obtiene estrictamente
+  más datos que cualquier intermediario; cero dependencias; funciona *headless*; un solo
+  binario que el usuario puede poner en cron.
+- **En contra**: hay que implementar la lectura de credenciales de `~/.codex/auth.json` y
+  del Keychain de Claude, y asumir el riesgo de que los endpoints cambien.
+- **Mitigación del riesgo**: dos fuentes locales de respaldo que no dependen de ningún
+  endpoint — el rollout jsonl de Codex y el snapshot del *statusline* de Claude, este
+  último un mecanismo oficial y soportado.
 - **Veredicto**: **recomendada.**
-
-### Alternativa C — Implementación nativa sin terceros
-
-Clientes HTTP propios contra `wham/usage` y `oauth/usage`, más lectura de ficheros locales.
-
-- **A favor**: cero dependencias, control total, funciona *headless*.
-- **En contra**: reimplementar la gestión de credenciales, el acceso a Keychain, la
-  rotación de tokens, la detección de reinicios sospechosos y el parseo de seis ventanas
-  de Claude — todo eso es precisamente lo que CodexBar ya hizo y mantiene.
-- **Veredicto**: **no como arquitectura, sí como respaldo** dentro del adaptador de la
-  alternativa B. Las dos vías locales (rollout jsonl de Codex y snapshot del *statusline*
-  de Claude) son gratis, oficiales u offline, y deben implementarse desde el MVP.
 
 ### Decisión propuesta
 
-**Alternativa B con los respaldos de la C**, mediante una capa de colectores con
-prioridad declarada por proveedor:
+**Alternativa C**, con una capa de colectores de prioridad declarada por proveedor:
 
 | Proveedor | Prioridad 1 | Prioridad 2 | Prioridad 3 |
 |---|---|---|---|
-| Claude | snapshot de `claude-hud` (oficial, sin red) | `codexbar dashboard` | `oauth/usage` propio |
-| Codex | `codexbar dashboard` (único en frío) | rollout jsonl (local, sin red) | `wham/usage` propio |
+| Codex | `wham/usage` + `wham/rate-limit-reset-credits` (verificados) | rollout jsonl (local, sin red) | — |
+| Claude | snapshot de `claude-hud` (oficial, sin red, ya activado) | `oauth/usage` con `cedar_ember` — única vía para los reinicios extraordinarios | CLI PTY |
 
 Cada muestra se persiste con su `source` y su `captured_at`, y el motor nunca mezcla
-fuentes sin registrar cuál usó.
+fuentes sin registrar cuál usó. CodexBar no se instala.
 
 ---
 
@@ -485,11 +651,87 @@ minutos de trabajo intenso o no lograrse en 5 h de trabajo ligero. Hay que model
 magnitudes separadas por ventana: `capacidad` (% de presupuesto) y `tiempo_efectivo`
 (minutos de trabajo humano para consumirla), y calibrar la segunda por observación.
 
-Estado de la hipótesis del 16 %: **ESTIMADO, pendiente de calibrar.** La muestra real
-capturada (`primary: 5 %`, `secondary: 35 %`) es un punto aislado y no permite derivar la
-relación. La primera tarea de la Fase 5 es registrar pares (Δ% ventana de 5 h, Δ% semanal)
-para estimar el ratio con intervalo de confianza, y hacer lo mismo con Claude, donde no
-hay ninguna hipótesis de partida.
+Estado de la hipótesis del 16 %: **ESTIMADO, pendiente de calibrar.** Procede de los
+valores por omisión de `quota-burn-for-t3`, que la declara explícitamente como estimación
+ajustable y no como ratio del proveedor. Su equivalente para Claude es 13, con la misma
+advertencia. La muestra real capturada (`primary: 5 %`, `secondary: 35 %`) es un punto
+aislado y no permite derivar la relación. La primera tarea de la Fase 5 es registrar pares
+(Δ% ventana de 5 h, Δ% semanal) para estimar el ratio con intervalo de confianza en ambos
+proveedores.
+
+### 8.1 El motor de caducidades: el problema que de verdad hay que resolver
+
+Este es el requisito central del usuario, expresado con sus palabras: *"no desaprovechar
+cuota"*, *"ayer tenía un reset de Codex para el día 30 y uno para el día 1 y no los
+aproveché"*, *"cuál es el punto más límite para activar un reinicio para que dé tiempo a
+usarlo del todo"*, *"no puedes usar cuatro ventanas en un día, que eso son veinte horas"*.
+
+Combinando los hallazgos de la sección 2.4, el problema queda definido con precisión:
+
+**Un reinicio extraordinario no se canjea, se *consume en dos fases*.** La secuencia
+obligada es:
+
+```
+gastar la cuota  →  canjear el reinicio  →  volver a gastar la cuota fresca
+      fase A              instante              fase B
+```
+
+- La **fase A** es necesaria porque un reinicio no es aplicable sobre una cuota vacía
+  (`applicable_available_count: 0` con ambas ventanas al 0 %).
+- La **fase B** es necesaria porque si no, se canjea un reinicio para no usarlo: la
+  capacidad liberada se pierde igual.
+- **Las dos fases tienen que caber antes de la caducidad del reinicio.**
+
+Por eso un reinicio se pierde aunque uno se acuerde de él: se pierde por no haber empezado
+la fase A con suficiente antelación.
+
+**La restricción dura es el tiempo de reloj, no la cuota.** Agotar un presupuesto semanal
+requiere del orden de 6 ventanas completas de 5 horas. Las ventanas de 5 horas son
+secuenciales: una no empieza hasta que la anterior se reinicia. Por tanto **6 ventanas
+necesitan como mínimo 30 horas de reloj**, y en la práctica más, porque hay que estar
+delante. El usuario lo expresa directamente: cuatro ventanas en un día son veinte horas,
+y eso no ocurre.
+
+De ahí sale el cálculo que el motor debe hacer, y que ningún proyecto existente hace:
+
+```
+ventanas_necesarias   = presupuesto_restante / puntos_por_ventana
+horas_de_reloj_minimas = ventanas_necesarias × 5 h
+dias_necesarios        = ventanas_necesarias / ventanas_por_dia_realistas(disponibilidad)
+
+ultimo_canje_util  = caducidad_reinicio − tiempo_fase_B
+ultimo_arranque_A  = ultimo_canje_util  − tiempo_fase_A − margen
+```
+
+donde `ventanas_por_dia_realistas` sale de la disponibilidad personal del usuario (Fase 3),
+no de dividir 24 entre 5. Si `ultimo_arranque_A` ya ha pasado, el reinicio **no es
+salvable** y el sistema debe decirlo en lugar de sugerir un plan imposible.
+
+**Aviso, no automatismo.** El sistema avisa con antelación configurable (el usuario pide
+tres días) con un mensaje accionable del tipo *"tienes un reinicio que caduca el día 12;
+para aprovecharlo tienes que empezar a gastar la cuota semanal el día 7"*. El canje lo hace
+el usuario. Esto es coherente con el principio de no canjear sin autorización, y con la
+advertencia de `quota-burn-for-t3` de que la ruta de canje de ninguno de los dos
+proveedores está validada.
+
+**Caso real del usuario, calculado con los datos en vivo del 2026-12-02 18:24 local:**
+
+| Dato | Valor |
+|---|---|
+| Ventana de 5 h | 0 % usado, **sin iniciar** |
+| Ventana semanal | 0 % usado, **sin iniciar** |
+| Reinicios disponibles | 2, ambos "Full reset (Weekly + 5 hr)" |
+| Caducidad del primero | 2026-12-12 21:10 local — **10 días** |
+| Caducidad del segundo | 2026-12-26 05:53 local — 23 días |
+
+Con la hipótesis de 16 puntos por ventana, agotar el presupuesto semanal son ~6,25 ventanas
+≈ 31 h de reloj como mínimo. En 10 días hay margen de sobra para una fase A y una fase B,
+pero **solo si la fase A empieza pronto**: la semana natural que arranque hoy se reinicia
+sola a los 7 días, así que la secuencia útil es agotar la semana en curso, dejar que se
+reinicie o canjear, y agotar la siguiente antes del día 12. Los dos reinicios **no se
+pueden aprovechar en la misma semana**: cada uno necesita su propia fase de gasto previo.
+
+Este caso es el primer test de aceptación del motor de la Fase 2.
 
 ---
 
@@ -499,54 +741,61 @@ Sin interfaz gráfica, motor primero, cinco capas separadas.
 
 ```
                  ┌──────────────────────────────────────────────┐
-                 │  cli/            typer: status, plan, tasks  │
-                 │  api/            (Fase 6: MCP + HTTP)        │
+                 │  cmd/aisched     status · collect · budget   │
+                 │                  resets · plan               │
+                 │  (Fase 6)        servidor MCP + HTTP         │
                  └──────────────────┬───────────────────────────┘
                                     │
                  ┌──────────────────┴───────────────────────────┐
-                 │  engine/   burn_rate · window_sim · planner  │
-                 │            (GreedyPlanner | CpSatPlanner)    │
+                 │  internal/engine   burnrate · windowsim ·    │
+                 │                    expiry · planner          │
                  └──────────────────┬───────────────────────────┘
                                     │
                  ┌──────────────────┴───────────────────────────┐
-                 │  store/    SQLite: samples, windows, resets, │
-                 │            tasks, calibration                │
+                 │  internal/store    SQLite: samples, windows, │
+                 │                    resets, tasks, calibration│
                  └──────────────────┬───────────────────────────┘
                                     │
    ┌────────────────────────────────┴────────────────────────────────┐
-   │  collectors/                                                   │
-   │   codexbar.py          → codexbar dashboard --format json      │
-   │   claude_statusline.py → snapshot de claude-hud                │
-   │   codex_rollout.py     → ~/.codex/sessions/**/rollout-*.jsonl  │
-   │   (fase 2+) native_*.py → endpoints propios como último recurso│
+   │  internal/collect                                              │
+   │   codex_api.go        → wham/usage + wham/rate-limit-reset-…   │
+   │   codex_rollout.go    → ~/.codex/sessions/**/rollout-*.jsonl   │
+   │   claude_snapshot.go  → snapshot de claude-hud                 │
+   │   claude_api.go       → oauth/usage?cedar_ember=1              │
    └────────────────────────────────────────────────────────────────┘
 ```
 
 Decisiones técnicas propuestas:
 
-- **Python 3.12**, gestionado con `uv`. Motivo: es el lenguaje de los dos precedentes
-  algorítmicos, el camino más corto a un servidor MCP en la Fase 6, y el que mejor encaja
-  con una integración posterior en Obsidian vía scripts.
-- **SQLite** como única persistencia. Un fichero, sin servidor, consultable desde fuera,
-  y suficiente para el volumen (unas pocas miles de muestras al mes).
-- **Pydantic** para el modelo normalizado, con `source` y `captured_at` obligatorios en
-  toda muestra y un enumerado explícito `confidence: confirmed | estimated | unknown`.
-- **Typer** para la CLI.
-- **Sin GUI y sin red propia en el MVP**: los endpoints internos solo se tocan si
-  CodexBar falla, y nunca sin autorización explícita.
+- **Go 1.23+**. El usuario lo prefiere y encaja mejor que Python para esta forma:
+  un binario estático sin dependencias de ejecución, apto para cron y para un *daemon*
+  ligero, con un cliente HTTP y un parser JSON en la biblioteca estándar. El argumento que
+  había a favor de Python — ser el lenguaje de los precedentes algorítmicos — se cae: de
+  `claude-quota-planner` se reutilizan unas 30 líneas de aritmética, y de
+  `quota-burn-for-t3` (que es JavaScript) solo el bucle de decisión descrito en prosa.
+  Para la Fase 6 existe `mark3labs/mcp-go`.
+- **SQLite** como única persistencia (`modernc.org/sqlite`, sin CGO). Un fichero, sin
+  servidor, consultable desde fuera, suficiente para unos miles de registros al mes.
+- Modelo normalizado con `source` y `captured_at` obligatorios en toda muestra y un
+  `Confidence` explícito: `confirmed | estimated | unknown`.
+- **Sin GUI.** Motor funcional antes que interfaz.
 - **Ninguna acción de escritura sobre los proveedores.** El sistema no canjea reinicios,
   no activa gasto adicional y no lanza agentes. Solo lee, almacena, planifica y recomienda.
 
-Entregables del MVP (Fase 1 + mínimo de Fase 2):
+Entregables del MVP (Fase 1 + el motor de caducidades de la Fase 2):
 
 1. `aisched status` — estado real de ambos proveedores: ventanas de 5 h y semanal, % usado,
-   próximo reinicio, inventario de reinicios extraordinarios si está disponible, y la
-   fuente y antigüedad de cada dato.
+   **si la ventana está iniciada o no**, próximo reinicio, inventario de reinicios
+   extraordinarios con sus caducidades, y la fuente y antigüedad de cada dato.
 2. `aisched collect` — una muestra de cada colector disponible a la base de datos,
    idempotente, apto para cron.
-3. `aisched budget` — presupuesto semanal restante y capacidad que se perderá en el
-   próximo reinicio si no se usa.
-4. Tests de escenarios de consumo y reinicio con relojes congelados y fixtures reales.
+3. `aisched budget` — presupuesto semanal restante, ritmo actual y capacidad que se perderá
+   en el próximo reinicio si no se usa.
+4. `aisched resets` — por cada reinicio extraordinario: caducidad, si es aplicable ahora,
+   **último momento útil para canjearlo**, **último momento para empezar a gastar la fase
+   previa**, y si ya no es salvable.
+5. Tests de escenarios de consumo y reinicio con relojes congelados y fixtures reales,
+   incluido el caso del usuario de la sección 8.1.
 
 ---
 
@@ -563,24 +812,35 @@ Entregables del MVP (Fase 1 + mínimo de Fase 2):
 
 ---
 
-## 11. Preguntas abiertas para decisión
+## 11. Decisiones resueltas y preguntas abiertas
 
-1. **El documento `AI-Usage-Scheduler-PLAN.md` no existe.** ¿Lo aportas, o seguimos con
-   el roadmap de la conversación como fuente única?
-2. **"Quota Burn for T3" y "CQ" no están identificados.** ¿Son `ceptln/quota-burner` y
-   alguno de los `claude-quota`, o tienes las URL exactas?
-3. **Instalación de CodexBar.** Es la única vía de cuota en frío para Codex.
-   ¿Lo instalo (`brew install steipete/tap/codexbar` o tarball del CLI), o prefieres que
-   el MVP arranque solo con los colectores locales?
-4. **Verificación en vivo de los endpoints.** La llamada a `wham/usage` con tu token local
-   fue bloqueada por el clasificador de permisos. ¿Autorizas una comprobación de solo
-   lectura contra tu propia cuenta, o nos quedamos con la evidencia documental?
-5. **Activar el snapshot de `claude-hud`.** Es un cambio de una línea en la configuración
-   del plugin y da histórico de Claude sin coste. ¿Lo configuro?
-6. **Python como lenguaje del motor.** ¿Conforme, o prefieres TypeScript por afinidad con
-   el resto de tu entorno?
-7. **Repositorio git.** El directorio no está inicializado. ¿Creo el repositorio y la
-   estructura de ramas?
+Resueltas el 2026-12-02:
+
+| Punto | Resolución |
+|---|---|
+| Documento de partida | No existe y no se aportará. El roadmap de la conversación es la fuente única |
+| "Quota Burn for T3" | Identificado: `Nejilu/quota-burn-for-t3` |
+| "CQ" | Sin identificar; se cierra como no aplicable |
+| Verificación en vivo de los endpoints de Codex | **Autorizada y realizada.** Resultados en la sección 2.1 |
+| Snapshot de `claude-hud` | **Activado** en `~/.claude/claude-hud.json` → `/home/usuario/.local/share/aisched/claude-usage.json` |
+| Lenguaje | **Go**, por preferencia del usuario y por encaje técnico (sección 9) |
+| Repositorio git | Creado, rama `main` |
+| Instalación de CodexBar | **No se instala.** La llamada directa aporta más datos (sección 6) |
+
+Abiertas:
+
+1. **Lectura en vivo de la cuota de Claude.** Los reinicios extraordinarios de Claude solo
+   están en `GET api.anthropic.com/api/oauth/usage?cedar_ember=1`, y su token vive en el
+   Keychain (`Claude Code-credentials`), cuya lectura abre un diálogo del sistema.
+   El snapshot de `claude-hud` ya activado da las ventanas de 5 h, semanal y por modelo,
+   **pero no los reinicios extraordinarios**. ¿Autorizas la lectura del Keychain para
+   completar el inventario de Claude?
+2. **Disponibilidad personal.** El motor de caducidades necesita saber cuántas ventanas de
+   5 horas puedes realmente atender por día, y en qué franjas. Sin ese dato el cálculo del
+   "último momento útil" es una cuenta teórica. ¿Lo defines ahora o lo inferimos de tu
+   histórico de sesiones?
+3. **Antelación de los avisos.** Has pedido tres días. ¿Fijo tres días como valor por
+   omisión, o escalonado (siete días, tres días, un día)?
 
 ---
 
@@ -588,8 +848,14 @@ Entregables del MVP (Fase 1 + mínimo de Fase 2):
 
 - `steipete/CodexBar` — MIT — https://github.com/steipete/CodexBar
   (`docs/cli.md`, `docs/dashboard-api.md`, `docs/claude.md`, `docs/codex.md`)
+- `Nejilu/quota-burn-for-t3` — MIT — https://github.com/Nejilu/quota-burn-for-t3
+  (`README.md`, `docs/CONFIGURATION.md`)
 - `FlukRocker/claude-quota-planner` — MIT — https://github.com/FlukRocker/claude-quota-planner
 - `ceptln/quota-burner` — MIT — https://github.com/ceptln/quota-burner
+- `pingdotgg/t3code` — ejecutor que requiere `quota-burn-for-t3`
+- Precios de Codex — https://developers.openai.com/codex/pricing/
+- Uso de Claude Code con planes Pro/Max —
+  https://support.claude.com/en/articles/11145838-use-claude-code-with-your-pro-or-max-plan
 - `ccusage/ccusage` — MIT — https://github.com/ccusage/ccusage
 - `Lcharvol/Claude-God` — MIT — https://github.com/Lcharvol/Claude-God
 - `egdev6/quorb` — MIT — https://github.com/egdev6/quorb

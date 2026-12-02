@@ -33,8 +33,11 @@ Verificar contra el sistema real antes de afirmar. Las fuentes reales en este eq
 | Dato | Dónde comprobarlo |
 |---|---|
 | Plan de Codex | claim `chatgpt_plan_type` del `id_token` en `~/.codex/auth.json` |
-| Cuota real de Codex | bloque `rate_limits` en `~/.codex/sessions/<año>/<mes>/<día>/rollout-*.jsonl` |
-| Esquema de cuota de Claude | `rate_limits` del JSON de stdin del statusline; esquema en el código de `claude-hud` |
+| Cuota en vivo de Codex | `GET chatgpt.com/backend-api/wham/usage` (autorizado, solo lectura) |
+| Reinicios extraordinarios de Codex | `GET chatgpt.com/backend-api/wham/rate-limit-reset-credits` |
+| Cuota de Codex sin red | bloque `rate_limits` en `~/.codex/sessions/<año>/<mes>/<día>/rollout-*.jsonl` |
+| Cuota de Claude | `~/.local/share/aisched/claude-usage.json`, que escribe `claude-hud` |
+| Esquema de cuota de Claude | `rate_limits` del JSON de stdin del statusline; tipos en el código de `claude-hud` |
 | Histórico de coste de Claude | `~/.claude/metrics/costs.jsonl` |
 | Subcomandos de Codex | `codex --help` |
 
@@ -46,23 +49,23 @@ confianza de cada hallazgo está etiquetado en `RESEARCH.md` §1 y hay que mante
 ## Límites operativos en este repositorio
 
 1. **No tocar la configuración de Claude Code ni de Codex del usuario** (`~/.claude/`,
-   `~/.codex/`) sin pedirlo antes. Incluye activar `externalUsageWritePath` de
-   `claude-hud`, que está pendiente de autorización (D-6 en `TASKS.md`).
-2. **No llamar a los endpoints internos** de los proveedores con el token del usuario sin
-   autorización explícita (D-5). La evidencia documental es suficiente para investigar.
-3. **No instalar software** (CodexBar, binarios, paquetes) sin autorización (D-4).
-4. **No crear el repositorio git** ni hacer commits sin autorización (D-8).
-5. **No abrir una fase nueva** hasta que la anterior esté cerrada y revisada por el
+   `~/.codex/`) sin pedirlo antes. Excepción ya autorizada y aplicada:
+   `externalUsageWritePath` en `~/.claude/claude-hud.json`.
+2. **Lectura en vivo de los endpoints de Codex: autorizada.** Solo GET, solo lectura,
+   nunca la ruta de canje. La del Keychain de Claude sigue pendiente (D-1 en `TASKS.md`).
+3. **No instalar software** sin autorización. CodexBar quedó descartado por ADR-001.
+4. **No abrir una fase nueva** hasta que la anterior esté cerrada y revisada por el
    usuario. El estado está en `ROADMAP.md`.
 
 ---
 
 ## Decisiones ya tomadas que no hay que relitigar
 
-- **ADR-001**: aplicación independiente con CodexBar como dependencia de datos. No se
-  extiende ni se forkea CodexBar.
+- **ADR-001**: aplicación independiente con clientes nativos propios. CodexBar no se
+  instala, no se extiende y no se forkea; queda como referencia de implementación.
 - **ADR-002**: heurística antes que OR-Tools. La interfaz `Planner` queda preparada para
-  añadir `CpSatPlanner`; la reevaluación es en la Fase 4.
+  añadir un `CpSatPlanner`; la reevaluación es en la Fase 4.
+- **ADR-003**: Go 1.23+.
 
 Si hay motivo para cambiarlas, escribir un ADR nuevo que sustituya al anterior, no
 improvisar.
@@ -73,10 +76,17 @@ improvisar.
 
 - La restricción que manda es la **ventana semanal**, no la de 5 horas. Caben 33,6
   ventanas de 5 h por semana y el presupuesto solo da para unas 6 completas.
+- Las ventanas de 5 h son **secuenciales**: agotar el presupuesto semanal cuesta 30 horas
+  de reloj como mínimo. Cuatro ventanas en un día son veinte horas y eso no ocurre.
+- **Una ventana con todo a cero no ha empezado.** Su `resets_at` es "ahora + duración", un
+  valor provisional, no una fecha. Confirmado en vivo.
+- **Un reinicio extraordinario no se canjea, se consume en dos fases**:
+  gastar → canjear → volver a gastar. No es aplicable sobre una cuota vacía, y las dos
+  fases tienen que caber antes de la caducidad. Es el núcleo del proyecto.
 - **Duración de la ventana ≠ tiempo para agotarla.** Son dos magnitudes separadas:
   `capacidad` y `tiempo_efectivo`.
-- La hipótesis del **16 % semanal por ventana completa de Codex es estimada** y hoy no
-  tiene observaciones que la respalden. Para Claude no hay ni hipótesis.
+- Los **16 puntos por ventana de Codex y 13 de Claude son estimaciones heredadas** de
+  `quota-burn-for-t3`, que las declara ajustables. No son ratios del proveedor.
 - La métrica de éxito es "% de cuota consumida en trabajo que se quería hacer de todas
   formas", no "% de cuota consumida".
 

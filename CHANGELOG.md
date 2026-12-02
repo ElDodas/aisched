@@ -7,7 +7,86 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
-### Fase 0 — 2026-12-02
+### Fase 0 cerrada — 2026-12-02 (segunda iteración)
+
+**Decidido**
+
+- **ADR-001 revisado**: aplicación independiente con **clientes HTTP nativos propios**.
+  CodexBar no se instala. Motivo: la verificación en vivo demostró que la llamada directa
+  devuelve más datos que el contrato `dashboard-v1`, que aplana el inventario de reinicios
+  a un resumen insuficiente para el motor de caducidades.
+- **ADR-003**: **Go 1.23+** como lenguaje, por preferencia del usuario y por encaje
+  técnico. El argumento a favor de Python se cayó al comprobar que de los precedentes solo
+  se reutilizan unas 30 líneas de aritmética y un bucle de decisión descrito en prosa.
+
+**Verificado en vivo** (con autorización del usuario, solo lectura)
+
+- `GET chatgpt.com/backend-api/wham/usage` → HTTP 200. Aporta sobre el rollout local
+  `limit_window_seconds`, `reset_after_seconds`, `allowed`, `limit_reached`, `model_usage`,
+  `spend_control` y un resumen de reinicios en la misma llamada.
+- `GET chatgpt.com/backend-api/wham/rate-limit-reset-credits` → HTTP 200. Inventario
+  completo con `id`, `status`, `granted_at`, `expires_at`, `redeem_started_at`,
+  `redeemed_at` y `title`.
+- Un reinicio extraordinario de Codex reinicia **las dos ventanas a la vez**
+  ("Full reset (Weekly + 5 hr)") y caduca a los **30 días exactos** de la concesión.
+- El usuario tiene 2 reinicios disponibles, con caducidades 2026-12-12 y 2026-12-26.
+
+**Dos hallazgos que cambiaron el modelo de datos**
+
+- **La ventana se ancla al primer uso, no al calendario.** Con `used_percent: 0`, el
+  `reset_after_seconds` reportado es la duración íntegra de la ventana, es decir
+  "ahora + duración". Un `reset_at` leído en ese estado **no es una fecha real** y no debe
+  persistirse como tal. Nuevo invariante `Window.Started`.
+- **Un reinicio extraordinario no es aplicable sobre una cuota vacía**
+  (`available_count: 2` pero `applicable_available_count: 0` con todo al 0 %). De ahí se
+  sigue que un reinicio se consume en dos fases, `gastar → canjear → volver a gastar`, y
+  que las dos tienen que caber antes de la caducidad. Es la causa real de que se pierdan
+  reinicios.
+
+**Añadido**
+
+- `RESEARCH.md` §2.4 — mecánica de las ventanas y los dos hallazgos anteriores.
+- `RESEARCH.md` §4.3 — análisis de `Nejilu/quota-burn-for-t3`, identificado como el
+  "Quota Burn for T3" del plan. Es el precedente más cercano al objetivo: programa trabajo
+  alrededor de los reinicios, con Codex y ChatGPT Plus como objetivo primario. De él vienen
+  la cifra del 16 % (y su equivalente de 13 para Claude), el bucle de decisión que calcula
+  el arranque más tardío y los valores semilla de reservas y márgenes.
+- `RESEARCH.md` §8.1 — **el motor de caducidades**, definido como el componente central del
+  proyecto, con el cálculo del último canje útil y del último arranque de la fase previa, y
+  el caso real del usuario como primer test de aceptación.
+- `ARCHITECTURE.md` §6.4 y §6.5 — motor de caducidades y bucle de decisión.
+- `TASKS.md` — reescrito para Go: ocho tareas de Fase 1 y cuatro de Fase 2, con el motor
+  de caducidades adelantado al MVP.
+
+**Cambiado**
+
+- Estimación de reutilización: del 30–35 % al **~35 %**, con un reparto distinto. La Fase 2
+  sube del 10 % al 45 % gracias al bucle de decisión de `quota-burn-for-t3`; la Fase 1 baja
+  del 85 % al 70 % porque ya no se delega en un binario externo.
+- `Nejilu/quota-burn-for-t3` sustituye a `ceptln/quota-burner` como identificación de
+  "Quota Burn for T3"; este último se conserva como referencia de la cola de tareas.
+
+**Aplicado en el sistema del usuario**
+
+- Activado el volcado de cuota de Claude: `~/.claude/claude-hud.json` →
+  `externalUsageWritePath: /home/usuario/.local/share/aisched/claude-usage.json`.
+- Repositorio git creado en rama `main`.
+
+**Cerrado sin resolver**
+
+- "CQ" no se ha podido identificar; el usuario no conserva la referencia. Ningún `cq`
+  público trata de cuotas de IA. Se cierra como no aplicable.
+
+**Pendiente**
+
+- Lectura del Keychain de Claude, única vía para su inventario de reinicios
+  extraordinarios.
+- Disponibilidad personal del usuario, necesaria para que el cálculo del último arranque
+  útil deje de ser teórico.
+
+---
+
+### Fase 0 — 2026-12-02 (primera iteración)
 
 **Añadido**
 

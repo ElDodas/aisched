@@ -8,9 +8,9 @@ revisada.
 
 | Fase | Estado | Progreso |
 |---|---|---|
-| 0 — Investigación y reutilización | **en revisión** | entregables completos, pendiente de decisión |
-| 1 — Monitorización | bloqueada | tareas definidas en `TASKS.md` |
-| 2 — Motor de planificación | no iniciada | — |
+| 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
+| 1 — Monitorización | **lista** | ocho tareas especificadas en `TASKS.md` |
+| 2 — Motor de planificación | lista parcialmente | cuatro tareas especificadas; F2-2 y F2-3 bloqueadas por D-2 y D-3 |
 | 3 — Calendario dinámico | no iniciada | — |
 | 4 — Gestión de tareas | no iniciada | — |
 | 5 — Aprendizaje del consumo | no iniciada | — |
@@ -19,7 +19,7 @@ revisada.
 
 ---
 
-## Fase 0 — Investigación y reutilización · en revisión
+## Fase 0 — Investigación y reutilización · hecha
 
 **Objetivo**: saber qué parte del proyecto se resuelve reutilizando herramientas
 existentes y decidir si conviene extender alguna o construir una aplicación independiente
@@ -28,28 +28,33 @@ que las use como dependencias.
 **Entregables**: `RESEARCH.md` con las conclusiones, arquitectura mínima viable,
 alternativas arquitectónicas, propuesta de MVP y tareas de la Fase 1 listas para delegar.
 
-**Resultado**: alrededor del 30–35 % del proyecto completo es reutilizable, con un reparto
-muy desigual: cerca del 90 % de la capa de datos ya está resuelta y prácticamente el 0 %
-de la capa de planificación. Propuesta: aplicación independiente con CodexBar como
-dependencia de datos, heurística antes que OR-Tools.
+**Resultado**: alrededor del 35 % del proyecto es reutilizable como conocimiento, esquemas
+y algoritmos; prácticamente nada como dependencia. La verificación en vivo de los endpoints
+de Codex dejó a CodexBar sin razón de ser como dependencia, y `quota-burn-for-t3` aportó el
+bucle de decisión que resuelve el núcleo del problema. Lo que no existe en ningún sitio es
+el motor de caducidades de reinicios extraordinarios.
 
-**Criterios de aceptación**: conclusiones revisadas por el usuario y arquitectura
-decidida. **Pendiente.**
+**Decisiones**: ADR-001 aplicación independiente con clientes nativos; ADR-002 heurística
+antes que OR-Tools; ADR-003 Go.
+
+**Criterios de aceptación**: conclusiones revisadas y arquitectura decidida. **Cumplidos.**
 
 ---
 
-## Fase 1 — Monitorización · bloqueada por la decisión de arquitectura
+## Fase 1 — Monitorización · lista
 
-**Objetivo**: conocer en cualquier momento el estado real de cuota de ambos proveedores,
-con procedencia y antigüedad explícitas, y acumular histórico.
+**Objetivo**: conocer en cualquier momento el estado real de cuota y el inventario de
+reinicios de ambos proveedores, con procedencia y antigüedad explícitas, y acumular
+histórico.
 
-**Entregables**: paquete `aisched`; colectores de CodexBar, del statusline de Claude y de
-los rollouts de Codex; persistencia SQLite append-only; comandos `status`, `collect` y
-`budget`; batería de tests de escenarios de consumo y reinicio.
+**Entregables**: binario `aisched`; cuatro colectores (API de Codex, rollouts de Codex,
+snapshot de Claude, API de Claude); persistencia SQLite append-only; comandos `status` y
+`collect`; batería de nueve escenarios de consumo y reinicio.
 
-**Criterios de aceptación**: los ocho de `TASKS.md`. Los imprescindibles: al menos dos
-fuentes por proveedor y una de ellas local; ventanas generales y por modelo
-diferenciadas; ninguna credencial expuesta; ninguna llamada de escritura.
+**Criterios de aceptación**: los nueve de `TASKS.md`. Los imprescindibles: dos fuentes por
+proveedor y una de ellas local; ventanas generales y por modelo diferenciadas; **ventanas
+no iniciadas distinguidas de ventanas en curso**; inventario de reinicios con caducidades;
+ninguna credencial expuesta; ninguna llamada de escritura.
 
 ---
 
@@ -58,19 +63,23 @@ diferenciadas; ninguna credencial expuesta; ninguna llamada de escritura.
 **Objetivo**: motor independiente de la interfaz que simule ventanas, reinicios naturales,
 extraordinarios y caducidades, y maximice el aprovechamiento de las suscripciones.
 
-**Entregables**: simulador de ventanas; `GreedyPlanner` con los modos equilibrado,
-intensivo y adaptativo; separación explícita entre `capacidad` y `tiempo_efectivo`;
-soporte de varias ventanas completas en un mismo día; detección de capacidad que se
-perderá antes de un reinicio.
+**Entregables**: ritmo de consumo; **motor de caducidades de reinicios** con el comando
+`aisched resets`; `aisched budget` con avisos; bucle de decisión que calcula el arranque
+más tardío; `GreedyPlanner` con los modos equilibrado, intensivo y adaptativo; separación
+explícita entre `capacidad` y `tiempo_efectivo`; soporte de varias ventanas completas en un
+mismo día.
 
 **Criterios de aceptación**: el planificador nunca propone un plan que exceda el
-presupuesto semanal; toda cifra derivada de una estimación sin calibrar sale etiquetada
-como estimada; los tres modos producen planes distinguibles sobre el mismo estado.
+presupuesto semanal menos la reserva; un reinicio cuya fase previa ya no cabe se reporta
+como no salvable y no genera una recomendación imposible; toda cifra derivada de una
+estimación sin calibrar sale etiquetada como estimada; los tres modos producen planes
+distinguibles sobre el mismo estado; el caso real de `RESEARCH.md` §8.1 pasa como test de
+aceptación.
 
-**Dependencia crítica**: la calibración del ratio entre ventana de 5 h y presupuesto
-semanal. La hipótesis de partida para Codex es el 16 % por ventana completa y es
-**estimada**; para Claude no hay hipótesis. Sin un par de observaciones reales, el motor
-planifica sobre un número inventado.
+**Dependencia crítica**: la calibración de los puntos semanales por ventana completa. Las
+semillas son 16 para Codex y 13 para Claude, heredadas de los valores por omisión de
+`quota-burn-for-t3`, que las declara estimaciones ajustables y no ratios del proveedor.
+Sin observaciones propias, el motor planifica sobre una cifra heredada.
 
 **Decisión ya tomada (ADR-002)**: heurística en el MVP, interfaz preparada para añadir un
 `CpSatPlanner` con OR-Tools sin tocar nada más. Reevaluación en la Fase 4.
