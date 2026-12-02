@@ -112,6 +112,22 @@ No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 
 ---
 
+## Uso
+
+```sh
+make install              # compila e instala ~/.local/bin/aisched
+aisched status            # cuotas por cuenta, con fuente y antigüedad
+aisched plan              # qué hacer ahora: objetivo del día, capacidad en riesgo, reinicios
+aisched serve             # web en http://127.0.0.1:8742 (solo este equipo)
+aisched notify --dry-run  # qué aviso mandaría ahora, sin mandarlo
+make install-agents       # avisos cada 15 min y web al iniciar sesión (launchd)
+make uninstall-agents     # desactivarlos
+```
+
+Requiere `~/.config/aisched/config.toml` con `allow_codex_api = true` y
+`allow_claude_api = true` para leer las API de uso (solo peticiones GET).
+Sin ellas solo se leen los ficheros locales.
+
 ## Instalación
 
 Requiere Go 1.23+ y acceso al proxy de módulos para resolver las dependencias.
