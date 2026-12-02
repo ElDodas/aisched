@@ -122,7 +122,12 @@ aisched serve             # web en http://127.0.0.1:8742 (solo este equipo)
 aisched notify --dry-run  # qué aviso mandaría ahora, sin mandarlo
 make install-agents       # avisos cada 15 min y web al iniciar sesión (launchd)
 make uninstall-agents     # desactivarlos
+make install-app          # app de barra de menús en ~/Applications, al iniciar sesión
 ```
+
+La app de escritorio (`desktop/macos`, ADR-005) es un `.app` nativo de unos 200 KB: icono
+en la barra de menús con la instrucción de cada cuenta y una ventana con la misma web.
+Si `aisched serve` no responde, lo arranca ella. Solo requiere las Command Line Tools.
 
 Requiere `~/.config/aisched/config.toml` con `allow_codex_api = true` y
 `allow_claude_api = true` para leer las API de uso (solo peticiones GET).

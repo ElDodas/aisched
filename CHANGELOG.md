@@ -7,6 +7,16 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### App de escritorio — 2026-12-02
+
+- **ADR-005**: envoltorio nativo en Swift en lugar de Tauri; no instala nada.
+- `desktop/macos/`: icono en la barra de menús con la instrucción de cada cuenta,
+  ventana propia con la web y arranque de `aisched serve` si el agente no responde.
+- `make app` y `make install-app`: compila, firma ad hoc, instala en `~/Applications` y
+  registra `local.aisched.app` para abrirla al iniciar sesión.
+- Avisos: la clave del aviso de capacidad perdida redondea la hora del reinicio, porque
+  la API y el snapshot daban 03:59:59 y 04:00:00 y el aviso se repetía.
+
 ### Implementación F1-13 — 2026-12-02
 
 - La API de Claude publica la ventana semanal general `weekly_all` con precisión decimal.

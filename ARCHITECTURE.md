@@ -61,6 +61,9 @@ de decisión descrito en prosa. Para el servidor MCP de la Fase 6 existe `mark3l
 
 ### ADR-004 — Interfaz: aplicación de escritorio con Tauri v2, sin depender de Claude
 
+> **Sustituido por ADR-005** en lo relativo a Tauri. Siguen vigentes el requisito
+> vinculante (sin Claude ni internet) y las notificaciones en el daemon.
+
 **Decisión**: la interfaz es una web (HTML, CSS y JavaScript) empaquetada como aplicación de
 macOS con **Tauri v2**. El binario de Go `aisched` va dentro de la aplicación como
 *sidecar*: un programa auxiliar que la interfaz invoca. Go calcula, la web dibuja.
@@ -87,6 +90,31 @@ Alternativas evaluadas el 2026-12-02 (informe completo en `RESEARCH.md` §13):
 
 **Las notificaciones viven en el daemon Go bajo `launchd`, no en la interfaz.** Un aviso de
 reinicio solo sirve si dispara con la aplicación cerrada, que es cuando importa.
+
+---
+
+### ADR-005 — Envoltorio nativo en Swift en lugar de Tauri
+
+**Fecha**: 2026-12-02. **Sustituye** a ADR-004 en la elección de Tauri.
+
+**Decisión**: la aplicación de escritorio es un `.app` mínimo en Swift (AppKit + WebKit,
+`desktop/macos/main.swift`, unas 200 líneas) que:
+
+- pone un icono en la barra de menús con la instrucción de cada cuenta; el icono cambia
+  cuando hay algo urgente;
+- abre una ventana propia con la misma web local (`WKWebView` sobre `127.0.0.1:8742`);
+- si el agente `serve` de `launchd` no responde, arranca `aisched serve` como proceso hijo.
+
+**Motivo**: Tauri exige instalar Rust (unos 1,5 GB de descarga y 3 GB tras compilar). El
+compilador de Swift ya está en las Command Line Tools del equipo, así que no se instala
+nada y el `.app` pesa menos de 200 KB. El objeción que ADR-004 ponía a SwiftUI (construir el
+calendario a mano y un segundo lenguaje con IPC hacia Go) no aplica: la app no dibuja
+nada propio ni habla con Go por IPC; muestra la web existente y lee `/api/plan` por HTTP.
+
+**Coste aceptado**: solo macOS. El usuario no usa otros sistemas. Si algún día hiciera
+falta, la web sigue siendo el mismo código y Tauri se puede retomar sin tocar el motor.
+
+**Firma**: ad hoc (`codesign --sign -`), suficiente para uso personal sin distribución.
 
 ---
 
@@ -548,4 +576,4 @@ notificación por hora.** Una herramienta que avisa de más se silencia.
 ### Plan de construcción
 
 1. Web servida por el propio `aisched` en `localhost`, para iterar el diseño rápido.
-2. El mismo código dentro de Tauri cuando el diseño esté estable.
+2. El mismo código dentro de un `.app` nativo de Swift con icono en la barra de menús (ADR-005).

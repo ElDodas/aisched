@@ -40,3 +40,23 @@ uninstall-agents:
 		launchctl bootout gui/$$(id -u)/local.aisched.$$a 2>/dev/null || true; \
 		if [ -f $(AGENTS)/local.aisched.$$a.plist ]; then mv $(AGENTS)/local.aisched.$$a.plist $(DISABLED)/; fi; \
 	done
+
+.PHONY: app install-app
+APP := build/aisched.app
+
+# App nativa de barra de menús (Swift, sin dependencias externas). ADR-005.
+app:
+	mkdir -p $(APP)/Contents/MacOS
+	cp desktop/macos/Info.plist $(APP)/Contents/Info.plist
+	swiftc -O -swift-version 5 -framework AppKit -framework WebKit \
+		desktop/macos/main.swift -o $(APP)/Contents/MacOS/aisched-app
+	codesign --force --sign - $(APP)
+
+# Instala la app en ~/Applications y la abre al iniciar sesión.
+install-app: install app
+	mkdir -p $(HOME)/Applications $(AGENTS) $(DISABLED)
+	if [ -d $(HOME)/Applications/aisched.app ]; then mv $(HOME)/Applications/aisched.app $(DISABLED)/aisched.app.old-$$(date +%s); fi
+	cp -R $(APP) $(HOME)/Applications/aisched.app
+	sed 's|__HOME__|$(HOME)|g' deploy/launchd/local.aisched.app.plist > $(AGENTS)/local.aisched.app.plist
+	launchctl bootout gui/$$(id -u)/local.aisched.app 2>/dev/null || true
+	launchctl bootstrap gui/$$(id -u) $(AGENTS)/local.aisched.app.plist
