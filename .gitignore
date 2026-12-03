@@ -21,3 +21,6 @@ coverage.out
 # macOS
 .DS_Store
 build/
+
+# Binario compilado en la raíz
+/aisched

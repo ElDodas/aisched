@@ -65,7 +65,7 @@ confianza de cada hallazgo está etiquetado en `RESEARCH.md` §1 y hay que mante
   instala, no se extiende y no se forkea; queda como referencia de implementación.
 - **ADR-002**: heurística antes que OR-Tools. La interfaz `Planner` queda preparada para
   añadir un `CpSatPlanner`; la reevaluación es en la Fase 4.
-- **ADR-003**: Go 1.23+.
+- **ADR-003**: Go 1.26+ (subido desde 1.23 por `golang.org/x/text` v0.44).
 
 Si hay motivo para cambiarlas, escribir un ADR nuevo que sustituya al anterior, no
 improvisar.

@@ -362,7 +362,7 @@ function C8(e = "") {
 Con `CLAUDE_CONFIG_DIR` definido, el servicio lleva un sufijo con los 8 primeros caracteres
 hexadecimales del sha256 del directorio normalizado en NFC. Sin la variable, no hay sufijo:
 de ahí el `Claude Code-credentials` actual. El atributo `acct` de la entrada **no** identifica
-la cuenta: es el usuario de Unix (`acct="eldodas"`, comprobado).
+la cuenta: es el usuario de Unix (`acct="<usuario de Unix>"`, comprobado).
 
 Vectores de prueba:
 

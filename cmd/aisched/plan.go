@@ -297,8 +297,23 @@ func writePlan(out io.Writer, plans []accountPlan) {
 			}
 			fmt.Fprintf(out, "    supuesto: %s\n", r.Credits[0].Assumption)
 		}
-		fmt.Fprintf(out, "  Semillas: %s pts por ventana (estimado) · %d ventanas al día desde las %s, hasta %d si hay cuota en juego\n",
-			num(r.Params.PointsPerWindow), r.Params.WindowsPerDay,
-			time.Time{}.Add(r.Params.DayStart).Format("15:04"), r.Params.MaxWindowsPerDay)
+		franja := time.Time{}.Add(r.Params.DayStart).Format("15:04") + "–" + endHour(r.Params.DayEnd)
+		findes := "findes solo si hay cuota en juego"
+		if r.Params.Weekends {
+			findes = "findes incluidos"
+		}
+		fmt.Fprintf(out, "  Semillas: %s pts por ventana (estimado) · %d ventanas al día entre %s, hasta %d si hay cuota en juego · %s\n",
+			num(r.Params.PointsPerWindow), r.Params.WindowsPerDay, franja, r.Params.MaxWindowsPerDay, findes)
 	}
+}
+
+// endHour imprime la hora de cierre de la franja; 24 h es medianoche.
+func endHour(d time.Duration) string {
+	if d <= 0 {
+		return "sin límite"
+	}
+	if d >= 24*time.Hour {
+		return "00:00"
+	}
+	return time.Time{}.Add(d).Format("15:04")
 }

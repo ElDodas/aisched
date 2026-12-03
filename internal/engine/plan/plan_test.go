@@ -327,3 +327,35 @@ func TestNoStretchWhenNothingIsLost(t *testing.T) {
 		t.Fatalf("normal pace must stay at %d windows, got %d", p.WindowsPerDay, len(r.Today.Slots))
 	}
 }
+
+// Franja horaria y fines de semana: el ritmo normal respeta de 09:00 a 00:00 de lunes a
+// viernes; el techo usa el fin de semana solo cuando hay cuota en juego.
+func TestDayWindowAndWeekends(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	if p.DayEnd != 24*time.Hour || p.Weekends {
+		t.Fatalf("defaults: DayEnd %v, Weekends %v", p.DayEnd, p.Weekends)
+	}
+	// Viernes a las 20:00: a ritmo normal la siguiente ventana no cae en sábado.
+	friday := at("2026-12-04 20:00")
+	slots := Project(friday, friday.Add(5*24*time.Hour), Session{}, 100, p)
+	for _, s := range slots {
+		wd := s.Start.In(madrid).Weekday()
+		if wd == time.Saturday || wd == time.Sunday {
+			t.Fatalf("normal pace must skip the weekend, got %v", s.Start.In(madrid))
+		}
+		h := s.Start.In(madrid).Hour()
+		if h < 9 {
+			t.Fatalf("no window may start before 09:00, got %v", s.Start.In(madrid))
+		}
+	}
+	// Con el techo sí se usa el sábado.
+	weekend := false
+	for _, s := range Project(friday, friday.Add(5*24*time.Hour), Session{}, 100, p.Stretch()) {
+		if wd := s.Start.In(madrid).Weekday(); wd == time.Saturday || wd == time.Sunday {
+			weekend = true
+		}
+	}
+	if !weekend {
+		t.Fatal("the ceiling must use the weekend when quota is at stake")
+	}
+}

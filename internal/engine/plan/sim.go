@@ -28,6 +28,13 @@ type Params struct {
 	MaxWindowsPerDay int
 	// DayStart: hora local antes de la cual no se planifica abrir una ventana nueva.
 	DayStart time.Duration
+	// DayEnd: hora local a partir de la cual ya no se abren ventanas nuevas, contada desde
+	// la medianoche anterior. 24 h = hasta las 00:00. Declarado por el usuario el
+	// 2026-12-03: de 09:00 a 00:00 entre semana.
+	DayEnd time.Duration
+	// Weekends: planificar también sábado y domingo. El usuario los reserva para cuando hay
+	// cuota en juego, así que el ritmo normal los deja fuera y el techo los usa.
+	Weekends bool
 	// WeekDuration: duración de la ventana semanal.
 	WeekDuration time.Duration
 	// RedeemRestartsWeek: si canjear un reinicio arranca una semana nueva. Sin verificar;
@@ -64,6 +71,7 @@ func Defaults(p model.Provider, loc *time.Location) Params {
 		WindowsPerDay:    2,
 		MaxWindowsPerDay: 3,
 		DayStart:         9 * time.Hour,
+		DayEnd:           24 * time.Hour,
 		WeekDuration:     7 * 24 * time.Hour,
 		Location:         loc,
 		Mode:             Adaptive,
@@ -77,11 +85,29 @@ func (p Params) Stretch() Params {
 		p.WindowsPerDay = p.MaxWindowsPerDay
 	}
 	p.DailyCap = 0
+	p.Weekends = true
 	return p
 }
 
 // Stretches indica si el techo deja margen sobre el ritmo normal.
-func (p Params) Stretches() bool { return p.MaxWindowsPerDay > p.WindowsPerDay || p.DailyCap > 0 }
+func (p Params) Stretches() bool {
+	return p.MaxWindowsPerDay > p.WindowsPerDay || p.DailyCap > 0 || !p.Weekends
+}
+
+// opens dice si cabe abrir una ventana nueva en ese instante: dentro de la franja horaria
+// y, si los fines de semana están fuera, en día laborable.
+func (p Params) opens(t time.Time) bool {
+	l := t.In(p.Location)
+	if !p.Weekends && (l.Weekday() == time.Saturday || l.Weekday() == time.Sunday) {
+		return false
+	}
+	midnight := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, p.Location)
+	since := l.Sub(midnight)
+	if since < p.DayStart {
+		return false
+	}
+	return p.DayEnd <= 0 || since < p.DayEnd
+}
 
 // Slot es una ventana de trabajo proyectada.
 type Slot struct {
@@ -147,7 +173,9 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 			t = dayStart
 			continue
 		}
-		if perDay[day(t)] >= p.WindowsPerDay || (p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
+		// Fuera de la franja del día, o día no disponible: al día siguiente.
+		if !p.opens(t) || perDay[day(t)] >= p.WindowsPerDay ||
+			(p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
 			t = midnight.AddDate(0, 0, 1).Add(p.DayStart)
 			continue
 		}

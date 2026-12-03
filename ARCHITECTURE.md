@@ -428,7 +428,7 @@ miente ocasionalmente; se replica.
 
 | Elemento | Elección | Motivo |
 |---|---|---|
-| Lenguaje | Go 1.23+ | ADR-003: binario estático, cron y *daemon* sin dependencias de ejecución |
+| Lenguaje | Go 1.26+ | ADR-003: binario estático, cron y *daemon* sin dependencias de ejecución |
 | Persistencia | SQLite vía `modernc.org/sqlite` (sin CGO) | Un fichero, sin servidor, consultable desde fuera, suficiente para unos miles de registros al mes; sin CGO el binario sigue siendo estático |
 | HTTP y JSON | biblioteca estándar | Los dos endpoints no necesitan nada más |
 | CLI | `spf13/cobra` | — |

@@ -167,34 +167,29 @@ func AnalyzeCredits(st State, p Params) []Credit {
 	return out
 }
 
-// rescueCredits analiza los reinicios al ritmo normal y, si alguno no se salva así,
-// repite el análisis al ritmo máximo y se queda con el resultado que lo rescata.
+// creditsPace: los reinicios se analizan siempre al ritmo máximo. Un reinicio en juego es
+// justo el caso en el que el usuario acepta una tercera ventana o un fin de semana
+// (2026-12-03); analizarlos al ritmo cómodo daría por perdidos reinicios que sí se salvan.
+func creditsPace(p Params) Params { return p.Stretch() }
+
+// rescueCredits analiza los reinicios al ritmo máximo y deja constancia de ese supuesto
+// cuando salvarlos exige pasar del ritmo normal.
 func rescueCredits(st State, p Params) []Credit {
-	normal := AnalyzeCredits(st, p)
+	sp := creditsPace(p)
+	out := AnalyzeCredits(st, sp)
 	if !p.Stretches() {
-		return normal
+		return out
 	}
-	needs := false
-	for _, c := range normal {
-		if c.Status != Salvable {
-			needs = true
-		}
-	}
-	if !needs {
-		return normal
-	}
-	sp := p.Stretch()
-	stretched := AnalyzeCredits(st, sp)
-	out := make([]Credit, 0, len(normal))
-	for i, c := range normal {
-		if i < len(stretched) && c.Status != Salvable && stretched[i].Value > c.Value+0.5 {
-			s := stretched[i]
-			s.Assumption = fmt.Sprintf("solo se salva con %d ventanas al día; %s",
-				sp.WindowsPerDay, s.Assumption)
-			out = append(out, s)
+	normal := AnalyzeCredits(st, p)
+	for i := range out {
+		if i < len(normal) && normal[i].Status == Salvable && !normal[i].UsefulExpiry.After(out[i].UsefulExpiry) {
 			continue
 		}
-		out = append(out, c)
+		extra := fmt.Sprintf("exige hasta %d ventanas al día", sp.WindowsPerDay)
+		if !p.Weekends {
+			extra += " y usar el fin de semana"
+		}
+		out[i].Assumption = extra + "; " + out[i].Assumption
 	}
 	return out
 }

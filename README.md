@@ -112,6 +112,55 @@ No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 
 ---
 
+## Empezar desde cero
+
+Lo que hace falta antes de nada:
+
+| Requisito | Por qué |
+|---|---|
+| macOS | La app de escritorio, los avisos y los agentes usan `launchd` y AppKit. El binario `aisched` en sí es portable |
+| Go 1.26 o posterior | Para compilar. No hace falta CGO |
+| Command Line Tools de Xcode | Solo para la app de escritorio (`swiftc`) |
+| Una suscripción de Codex, de Claude Code, o las dos | Sin cuota que vigilar esto no sirve de nada |
+| Haber iniciado sesión en esas herramientas | Las credenciales se leen de donde ya las guardan: `~/.codex/auth.json` y el Llavero de macOS |
+
+Puesta en marcha:
+
+```sh
+git clone https://github.com/ElDodas/aisched.git
+cd aisched
+make check                 # compila, pasa los tests y vet
+make install               # instala ~/.local/bin/aisched
+
+mkdir -p ~/.config/aisched
+cp config.example.toml ~/.config/aisched/config.toml
+$EDITOR ~/.config/aisched/config.toml   # cuentas y permisos de lectura
+
+aisched status             # cuotas reales, con procedencia y antigüedad
+aisched plan               # qué hacer hoy
+make install-app           # opcional: app de barra de menús y web al iniciar sesión
+```
+
+El fichero de configuración decide qué se consulta. `allow_codex_api` y `allow_claude_api`
+autorizan la lectura de las API de uso; sin ellos solo se leen ficheros locales y el
+planificador funciona igual, con datos algo más antiguos.
+
+### Qué sale de tu equipo
+
+Nada, salvo las consultas de cuota a los propios proveedores. La base de datos es un
+SQLite local, la web solo escucha en `127.0.0.1` y se niega a escuchar en otra dirección, y
+no hay telemetría. Las credenciales no se copian: se leen de donde ya estaban y nunca se
+escriben en disco ni en los registros.
+
+### Lo que todavía no está
+
+Es un proyecto en curso. Los puntos por ventana (16 en Codex, 13 en Claude) son
+estimaciones heredadas y sin calibrar, el supuesto de si canjear un reinicio arranca una
+semana nueva está sin verificar, y la política de cuentas compartidas (`mixed`) aún no
+está en el motor. El estado real de cada fase está en [`ROADMAP.md`](ROADMAP.md).
+
+---
+
 ## Uso
 
 ```sh
@@ -135,9 +184,9 @@ Requiere `~/.config/aisched/config.toml` con `allow_codex_api = true` y
 `allow_claude_api = true` para leer las API de uso (solo peticiones GET).
 Sin ellas solo se leen los ficheros locales.
 
-## Instalación
+## Compilación
 
-Requiere Go 1.23+ y acceso al proxy de módulos para resolver las dependencias.
+Requiere Go 1.26+ y acceso al proxy de módulos para resolver las dependencias.
 
 ```sh
 go mod tidy
@@ -259,3 +308,9 @@ sus algoritmos, con atribución.
   tokens y coste.
 
 El análisis completo, con lo que se reutiliza y lo que no, está en `RESEARCH.md`.
+
+---
+
+## Licencia
+
+MIT. Ver [`LICENSE`](LICENSE).
