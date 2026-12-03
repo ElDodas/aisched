@@ -126,8 +126,13 @@ func AnalyzeCredits(st State, p Params) []Credit {
 			deadline := minTime(reset, exp)
 			need := math.Max(0, 100-used)
 			slots := Project(t, deadline, sess, need, p)
+			a, ok := ReachAt(slots, need, p)
+			if need <= 1e-9 && t.Before(deadline) {
+				// La semana ya está agotada: se puede canjear en este instante.
+				a, ok = t, true
+			}
 			var o option
-			if a, ok := ReachAt(slots, need, p); ok {
+			if ok {
 				o = option{redeem: a, useful: deadline, value: redeemValue(a, reset, 100, p),
 					latest: latestStart(t, deadline, reset, used, p)}
 				r := reset
@@ -284,8 +289,10 @@ func Analyze(st State, p Params) Report {
 	// ritmo máximo: si al ritmo normal uno se pierde y apretando se salva, manda el apretado.
 	r := Report{Credits: rescueCredits(st, p), Params: p}
 	horizon := CalendarEnd(st.Now, p)
-	r.Calendar = ProjectTimeline(st, r.Credits, horizon, p)
-	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, p)
+	// Al mismo ritmo con el que se calcularon los canjes: si no, el calendario canjea con la
+	// semana sin agotar. Las dos vistas usan el mismo ritmo para que la comparación sea justa.
+	r.Calendar = ProjectTimeline(st, r.Credits, horizon, creditsPace(p))
+	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, creditsPace(p))
 	r.Mode, r.ModeReason = resolveMode(st, r.Credits, p)
 	paced := p
 	if r.Mode == Balanced {
@@ -337,7 +344,15 @@ func balancedCap(st State, p Params) float64 {
 	if st.WeeklyStarted {
 		end = st.WeeklyReset
 	}
-	days := math.Ceil(end.Sub(st.Now).Hours() / 24)
+	// Días que de verdad abren ventanas: dividir por días naturales con el fin de semana
+	// fuera dejaba cuota sin gastar.
+	days := 0.0
+	for d := st.Now; d.Before(end); d = p.clockOn(d, 0).AddDate(0, 0, 1) {
+		start := maxTime(d, p.clockOn(d, p.DayStart))
+		if p.dayAvailable(d.In(p.Location)) && start.Before(end) && p.opens(start) {
+			days++
+		}
+	}
 	if days < 1 {
 		days = 1
 	}
@@ -392,7 +407,8 @@ func advise(st State, r Report, p Params) Advice {
 	}
 
 	// 1. Semana agotada con un reinicio útil: canjear ya.
-	if st.WeeklyStarted && st.WeeklyUsed >= 99 && next != nil && st.Now.Before(next.UsefulExpiry) {
+	if st.WeeklyStarted && st.WeeklyUsed >= 99 && next != nil && st.Now.Before(next.UsefulExpiry) &&
+		!next.RedeemAt.After(st.Now.Add(30*time.Minute)) {
 		return Advice{"accion", "Canjea ahora el reinicio",
 			fmt.Sprintf("La semana está agotada y el reinicio sirve hasta el %s. Cada hora que esperes es tiempo muerto.", date(next.UsefulExpiry))}
 	}

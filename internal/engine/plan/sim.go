@@ -98,15 +98,28 @@ func (p Params) Stretches() bool {
 // y, si los fines de semana están fuera, en día laborable.
 func (p Params) opens(t time.Time) bool {
 	l := t.In(p.Location)
-	if !p.Weekends && (l.Weekday() == time.Saturday || l.Weekday() == time.Sunday) {
+	if !p.dayAvailable(l) {
 		return false
 	}
-	midnight := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, p.Location)
-	since := l.Sub(midnight)
-	if since < p.DayStart {
+	// Hora de reloj, no tiempo desde medianoche: los días de cambio de hora duran 23 o 25 h.
+	clock := time.Duration(l.Hour())*time.Hour + time.Duration(l.Minute())*time.Minute +
+		time.Duration(l.Second())*time.Second
+	if clock < p.DayStart {
 		return false
 	}
-	return p.DayEnd <= 0 || since < p.DayEnd
+	return p.DayEnd <= 0 || p.DayEnd >= 24*time.Hour || clock < p.DayEnd
+}
+
+// dayAvailable: el día admite ventanas (fin de semana solo si Weekends).
+func (p Params) dayAvailable(l time.Time) bool {
+	return p.Weekends || (l.Weekday() != time.Saturday && l.Weekday() != time.Sunday)
+}
+
+// clockOn devuelve la hora de reloj d del día local de t, construida con time.Date para
+// que un día de 23 o 25 horas no desplace la hora.
+func (p Params) clockOn(t time.Time, d time.Duration) time.Time {
+	l := t.In(p.Location)
+	return time.Date(l.Year(), l.Month(), l.Day(), int(d/time.Hour), int(d%time.Hour/time.Minute), 0, 0, p.Location)
 }
 
 // Slot es una ventana de trabajo proyectada.
@@ -160,7 +173,8 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 				left -= pts
 			}
 		}
-		perDay[day(now)]++
+		// Cuenta en el día en que se abrió: una ventana de anoche no gasta una de hoy.
+		perDay[day(s.ResetsAt.Add(-p.WindowDuration))]++
 		t = s.ResetsAt
 	} else if s.OpenedToday {
 		perDay[day(now)]++
@@ -168,15 +182,15 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 
 	for i := 0; i < 400 && left > 1e-9 && t.Before(deadline); i++ {
 		local := t.In(loc)
-		midnight := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-		if dayStart := midnight.Add(p.DayStart); local.Before(dayStart) {
+		if dayStart := p.clockOn(t, p.DayStart); local.Before(dayStart) {
 			t = dayStart
 			continue
 		}
 		// Fuera de la franja del día, o día no disponible: al día siguiente.
 		if !p.opens(t) || perDay[day(t)] >= p.WindowsPerDay ||
 			(p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
-			t = midnight.AddDate(0, 0, 1).Add(p.DayStart)
+			next := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
+			t = p.clockOn(next, p.DayStart)
 			continue
 		}
 		frac := math.Min(1, float64(deadline.Sub(t))/float64(p.FillTime))
