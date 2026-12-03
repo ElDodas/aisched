@@ -9,6 +9,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ### Publicación y disponibilidad — 2026-12-03
 
+- `README.md` pasa a inglés como puerta de entrada del repositorio público; la versión en
+  español queda en `README.es.md`, enlazadas entre sí. Ambas documentan el modelo de
+  planificación (ritmo normal, techo, caducidad útil y supuesto de canje).
+
 - Repositorio público en GitHub con licencia MIT y guía de puesta en marcha para terceros.
 - Historial reescrito antes de publicar: sin el binario de 18 MB que estaba versionado,
   sin rutas de usuario, sin el nombre del cliente y con una sola identidad de autoría.

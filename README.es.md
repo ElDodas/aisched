@@ -1,0 +1,337 @@
+# Planificador de Sesiones de IA
+
+**Español** · [English](README.md)
+
+Capa independiente de gestión de recursos para suscripciones de **Codex** y
+**Claude Code**: lee las cuotas reales, acumula histórico, simula ventanas y reinicios, y
+recomienda cuándo trabajar con cada proveedor para aprovechar al máximo lo contratado.
+
+> La Fase 1 incluye monitorización multicuenta y migración del histórico de SQLite.
+
+---
+
+## Qué problema resuelve
+
+Las suscripciones imponen dos límites simultáneos: una ventana de 5 horas y una ventana
+semanal. El límite que manda es el semanal.
+
+Una semana tiene 33,6 ventanas de 5 horas, pero el presupuesto semanal solo da para unas
+6 ventanas completas de Codex. Y como las ventanas de 5 horas son secuenciales, agotar el
+presupuesto semanal cuesta **30 horas de reloj como mínimo**: cuatro ventanas en un día son
+veinte horas, y eso no ocurre.
+
+A eso se añade lo que de verdad hace perder capacidad: **los reinicios extraordinarios no
+se canjean, se consumen en dos fases.**
+
+```
+gastar la cuota  →  canjear el reinicio  →  gastar la cuota fresca
+```
+
+La primera fase es obligatoria porque un reinicio no se puede aplicar sobre una cuota
+vacía: no hay nada que reiniciar. La segunda es obligatoria porque sin ella se canjea un
+reinicio para no usarlo. Y las dos tienen que caber antes de la caducidad. Por eso un
+reinicio se pierde aunque uno se acuerde de él: se pierde por no haber empezado a gastar con
+suficiente antelación.
+
+La pregunta útil no es *"¿puedo abrir una ventana ahora?"* sino **"¿cuál es el último
+momento para empezar a gastar y que todavía me dé tiempo a aprovechar el reinicio del día
+12?"**.
+
+Ninguna herramienta existente responde a eso. Todas miden; algunas predicen cuándo se
+agotará la ventana actual; una calcula el arranque más tardío pero solo sobre el reinicio
+natural y requiere otro ejecutor. Ninguna gestiona las caducidades.
+
+---
+
+## Qué hace y qué no hace
+
+**Hace**: leer cuotas, registrar histórico, calibrar el consumo real por tipo de tarea,
+simular ventanas y reinicios, generar calendario, priorizar la cola de tareas y exponer
+todo por CLI y API.
+
+**No hace**, por diseño:
+
+- No ejecuta, modifica ni supervisa agentes.
+- No canjea reinicios extraordinarios ni activa gasto adicional.
+- No consume cuota para llenar huecos: si no hay trabajo útil pendiente, avisa de la
+  capacidad que se perderá y no propone nada.
+- No sustituye el orquestador actual del usuario.
+- No escribe nada en los proveedores: todas las llamadas son de solo lectura.
+
+---
+
+## Flujo de trabajo que soporta
+
+| Rol | Responsabilidad |
+|---|---|
+| Claude | Investigación, planificación, arquitectura y revisión |
+| Codex | Implementación, programación, depuración y correcciones |
+| Usuario | Supervisión, decisiones y orquestación |
+
+El planificador respeta y reserva capacidad para la cadena Claude → Codex → Claude → Codex.
+
+---
+
+## Modelo de planificación
+
+| Concepto | Valor | Nota |
+|---|---|---|
+| Ritmo normal | 2 ventanas al día, 09:00–00:00, de lunes a viernes | El ritmo cómodo |
+| Techo | 3 ventanas al día, findes incluidos | Solo cuando evita perder cuota o un reinicio |
+| Puntos por ventana completa | 16 Codex, 13 Claude | Semillas heredadas, no ratios del proveedor. Sin calibrar |
+| Caducidad útil | mín(caducidad declarada, reinicio natural) | Un reinicio no vale nada pasado el reinicio semanal que ya te rellena |
+| Supuesto de canje | canjear **no** reinicia la semana | Conservador y sin verificar. `--redeem-restarts-week` lo invierte |
+
+Modos: `intensivo` (llenar ventanas cuanto antes), `equilibrado` (repartir la semana) y
+`adaptativo`, el de por defecto, que se pone intensivo cuando hay un reinicio que salvar.
+
+Toda cifra derivada de una estimación sin calibrar sale etiquetada como estimada. Es
+deliberado: un planificador que esconde sus supuestos no se puede corregir.
+
+---
+
+## Arquitectura
+
+Cinco capas separadas: obtención de datos, persistencia, planificación, visualización y
+ejecución. El motor es independiente de la interfaz.
+
+Escrito en **Go**: un binario estático, sin dependencias de ejecución, apto para cron.
+
+```
+cmd/aisched       →  status · collect · plan · serve · notify
+internal/engine   →  ritmo de consumo · simulación de ventanas · caducidades · planificador
+internal/store    →  SQLite, histórico append-only
+internal/collect  →  API de Codex · rollouts de Codex · statusline de Claude · API de Claude
+desktop/macos     →  app de barra de menús (Swift, AppKit + WebKit)
+```
+
+Detalle y decisiones en [`ARCHITECTURE.md`](ARCHITECTURE.md).
+
+### De dónde salen los datos
+
+| Proveedor | Fuente principal | Respaldo |
+|---|---|---|
+| Codex | API de uso y de reinicios, verificada en vivo | rollouts de sesión en disco, sin red |
+| Claude | API OAuth de uso, única vía para los reinicios | snapshot del statusline mediante `claude-hud` |
+
+No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
+**detectan y recomiendan**; nunca se canjean automáticamente.
+
+---
+
+## Documentación
+
+| Archivo | Contenido |
+|---|---|
+| [`RESEARCH.md`](RESEARCH.md) | Investigación, mecanismos reales de cuota, análisis de soluciones existentes, alternativas y MVP |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Arquitectura, modelo de datos y decisiones (ADR) |
+| [`ROADMAP.md`](ROADMAP.md) | Fases, objetivos, entregables y progreso |
+| [`TASKS.md`](TASKS.md) | Tareas, prioridades y dependencias |
+| [`CHANGELOG.md`](CHANGELOG.md) | Cambios realizados |
+| [`AGENTS.md`](AGENTS.md) | Instrucciones compartidas para los agentes |
+| [`CLAUDE.md`](CLAUDE.md) | Instrucciones específicas para Claude Code |
+
+---
+
+## Empezar desde cero
+
+Lo que hace falta antes de nada:
+
+| Requisito | Por qué |
+|---|---|
+| macOS | La app de escritorio, los avisos y los agentes usan `launchd` y AppKit. El binario `aisched` en sí es portable |
+| Go 1.26 o posterior | Para compilar. No hace falta CGO |
+| Command Line Tools de Xcode | Solo para la app de escritorio (`swiftc`) |
+| Una suscripción de Codex, de Claude Code, o las dos | Sin cuota que vigilar esto no sirve de nada |
+| Haber iniciado sesión en esas herramientas | Las credenciales se leen de donde ya las guardan: `~/.codex/auth.json` y el Llavero de macOS |
+
+Puesta en marcha:
+
+```sh
+git clone https://github.com/ElDodas/aisched.git
+cd aisched
+make check                 # compila, pasa los tests y vet
+make install               # instala ~/.local/bin/aisched
+
+mkdir -p ~/.config/aisched
+cp config.example.toml ~/.config/aisched/config.toml
+$EDITOR ~/.config/aisched/config.toml   # cuentas y permisos de lectura
+
+aisched status             # cuotas reales, con procedencia y antigüedad
+aisched plan               # qué hacer hoy
+make install-app           # opcional: app de barra de menús y web al iniciar sesión
+```
+
+El fichero de configuración decide qué se consulta. `allow_codex_api` y `allow_claude_api`
+autorizan la lectura de las API de uso; sin ellos solo se leen ficheros locales y el
+planificador funciona igual, con datos algo más antiguos.
+
+### Qué sale de tu equipo
+
+Nada, salvo las consultas de cuota a los propios proveedores. La base de datos es un
+SQLite local, la web solo escucha en `127.0.0.1` y se niega a escuchar en otra dirección, y
+no hay telemetría. Las credenciales no se copian: se leen de donde ya estaban y nunca se
+escriben en disco ni en los registros.
+
+### Lo que todavía no está
+
+Es un proyecto en curso. Los puntos por ventana (16 en Codex, 13 en Claude) son
+estimaciones heredadas y sin calibrar, el supuesto de si canjear un reinicio arranca una
+semana nueva está sin verificar, y la política de cuentas compartidas (`mixed`) aún no
+está en el motor. El estado real de cada fase está en [`ROADMAP.md`](ROADMAP.md).
+
+---
+
+## Uso
+
+```sh
+make install              # compila e instala ~/.local/bin/aisched
+aisched status            # cuotas por cuenta, con fuente y antigüedad
+aisched plan              # qué hacer ahora: objetivo del día, capacidad en riesgo, reinicios
+aisched serve             # web en http://127.0.0.1:8742 (solo este equipo)
+aisched notify --dry-run  # qué aviso mandaría ahora, sin mandarlo
+make install-agents       # avisos cada 15 min y web al iniciar sesión (launchd)
+make uninstall-agents     # desactivarlos
+make install-app          # app de barra de menús en ~/Applications, al iniciar sesión
+```
+
+La app de escritorio (`desktop/macos`, ADR-005) se llama **Planificador Cuotas IA** y es un
+`.app` nativo de unos 200 KB: icono en la barra de menús con la instrucción de cada cuenta
+y una ventana con la misma web. `aisched` sigue siendo el nombre del binario y del
+repositorio.
+Si `aisched serve` no responde, lo arranca ella. Solo requiere las Command Line Tools.
+
+Requiere `~/.config/aisched/config.toml` con `allow_codex_api = true` y
+`allow_claude_api = true` para leer las API de uso (solo peticiones GET).
+Sin ellas solo se leen los ficheros locales.
+
+## Compilación
+
+Requiere Go 1.26+ y acceso al proxy de módulos para resolver las dependencias.
+
+```sh
+go mod tidy
+gofmt -w cmd internal
+make check
+mkdir -p bin
+CGO_ENABLED=0 go build -o bin/aisched ./cmd/aisched
+./bin/aisched --help
+```
+
+`go.mod` fija las dependencias directas Cobra y SQLite sin CGO. `make check`
+ejecuta build, tests con cobertura y vet.
+
+```sh
+./bin/aisched status
+./bin/aisched status --format json
+./bin/aisched status --account personal-claude
+./bin/aisched collect
+./bin/aisched collect --since 2026-11-25T00:00:00Z --format json
+```
+
+Ambos comandos guardan las lecturas nuevas de forma idempotente. `collect` puede
+invocarse desde cron. Si faltan todas las fuentes de un proveedor, la salida conserva
+el dato histórico, muestra su fecha original y los remedios, y devuelve código 1.
+El JSON se escribe también cuando hay fallos parciales. Un dato ausente se presenta
+como desconocido, nunca como cero.
+
+La configuración se lee de `$XDG_CONFIG_HOME/aisched/config.toml` (por defecto
+`~/.config/aisched/config.toml`). Véase [`config.example.toml`](config.example.toml).
+Se admiten las claves globales y las tablas `[[account]]` del ejemplo, con cadenas
+entre comillas, listas de cadenas en una línea y comentarios en líneas separadas.
+Escribe las claves globales antes de la primera cuenta.
+
+| Variable | Qué sobreescribe |
+|---|---|
+| `AISCHED_CONFIG` | Ruta de configuración |
+| `AISCHED_DB` | Base SQLite; por defecto `$XDG_DATA_HOME/aisched/aisched.db` |
+| `AISCHED_CLAUDE_SNAPSHOT` | Snapshot; por defecto `$XDG_DATA_HOME/aisched/claude-usage.json` |
+| `AISCHED_CODEX_AUTH` | Credenciales OAuth; por defecto `~/.codex/auth.json` |
+| `AISCHED_CODEX_SESSIONS` | Directorio de rollouts; por defecto `~/.codex/sessions` |
+| `AISCHED_ALLOW_CODEX_API` | Activación explícita de API interna de Codex (`true`/`false`) |
+| `AISCHED_ALLOW_CLAUDE_API` | Activación explícita de API interna de Claude (`true`/`false`) |
+| `AISCHED_TIMEOUT` | Timeout total de un colector de API, por defecto `30s` |
+| `AISCHED_FRESHNESS` | Umbral de antigüedad local, por defecto `5m` (300 000 ms) |
+
+Si `XDG_DATA_HOME` no está definido se usa `~/.local/share`. Las variables de
+entorno prevalecen sobre el fichero. Las API internas están **desactivadas por
+omisión**; para habilitarlas se requiere establecer su opción explícitamente. No se
+renuevan tokens: un error de autenticación pide iniciar sesión mediante la CLI del
+proveedor. Claude requiere `user:profile`; `claude setup-token` no basta.
+La detección de versión usa `codex --version` o `claude --version`; el acceso al
+Keychain usa `security` en macOS. Ningún comando modifica sus configuraciones.
+
+La API tiene prioridad en las cuotas de Claude por cuenta. Cuando está desactivada,
+falla o no aporta ventanas, `status` identifica el respaldo de `claude-hud` y su motivo.
+Si el snapshot omite una ventana aún vigente conocida por la API, se conserva su
+último valor con la fuente y la fecha originales y se marca obsoleto.
+El inventario tiene fuente y fecha propias. Un inventario histórico se marca obsoleto.
+En Claude, los recuentos restaurados desde caché quedan desconocidos.
+
+Para ambos proveedores, una caída del consumo con la misma fecha de reinicio y el mismo
+cupo se guarda en el histórico con `discard_reason`. La vista conserva la lectura aceptada
+anterior. Un cambio explícito de plan establece un nuevo cupo de comparación.
+
+### Cuentas y reserva semanal
+
+Sin tablas `[[account]]` se usan `personal-codex` y `personal-claude`, con las rutas
+globales existentes. Al declarar cuentas, la lista explícita sustituye a la implícita.
+En las rutas por cuenta, `~/` se expande al directorio personal y las rutas relativas se
+resuelven desde el directorio de trabajo. Cada Claude usa su propio `snapshot` y el servicio
+del Keychain derivado de `config_dir`. Para Codex, `config_dir` contiene `auth.json` y
+`sessions`; si se omite, se usan las rutas globales. La migración de SQLite asigna el
+histórico anterior a las dos cuentas personales según el proveedor.
+
+`status` identifica la cuenta y la política en texto y JSON. En JSON, cada elemento de
+`providers` contiene su objeto `account`. En cuentas `mixed`, `reserved_points` fija
+la reserva semanal en puntos de porcentaje. El excedente es lo que queda del cupo
+semanal tras restar el consumo y la reserva, con un mínimo de cero. Sin reserva
+configurada se indica configuración incompleta. Sin una lectura semanal vigente,
+el excedente disponible queda desconocido.
+
+Cuando un snapshot incluye un campo `project`, se guarda en la muestra. Los rollouts
+de Codex pueden atribuirse por su directorio de trabajo, comparado con las rutas
+absolutas o con `~/` de `projects`. Si coinciden varias rutas, se usa la más específica.
+Las lecturas de API son de toda la cuenta y carecen de atribución por proyecto.
+
+### Lectura de rollouts
+
+La búsqueda rápida ordena por fecha de modificación los rollouts de los siete días
+que terminan en la fecha del directorio de sesión más reciente. Si no encuentra
+muestras, retrocede día a día hasta hallar una. Una sesión activa iniciada antes
+de ese intervalo puede quedar fuera de la búsqueda rápida. Para importarla, usa
+`collect --since`, que filtra por la fecha de cada evento en todo el histórico.
+
+La salvaguarda semanal retiene una caída a ≤1 % cuando baja más de un punto antes del
+reinicio natural. Se publica tras otra captura posterior con consumo no decreciente
+y la misma ancla (tolerancia de 60 s). Una lectura duplicada no confirma el salto.
+Mientras se confirma, la ventana conserva fuente y fecha anteriores y la salida
+incluye `pending_weekly_reset` y un aviso. Son umbrales de implementación sin
+calibración propia; no se han modificado los valores de planificación de la Fase 2.
+
+---
+
+## Proyectos de terceros usados o estudiados
+
+Todos con licencia MIT. Ninguno se instala como dependencia: se reutilizan sus esquemas y
+sus algoritmos, con atribución.
+
+- [`steipete/CodexBar`](https://github.com/steipete/CodexBar) — referencia de
+  implementación: esquemas de endpoint, orden de precedencia de fuentes de Claude y
+  salvaguarda de reinicios dudosos.
+- [`Nejilu/quota-burn-for-t3`](https://github.com/Nejilu/quota-burn-for-t3) — origen del
+  bucle de decisión que calcula el arranque más tardío, y de los valores semilla.
+- [`FlukRocker/claude-quota-planner`](https://github.com/FlukRocker/claude-quota-planner)
+  — referencia algorítmica para el ritmo de consumo y la calibración.
+- [`ceptln/quota-burner`](https://github.com/ceptln/quota-burner) — referencia de diseño
+  para la máquina de estados de la cola de tareas.
+- [`ccusage/ccusage`](https://github.com/ccusage/ccusage) — referencia para el histórico de
+  tokens y coste.
+
+El análisis completo, con lo que se reutiliza y lo que no, está en `RESEARCH.md`.
+
+---
+
+## Licencia
+
+MIT. Ver [`LICENSE`](LICENSE).

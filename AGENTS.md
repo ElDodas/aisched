@@ -107,3 +107,7 @@ Al cerrar cualquier tarea, actualizar lo que corresponda:
 
 Documentación y comentarios en español. Nombres de código, de API, comandos, mensajes de
 error de terceros y mensajes de commit (Conventional Commits) en inglés.
+
+**Excepción: el `README.md` es la versión en inglés**, porque es la puerta de entrada del
+repositorio público. La versión en español vive en `README.es.md` y las dos se enlazan
+entre sí. Un cambio en una obliga al cambio equivalente en la otra.
