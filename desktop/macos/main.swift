@@ -597,6 +597,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             window = w
             webView = web
             web.load(URLRequest(url: baseURL))
+        } else {
+            // Al volver a abrir la ventana se recarga la página: si el servidor se actualizó,
+            // la ventana seguía mostrando la versión vieja.
+            webView?.reloadFromOrigin()
         }
         // Con la ventana abierta la app aparece en el Dock y en el conmutador de aplicaciones.
         NSApp.setActivationPolicy(.regular)
