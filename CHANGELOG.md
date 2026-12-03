@@ -19,6 +19,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
   queda como nombre del binario, del repositorio y de los agentes de `launchd`.
 - Sin triángulos de aviso: los estados usan iconos circulares y lo que se pierde se marca
   en ámbar, no en rojo.
+- El panel tiene desplazamiento y altura máxima: antes, con dos cuentas y varios reinicios,
+  se salía de la pantalla y se recortaba por arriba.
+- Cada tarjeta muestra solo el reinicio siguiente y cuántos vienen detrás. Los avisos del
+  colector se traducen y se muestran enteros, sin recortar a una línea.
+- `serve` recalcula como mucho cada 5 minutos, no cada minuto: la API de Claude devolvía
+  HTTP 429 por exceso de consultas.
 
 - **ADR-005**: envoltorio nativo en Swift en lugar de Tauri; no instala nada.
 - `desktop/macos/`: icono en la barra de menús con la instrucción de cada cuenta,

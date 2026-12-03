@@ -198,17 +198,25 @@ struct PanelView: View {
             if let err = model.error, model.accounts.isEmpty {
                 errorBox(err)
             } else {
-                VStack(spacing: 10) {
-                    ForEach(model.accounts) { ap in
-                        AccountCard(plan: ap, now: model.tick)
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach(model.accounts) { ap in
+                            AccountCard(plan: ap, now: model.tick)
+                        }
                     }
+                    .padding(.horizontal, 12).padding(.vertical, 12)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 12)
+                .frame(maxHeight: maxListHeight)
             }
             Divider()
             footer
         }
         .frame(width: 400)
+    }
+
+    // Altura disponible bajo la barra de menús, menos cabecera y pie del panel.
+    private var maxListHeight: CGFloat {
+        max(260, (NSScreen.main?.visibleFrame.height ?? 800) - 150)
     }
 
     private var header: some View {
@@ -265,74 +273,74 @@ struct AccountCard: View {
     private var advice: Advice? { plan.report?.advice }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text(title).font(.system(size: 12, weight: .semibold))
-                if let m = plan.report?.mode {
-                    Text(m).font(.system(size: 10))
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(Color.secondary.opacity(0.15), in: Capsule())
-                        .foregroundStyle(.secondary)
-                        .help(plan.report?.modeReason ?? "")
-                }
-                Spacer()
-                if let w = week, w.started, let r = w.resetsAt {
-                    Text("semana \(Fmt.within(r, from: now))")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                        .help("Se reinicia el \(Fmt.dayHour(r))")
-                }
-            }
-
-            if let a = advice {
-                HStack(alignment: .top, spacing: 7) {
-                    Image(systemName: Severity.symbol(a.severity))
-                        .font(.system(size: 12))
-                        .foregroundStyle(Severity.color(a.severity))
-                        .padding(.top, 1)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(a.text)
-                            .font(.system(size: 13, weight: .medium))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let why = a.why {
-                            Text(why)
-                                .font(.system(size: 11)).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-            }
-
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let a = advice { adviceBlock(a) }
             if let w = week, w.started { WeekBar(week: w) }
-
-            if let t = plan.report?.today {
-                HStack(spacing: 4) {
-                    Text("Hoy").font(.system(size: 11, weight: .medium))
-                    Text("\(Fmt.pts(t.done ?? 0)) de \(Fmt.pts(t.target)) puntos")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                }
-            }
-
-            ForEach(nextCredits) { c in
-                HStack(spacing: 5) {
-                    Image(systemName: c.status == "no_salvable" ? "xmark.circle" : "arrow.counterclockwise.circle")
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                    Text(creditLine(c)).font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-
-            if let w = plan.warnings, !w.isEmpty {
-                Text(w.joined(separator: " · "))
-                    .font(.system(size: 10)).foregroundStyle(.secondary)
-            }
+            footerLines
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6),
+        .padding(13)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55),
                     in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1))
+            .strokeBorder(Color.secondary.opacity(0.16), lineWidth: 1))
+    }
+
+    private var header: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Severity.color(advice?.severity)).frame(width: 7, height: 7)
+            Text(title).font(.system(size: 13, weight: .semibold))
+            Spacer(minLength: 6)
+            if let w = week, w.started, let r = w.resetsAt {
+                Text("semana \(Fmt.within(r, from: now))")
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .help("Se reinicia el \(Fmt.dayHour(r))")
+            }
+        }
+    }
+
+    private func adviceBlock(_ a: Advice) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(a.text)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(a.severity == "urgente" ? Severity.color(a.severity) : Color.primary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let why = a.why {
+                Text(why)
+                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    .lineSpacing(1.5)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var footerLines: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let t = plan.report?.today {
+                line("target", "Hoy \(Fmt.pts(t.done ?? 0)) de \(Fmt.pts(t.target)) puntos")
+            }
+            if let c = nextCredit {
+                line(c.status == "no_salvable" ? "xmark.circle" : "arrow.counterclockwise.circle",
+                     creditLine(c))
+            }
+            if extraCredits > 0 {
+                line("ellipsis.circle", extraCredits == 1 ? "Otro reinicio después" : "\(extraCredits) reinicios más después")
+            }
+            ForEach(Array(friendlyWarnings.enumerated()), id: \.offset) { _, w in
+                line("info.circle", w, color: Color(nsColor: .systemOrange))
+            }
+        }
+    }
+
+    private func line(_ symbol: String, _ text: String, color: Color = .secondary) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(color)
+                .frame(width: 12)
+            Text(text).font(.system(size: 11.5)).foregroundStyle(color)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
     }
 
     private var title: String {
@@ -341,18 +349,30 @@ struct AccountCard: View {
         return p + (plan.account.plan.map { " \($0.capitalized)" } ?? "") + owner
     }
 
-    // Solo los dos primeros reinicios: el panel no es un informe.
-    private var nextCredits: [Credit] {
+    // El panel no es un informe: solo el reinicio siguiente, y cuántos vienen detrás.
+    private var sortedCredits: [Credit] {
         (plan.report?.credits ?? [])
             .sorted { ($0.usefulExpiry ?? .distantFuture) < ($1.usefulExpiry ?? .distantFuture) }
-            .prefix(2).map { $0 }
     }
+    private var nextCredit: Credit? { sortedCredits.first }
+    private var extraCredits: Int { max(0, sortedCredits.count - 1) }
 
     private func creditLine(_ c: Credit) -> String {
         if c.status == "no_salvable" { return "Reinicio sin salvar: ya no da tiempo" }
         guard let r = c.redeemAt, let e = c.usefulExpiry else { return c.title }
-        let value = (c.value ?? 100) < 95 ? " (\(Fmt.pts(c.value ?? 0)) %)" : ""
+        let value = (c.value ?? 100) < 95 ? " · rinde el \(Fmt.pts(c.value ?? 0)) %" : ""
         return "Canjear \(Fmt.day(r)) · sirve hasta \(Fmt.dayHour(e))\(value)"
+    }
+
+    // Los avisos del colector vienen en inglés y con detalle técnico. En el panel se
+    // traducen los conocidos; el resto se muestran tal cual, enteros y sin recortar.
+    private var friendlyWarnings: [String] {
+        (plan.warnings ?? []).map { w in
+            if w.contains("429") { return "El proveedor limitó las consultas; se usa el último dato bueno." }
+            if w.contains("401") || w.lowercased().contains("sign-in") { return "Hay que volver a iniciar sesión en el proveedor." }
+            if w.lowercased().contains("stale") || w.contains("obsolet") { return "Dato antiguo: el proveedor no respondió en la última consulta." }
+            return w
+        }
     }
 }
 

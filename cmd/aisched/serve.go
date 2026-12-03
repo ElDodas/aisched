@@ -45,7 +45,8 @@ func serveCommand(now func() time.Time) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8742", "Dirección de escucha; solo se admite loopback")
-	cmd.Flags().DurationVar(&refresh, "refresh", time.Minute, "Antigüedad máxima de los datos servidos")
+	// Cinco minutos: con un minuto, la API de Claude devolvía HTTP 429 por exceso de consultas.
+	cmd.Flags().DurationVar(&refresh, "refresh", 5*time.Minute, "Antigüedad máxima de los datos servidos")
 	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear arranca una semana nueva (sin verificar)")
 	cmd.Flags().StringVar(&mode, "mode", "adaptativo", "Ritmo: adaptativo, intensivo o equilibrado")
 	return cmd
