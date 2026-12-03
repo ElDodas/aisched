@@ -18,6 +18,7 @@ import (
 )
 
 func main() {
+	ensureToolPath()
 	if err := newCommand(time.Now).Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
@@ -136,6 +137,8 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 
 // gather consulta las fuentes de cada cuenta, persiste lo observado y devuelve el estado.
 func gather(ctx context.Context, db *store.Store, c config.Config, now func() time.Time, since *time.Time, accounts []model.Account) (statusReport, bool, error) {
+	// Los periodos de espera tras un 429 se comparten entre procesos (serve, notify, CLI).
+	collect.SetCooldownDir(filepath.Dir(c.DB))
 	report := statusReport{CapturedAt: now(), Providers: []providerReport{}}
 	failed := false
 	for _, account := range accounts {

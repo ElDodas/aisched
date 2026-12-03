@@ -7,6 +7,18 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Fuentes en vivo bajo launchd — 2026-12-03
+
+- **«CLI version unavailable» en el panel**: la app arrancaba su propio `aisched serve`
+  con el PATH mínimo de macOS (`/usr/bin:/bin`), sin `codex` ni `claude`, y ese proceso le
+  quitaba el puerto al agente de launchd, que quedaba fallando en bucle. Ahora `aisched`
+  añade al PATH los directorios habituales de las CLI que existan, y la app, si hay agente
+  instalado, le pide que arranque con `launchctl kickstart` en vez de lanzar otro servidor.
+- **Espera tras HTTP 429**: un 429 abre un periodo de espera persistente por fuente y
+  cuenta (respeta `Retry-After`, entre 2 min y 1 h). Lo comparten `serve`, `notify` y la
+  CLI, que antes seguían consultando y mantenían vivo el límite.
+- Panel: avisos traducidos, sin duplicados y sin los de contabilidad interna.
+
 ### Publicación y disponibilidad — 2026-12-03
 
 - `README.md` pasa a inglés como puerta de entrada del repositorio público; la versión en

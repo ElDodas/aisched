@@ -398,14 +398,30 @@ struct AccountCard: View {
     }
 
     // Los avisos del colector vienen en inglés y con detalle técnico. En el panel se
-    // traducen los conocidos; el resto se muestran tal cual, enteros y sin recortar.
+    // traducen los conocidos, se quitan los repetidos (el respaldo repite el motivo del
+    // fallo) y se ocultan los de contabilidad interna, que no piden nada al usuario.
     private var friendlyWarnings: [String] {
-        (plan.warnings ?? []).map { w in
-            if w.contains("429") { return "El proveedor limitó las consultas; se usa el último dato bueno." }
-            if w.contains("401") || w.lowercased().contains("sign-in") { return "Hay que volver a iniciar sesión en el proveedor." }
-            if w.lowercased().contains("stale") || w.contains("obsolet") { return "Dato antiguo: el proveedor no respondió en la última consulta." }
-            return w
+        var out: [String] = []
+        for w in plan.warnings ?? [] {
+            let l = w.lowercased()
+            if l.contains("discarded") || l.contains("unknown limit kind") { continue }
+            let text: String
+            if l.contains("429") {
+                text = "El proveedor limitó las consultas; se usa el último dato bueno."
+            } else if l.contains("version unavailable") {
+                text = "No se encuentra la CLI del proveedor; se usan datos locales."
+            } else if l.contains("401") || l.contains("authentication") || l.contains("sign in with") {
+                text = "Hay que volver a iniciar sesión en el proveedor."
+            } else if l.contains("stale") || l.contains("obsolet") {
+                text = "Dato antiguo: el proveedor no respondió en la última consulta."
+            } else if l.hasPrefix("claude-hud fallback") {
+                text = "Se usan los datos locales de claude-hud."
+            } else {
+                text = w
+            }
+            if !out.contains(text) { out.append(text) }
         }
+        return out
     }
 }
 
@@ -517,17 +533,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }.joined(separator: "\n")
     }
 
-    // Si el agente `serve` de launchd no responde, la app arranca su propio servidor.
+    // Si la web no responde: con el agente `serve` de launchd instalado se le pide que
+    // arranque (lanzar otro servidor le quitaría el puerto y lo dejaría fallando en bucle);
+    // sin agente, la app arranca el suyo con un PATH que incluya las CLI de los proveedores.
     private func startServerIfNeeded() {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        let agent = home.appendingPathComponent("Library/LaunchAgents/local.aisched.serve.plist")
+        if fm.fileExists(atPath: agent.path) {
+            let k = Process()
+            k.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+            k.arguments = ["kickstart", "gui/\(getuid())/local.aisched.serve"]
+            k.standardOutput = FileHandle.nullDevice
+            k.standardError = FileHandle.nullDevice
+            try? k.run()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.model.refresh() }
+            return
+        }
         guard server == nil || server?.isRunning == false else { return }
-        let bin = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/aisched")
-        guard FileManager.default.isExecutableFile(atPath: bin.path) else {
+        let bin = home.appendingPathComponent(".local/bin/aisched")
+        guard fm.isExecutableFile(atPath: bin.path) else {
             model.error = "No se encuentra \(bin.path). Ejecuta `make install`."
             return
         }
         let p = Process()
         p.executableURL = bin
         p.arguments = ["serve"]
+        var env = ProcessInfo.processInfo.environment
+        let extra = ["\(home.path)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        env["PATH"] = (extra + [env["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
+        p.environment = env
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         do {

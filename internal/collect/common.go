@@ -114,6 +114,10 @@ func get(ctx context.Context, client *http.Client, timeout time.Duration, url st
 	c.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
+	if until := cooldownUntil(source, headers["Authorization"]); !until.IsZero() {
+		return nil, unavailable(source, "HTTP 429: rate limited by the provider",
+			"waiting until "+until.Local().Format("15:04")+" before asking again")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, unavailable(source, "invalid request", "update aisched")
@@ -150,6 +154,11 @@ func get(ctx context.Context, client *http.Client, timeout time.Duration, url st
 	}
 	if resp.StatusCode == 403 && source == "claude-api" {
 		return nil, unavailable(source, "access denied", "verify user:profile scope and account permissions")
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		until := startCooldown(source, headers["Authorization"], resp.Header)
+		return nil, unavailable(source, "HTTP 429: rate limited by the provider",
+			"waiting until "+until.Local().Format("15:04")+" before asking again")
 	}
 	if resp.StatusCode != 200 {
 		return nil, unavailable(source, fmt.Sprintf("HTTP %d", resp.StatusCode), "check provider availability and sign-in")
