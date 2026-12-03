@@ -7,6 +7,15 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Reparto de ventanas con reinicios extraordinarios — 2026-12-03
+
+- Si el canje mantiene el reloj semanal, el objetivo de hoy y el calendario reparten el
+  saldo y los reinicios previstos hasta la caducidad útil. El canje se proyecta al llegar
+  al 100 % con ese reparto y conserva el cálculo del último arranque.
+- Si el reparto no cabe, se usa el techo diario. Si tampoco se aprovecha todo el reinicio
+  al techo, se indica cuántos puntos se salvan al ritmo normal. Si el canje reinicia el
+  reloj semanal, se mantiene el canje temprano.
+
 ### Aprendizaje del canje y vista de cuatro semanas — 2026-12-03
 
 - El plan aprende por proveedor si un canje observado reinicia el reloj semanal. Guarda

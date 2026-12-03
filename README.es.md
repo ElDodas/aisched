@@ -80,13 +80,16 @@ El planificador respeta y reserva capacidad para la cadena Claude → Codex → 
 | Techo | 3 ventanas al día, findes incluidos | Solo cuando evita perder cuota o un reinicio |
 | Puntos por ventana completa | 16 Codex, 13 Claude | Semillas heredadas, no ratios del proveedor. Sin calibrar |
 | Caducidad útil | mín(caducidad declarada, reinicio natural) | Un reinicio no vale nada pasado el reinicio semanal que ya te rellena |
+| Ritmo con un reinicio extraordinario | Repartir el saldo semanal y los reinicios previstos entre los días con aperturas hasta la caducidad útil | Se añaden ventanas en fin de semana o una tercera ventana diaria si hacen falta. Si el reparto no cabe, se usa el techo y se indica el valor parcial a ritmo normal. |
 | Supuesto de canje | canjear **no** reinicia la semana | Valor conservador hasta verificarlo en el histórico. El valor explícito de `--redeem-restarts-week=true` / `--redeem-restarts-week=false` tiene prioridad. |
 
 La CLI y la web resumen los puntos planificados y disponibles estimados y los días con
 la cuota agotada durante los próximos 28 días, agrupados por semanas locales de lunes a domingo.
 
 Modos: `intensivo` (llenar ventanas cuanto antes), `equilibrado` (repartir la semana) y
-`adaptativo`, el de por defecto, que se pone intensivo cuando hay un reinicio que salvar.
+`adaptativo`, el modo por defecto. Cuando canjear reinicia el reloj semanal, el modo
+adaptativo prioriza un canje temprano. En caso contrario, una semana con canjes previstos
+usa el reparto de la tabla.
 
 Toda cifra derivada de una estimación sin calibrar sale etiquetada como estimada. Es
 deliberado: un planificador que esconde sus supuestos no se puede corregir.

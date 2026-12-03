@@ -159,12 +159,16 @@ type Session struct {
 // deadline y los puntos que consumiría en cada una, sin pasar de budget.
 // Las ventanas son secuenciales: una no empieza hasta que la anterior se reinicia.
 func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slot {
+	return project(now, deadline, s, budget, p, map[string]int{}, nil)
+}
+
+// project comparte el recuento de aperturas entre las fases de un mismo plan.
+func project(now, deadline time.Time, s Session, budget float64, p Params, perDay, limits map[string]int) []Slot {
 	var slots []Slot
 	if budget <= 0 || !deadline.After(now) {
 		return slots
 	}
 	loc := p.Location
-	perDay := map[string]int{}
 	perDayPts := map[string]float64{}
 	day := func(t time.Time) string { return t.In(loc).Format("2006-01-02") }
 	left := budget
@@ -203,7 +207,11 @@ func Project(now, deadline time.Time, s Session, budget float64, p Params) []Slo
 			continue
 		}
 		// Fuera de la franja del día, o día no disponible: al día siguiente.
-		if !p.opens(t) || perDay[day(t)] >= p.WindowsPerDay ||
+		limit := p.WindowsPerDay
+		if limits != nil {
+			limit = limits[day(t)]
+		}
+		if !p.opens(t) || perDay[day(t)] >= limit ||
 			(p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
 			next := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
 			t = p.clockOn(next, p.DayStart)

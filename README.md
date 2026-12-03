@@ -138,13 +138,15 @@ local files are read.
 | Ceiling | 3 windows a day, weekends included | Used only when it prevents losing quota or a reset |
 | Points per full window | 16 Codex, 13 Claude | Inherited seeds, not provider ratios. To be calibrated |
 | Useful expiry | min(declared expiry, natural reset) | A reset is worth nothing past the weekly reset that refills you anyway |
+| Pacing with a reset credit | Spread the weekly balance and planned credits over open days until the useful expiry | Add weekend windows or a third daily window when needed. If the spread cannot fit, use the ceiling and report the partial value at normal pace. |
 | Redeem assumption | redeeming does **not** restart the week | Conservative default until verified from history. An explicit `--redeem-restarts-week=true` / `--redeem-restarts-week=false` takes precedence. |
 
 The CLI and web summarize estimated planned and available points and days with exhausted
 quota over the next 28 days, grouped by local Monday–Sunday weeks.
 
 Modes: `intensivo` (fill windows as early as possible), `equilibrado` (spread the week) and
-`adaptativo`, the default, which goes intensive whenever there is a reset worth saving.
+`adaptativo`, the default. When redeeming restarts the weekly clock, adaptive mode prioritizes
+an early redemption. Otherwise, a week with planned redemptions uses the pacing above.
 
 Everything the engine derives from an uncalibrated estimate is labelled as estimated in the
 output. That is deliberate: a planner that hides its assumptions cannot be corrected.

@@ -1,0 +1,109 @@
+package plan
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eldodas/aisched/internal/model"
+)
+
+func TestCreditPacingSpreadsWorkUntilNaturalReset(t *testing.T) {
+	for _, tc := range []struct {
+		provider model.Provider
+		used     float64
+		reset    string
+	}{
+		{model.Claude, 0, "2026-12-10 04:00"},
+		{model.Codex, 10, "2026-12-09 09:00"},
+	} {
+		t.Run(string(tc.provider), func(t *testing.T) {
+			p := Defaults(tc.provider, madrid)
+			st := State{Now: at("2026-12-03 09:00"), WeeklyStarted: true,
+				WeeklyUsed: tc.used, WeeklyReset: at(tc.reset)}
+			st.Credits = []model.ResetCredit{credit("c1", tc.provider, st.Now.Add(-time.Hour), st.WeeklyReset.Add(time.Hour))}
+
+			r := Analyze(st, p)
+			c := r.Credits[0]
+			if r.Mode != Balanced || c.Status != Salvable || !c.UsefulExpiry.Equal(st.WeeklyReset) {
+				t.Fatalf("mode = %s, credit = %+v", r.Mode, c)
+			}
+			near(t, "credit value", c.Value, 100, 1e-8)
+			if len(r.Today.Slots) != 2 || !reflect.DeepEqual(r.Today.Slots, r.Calendar.Slots[:2]) {
+				t.Fatalf("today = %+v, first calendar slots = %+v", r.Today, r.Calendar.Slots[:2])
+			}
+			assertCreditWeek(t, st, r, p)
+			near(t, "work before reset", pointsBefore(r.Calendar.Slots, st.WeeklyReset), 200-tc.used, 1e-8)
+			near(t, "weekly balance before redeem", pointsBefore(r.Calendar.Slots, c.RedeemAt), 100-tc.used, 1e-8)
+			fast := selectCredits(st, p.Stretch())[0]
+			if !c.RedeemAt.After(fast.RedeemAt) || !c.LatestStart.Equal(fast.LatestStart) {
+				t.Fatalf("paced redeem/latest = %v/%v, ceiling = %v/%v",
+					c.RedeemAt, c.LatestStart, fast.RedeemAt, fast.LatestStart)
+			}
+		})
+	}
+}
+
+func TestCreditPacingFallsBackAndReportsNormalPartialValue(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	st := State{Now: at("2026-12-03 09:00"), WeeklyStarted: true,
+		WeeklyUsed: 65, WeeklyReset: at("2026-12-06 04:00")}
+	st.Credits = []model.ResetCredit{credit("c1", model.Codex, st.Now.Add(-time.Hour), st.WeeklyReset.Add(time.Hour))}
+	r := Analyze(st, p)
+	c := r.Credits[0]
+	if r.Mode != Intensive || len(r.Today.Slots) != p.MaxWindowsPerDay || c.Status != AtRisk {
+		t.Fatalf("mode = %s, today = %+v, credit = %+v", r.Mode, r.Today, c)
+	}
+	near(t, "normal credit value", c.Value, 16, 1e-8)
+	near(t, "work before reset at the ceiling", pointsBefore(r.Calendar.Slots, st.WeeklyReset), 35+6*16, 1e-8)
+	if !strings.Contains(r.Advice.Why, "A tu ritmo normal salvas ~16 de 100 puntos") {
+		t.Fatalf("advice = %+v", r.Advice)
+	}
+}
+
+func TestCreditPacingFrontLoadsWhenRedeemRestartsWeek(t *testing.T) {
+	p := Defaults(model.Claude, madrid)
+	p.RedeemRestartsWeek = true
+	st := State{Now: at("2026-12-03 09:00"), WeeklyStarted: true, WeeklyReset: at("2026-12-10 04:00")}
+	st.Credits = []model.ResetCredit{credit("c1", model.Claude, st.Now.Add(-time.Hour), st.WeeklyReset.Add(time.Hour))}
+	r := Analyze(st, p)
+	c := r.Credits[0]
+	fast := selectCredits(st, p.Stretch())[0]
+	if r.Mode != Intensive || len(r.Today.Slots) != p.MaxWindowsPerDay || !c.RedeemAt.Equal(fast.RedeemAt) {
+		t.Fatalf("mode = %s, today = %+v, credit = %+v", r.Mode, r.Today, c)
+	}
+	if len(r.Calendar.Resets) == 0 || !r.Calendar.Resets[0].Equal(c.RedeemAt.Add(p.WeekDuration)) {
+		t.Fatalf("resets = %v, redeem = %v", r.Calendar.Resets, c.RedeemAt)
+	}
+}
+
+func assertCreditWeek(t *testing.T, st State, r Report, p Params) {
+	t.Helper()
+	days := map[string]int{}
+	for _, s := range r.Calendar.Slots {
+		if s.Start.Before(st.WeeklyReset) {
+			days[s.Start.In(p.Location).Format("2006-01-02")]++
+		}
+	}
+	for day, n := range days {
+		if n > p.MaxWindowsPerDay {
+			t.Fatalf("%s has %d windows, ceiling = %d", day, n, p.MaxWindowsPerDay)
+		}
+	}
+	for date := p.clockOn(st.Now, p.DayStart); date.Before(st.WeeklyReset); date = date.AddDate(0, 0, 1) {
+		if days[date.Format("2006-01-02")] < 2 {
+			t.Fatalf("fewer than two windows on %s: %v", date, days)
+		}
+	}
+}
+
+func pointsBefore(slots []Slot, cutoff time.Time) float64 {
+	var points float64
+	for _, s := range slots {
+		if s.Start.Before(cutoff) {
+			points += s.Points
+		}
+	}
+	return points
+}

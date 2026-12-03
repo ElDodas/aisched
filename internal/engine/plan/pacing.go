@@ -1,0 +1,194 @@
+package plan
+
+import (
+	"math"
+	"time"
+)
+
+type creditWeek struct {
+	from    time.Time
+	reset   time.Time
+	even    bool
+	slots   []Slot
+	redeems []time.Time
+	values  []float64
+}
+
+func paceCredits(st State, credits []Credit, p Params) {
+	if p.RedeemRestartsWeek || len(credits) == 0 {
+		return
+	}
+	ceiling := p.Stretch()
+	reset := st.WeeklyReset
+	if !st.WeeklyStarted {
+		first := Project(st.Now, st.Now.Add(p.WeekDuration), st.Session, 100-st.WeeklyUsed, ceiling)
+		if len(first) == 0 {
+			return
+		}
+		reset = first[0].Start.Add(p.WeekDuration)
+	}
+	for i := 0; i < len(credits); {
+		if credits[i].Status == Unsalvable {
+			i++
+			continue
+		}
+		week := State{Now: st.Now, Session: st.Session, WeeklyUsed: st.WeeklyUsed, WeeklyReset: reset}
+		for !credits[i].RedeemAt.Before(week.WeeklyReset) {
+			week = State{Now: week.WeeklyReset, WeeklyReset: week.WeeklyReset.Add(p.WeekDuration)}
+		}
+		var indices []int
+		var group []Credit
+		j := i
+		for ; j < len(credits); j++ {
+			if credits[j].Status == Unsalvable {
+				continue
+			}
+			if !credits[j].RedeemAt.Before(week.WeeklyReset) {
+				break
+			}
+			indices = append(indices, j)
+			group = append(group, credits[j])
+		}
+		deadline := group[len(group)-1].UsefulExpiry
+		schedule, even := evenCreditWeek(week, group, deadline, p)
+		var normal creditWeek
+		if !even {
+			schedule = projectCreditWeek(week, group, deadline, ceiling, nil)
+			normal = projectCreditWeek(week, group, deadline, p, nil)
+		}
+		schedule.even = even
+		for k, index := range indices {
+			c := &credits[index]
+			c.RedeemAt, c.Value = schedule.redeems[k], schedule.values[k]
+			c.Status = statusFor(c.Value)
+			if !even && c.Value < 100-1e-9 {
+				c.partial = true
+				if c.Status == Salvable {
+					c.Status = AtRisk
+				}
+				c.Value = normal.values[k]
+			}
+			if even {
+				c.Assumption = p.RedeemAssumption()
+			}
+			c.week = &schedule
+		}
+		i = j
+	}
+}
+
+func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (creditWeek, bool) {
+	work := math.Max(0, 100-st.WeeklyUsed) + 100*float64(len(credits))
+	needed := int(math.Ceil(work / p.PointsPerWindow))
+	ceiling := p.Stretch().WindowsPerDay
+	for limit := min(p.WindowsPerDay, ceiling); limit <= ceiling; limit++ {
+		for _, weekends := range []bool{false, true} {
+			if p.Weekends && !weekends {
+				continue
+			}
+			pace := p
+			pace.WindowsPerDay, pace.Weekends, pace.DailyCap = limit, weekends, 0
+			days, capacity := openingDays(st, deadline, pace)
+			if len(days)*limit < needed {
+				continue
+			}
+			// Una ventana parcial al canjear o al cerrar el plazo puede requerir
+			// una apertura más que la división de puntos entre días.
+			for count := needed; count <= len(days)*limit; count++ {
+				limits := spreadWindows(days, capacity, count)
+				schedule := projectCreditWeek(st, credits, deadline, pace, limits)
+				if Total(schedule.slots) >= work-1e-9 {
+					return schedule, true
+				}
+			}
+		}
+	}
+	return creditWeek{}, false
+}
+
+// openingDays cuenta días con aperturas posibles y su capacidad hasta el plazo.
+func openingDays(st State, deadline time.Time, p Params) ([]string, map[string]int) {
+	var days []string
+	capacity := map[string]int{}
+	for d := st.Now; d.Before(deadline); d = p.clockOn(d, 0).AddDate(0, 0, 1) {
+		start := maxTime(d, p.clockOn(d, p.DayStart))
+		if start.Before(deadline) && p.opens(start) {
+			day := start.In(p.Location).Format("2006-01-02")
+			days = append(days, day)
+			for t := start; capacity[day] < p.WindowsPerDay && t.Before(deadline) &&
+				t.In(p.Location).Format("2006-01-02") == day && p.opens(t); t = t.Add(p.WindowDuration) {
+				capacity[day]++
+			}
+		}
+	}
+	return days, capacity
+}
+
+// spreadWindows reparte aperturas enteras en rondas; las sobrantes van al final.
+func spreadWindows(days []string, capacity map[string]int, count int) map[string]int {
+	limits := make(map[string]int, len(days))
+	for round := 1; count > 0; round++ {
+		before := count
+		for i := len(days) - 1; i >= 0 && count > 0; i-- {
+			day := days[i]
+			if capacity[day] >= round {
+				limits[day]++
+				count--
+			}
+		}
+		if count == before {
+			break
+		}
+	}
+	return limits
+}
+
+func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params, limits map[string]int) creditWeek {
+	w := creditWeek{from: st.Now, reset: st.WeeklyReset, redeems: make([]time.Time, len(credits)), values: make([]float64, len(credits))}
+	t, session, used := st.Now, st.Session, st.WeeklyUsed
+	opened := map[string]int{}
+	spent := 100.0
+	for i, c := range credits {
+		need := math.Max(0, 100-used)
+		slots := project(t, c.UsefulExpiry, session, need, p, opened, limits)
+		if i > 0 {
+			w.values[i-1] = math.Min(spent, Total(slots))
+		}
+		at, reached := ReachAt(slots, need, p)
+		if need <= 1e-9 {
+			at, reached = t, true
+			// Project no contabiliza la sesión vigente con presupuesto cero.
+			if session.Started && session.ResetsAt.After(t) {
+				opened[session.ResetsAt.Add(-p.WindowDuration).In(p.Location).Format("2006-01-02")]++
+			} else if session.OpenedToday {
+				opened[t.In(p.Location).Format("2006-01-02")]++
+			}
+		}
+		spent = math.Min(100, used+Total(slots))
+		if !reached || !at.Before(c.UsefulExpiry) {
+			if !c.RedeemAt.Equal(c.DeclaredExpiry) || !c.DeclaredExpiry.Before(st.WeeklyReset) {
+				w.slots = append(w.slots, slots...)
+				return w
+			}
+			// El canje parcial en la caducidad conserva la alternativa existente.
+			at = c.DeclaredExpiry
+		}
+		// El canje cierra la ventana en la que se alcanza el límite, pero su
+		// apertura sigue contando para el tope diario.
+		if n := len(slots); n > 0 {
+			slots[n-1].End = minTime(slots[n-1].End, at)
+		}
+		w.slots = append(w.slots, slots...)
+		w.redeems[i] = at
+		t, session, used = at, Session{}, 0
+	}
+	slots := project(t, deadline, session, 100, p, opened, limits)
+	w.values[len(credits)-1] = math.Min(spent, Total(slots))
+	if w.redeems[len(credits)-1].Equal(deadline) {
+		// El canje parcial rellena la semana hasta el reinicio natural.
+		slots = project(t, st.WeeklyReset, session, 100, p, opened, limits)
+		w.values[len(credits)-1] = math.Min(spent, Total(slots))
+	}
+	w.slots = append(w.slots, slots...)
+	return w
+}

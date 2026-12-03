@@ -24,7 +24,12 @@ type Timeline struct {
 func ProjectTimeline(st State, credits []Credit, to time.Time, p Params) Timeline {
 	tl := Timeline{From: st.Now, To: to}
 	var redeems []time.Time
+	weeks := map[time.Time]*creditWeek{}
 	for _, c := range credits {
+		if c.week != nil {
+			weeks[c.week.reset.UTC()] = c.week
+			continue
+		}
 		if c.Status != Unsalvable && !c.RedeemAt.IsZero() {
 			redeems = append(redeems, c.RedeemAt)
 		}
@@ -39,6 +44,27 @@ func ProjectTimeline(st State, credits []Credit, to time.Time, p Params) Timelin
 				break
 			}
 			reset, started = first[0].Start.Add(p.WeekDuration), true
+		}
+		if week := weeks[reset.UTC()]; week != nil {
+			for _, s := range week.slots {
+				if !s.Start.Before(to) {
+					break
+				}
+				s.Points = math.Min(s.Points, p.PointsPerWindow*float64(to.Sub(s.Start))/float64(p.FillTime))
+				tl.Slots = append(tl.Slots, s)
+				tl.Points += s.Points
+			}
+			for _, r := range week.redeems {
+				if !r.IsZero() && !r.After(to) {
+					tl.Redeems = append(tl.Redeems, r)
+				}
+			}
+			if !reset.Before(to) {
+				break
+			}
+			tl.Resets = append(tl.Resets, reset)
+			t, used, sess, reset = reset, 0, Session{}, reset.Add(p.WeekDuration)
+			continue
 		}
 		end := minTime(reset, to)
 		// Si hay un canje previsto dentro de esta semana, la semana "termina" en el canje.

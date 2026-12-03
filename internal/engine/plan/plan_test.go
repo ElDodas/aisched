@@ -250,7 +250,7 @@ func TestTimelineRedeemBeatsNoRedeem(t *testing.T) {
 }
 
 // Modos: sin reinicios próximos, el adaptativo reparte la semana y el objetivo de hoy baja;
-// con un reinicio que aprovechar, aprieta. Lo rescatable no depende del modo.
+// con un reinicio que mantiene el reloj semanal, reparte también ese saldo.
 func TestModes(t *testing.T) {
 	st := State{
 		Now:           at("2026-12-03 09:00"),
@@ -275,8 +275,8 @@ func TestModes(t *testing.T) {
 	}
 
 	st.Credits = []model.ResetCredit{credit("c1", model.Codex, at("2026-11-12 21:10"), at("2026-12-12 21:10"))}
-	if r := Analyze(st, Defaults(model.Codex, madrid)); r.Mode != Intensive {
-		t.Fatalf("a credit to chase must switch adaptive to intensive, got %s (%s)", r.Mode, r.ModeReason)
+	if r := Analyze(st, Defaults(model.Codex, madrid)); r.Mode != Balanced {
+		t.Fatalf("a credit without a weekly restart must keep adaptive balanced, got %s (%s)", r.Mode, r.ModeReason)
 	}
 }
 
