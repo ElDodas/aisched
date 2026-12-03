@@ -95,6 +95,9 @@ code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);p
 .cal .hd.today{background:var(--mark)} .cal .hd.today b{color:var(--mark-ink)}
 .cal .lab{font-size:12.5px;font-weight:600;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .cal .lab small{font-weight:400;color:var(--muted)}
+.month{min-width:540px}
+.month td small{display:block;color:var(--muted)}
+.month td div + div{margin-top:5px}
 .cell{position:relative;display:flex;flex-direction:column;gap:4px}
 .cell.past{opacity:.38}
 .cell.today{background:color-mix(in srgb,var(--mark) 45%,transparent)}
@@ -167,7 +170,13 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
     <em><span class="sw" style="background:repeating-linear-gradient(-45deg,var(--dead) 0 4px,transparent 4px 8px)"></span>día muerto: cuota agotada esperando al reinicio</em>
   </div>
 
-  <h2>Reinicios extraordinarios</h2>
+  <h2>Próximas 4 semanas</h2>
+<p class="note">Puntos planificados/disponibles y días muertos estimados con los canjes del plan.</p>
+<div class="tbl"><table class="month">
+<thead><tr><th>Cuenta</th><th>Semana 1</th><th>Semana 2</th><th>Semana 3</th><th>Semana 4</th></tr></thead>
+<tbody id="month"></tbody>
+</table></div>
+<h2>Reinicios extraordinarios</h2>
   <div class="tbl"><table>
     <thead><tr><th>Cuenta</th><th>Caduca de verdad</th><th>Canjear</th><th>Empezar a gastar como tarde</th><th>Valor</th><th>Estado</th></tr></thead>
     <tbody id="credits"></tbody>
@@ -275,6 +284,22 @@ function calendar() {
   $('bSin').setAttribute('aria-pressed', mode === 'sin');
 }
 
+function month() {
+  const block = (w, label = '') => '<div>' + (label ? '<small>' + esc(label) + '</small>' : '')
+    + '<b>' + esc(num(w.planned)) + '/' + esc(num(w.available)) + ' pts</b>'
+    + '<small>' + esc(w.dead_days) + ' días muertos</small></div>';
+  $('month').innerHTML = sortedAccounts().map(ap => {
+    const weeks = ap.report?.month?.weeks || [];
+    const name = esc(NAMES[ap.account.id] || ap.account.id);
+    const cells = Array.from({length: 4}, (_, i) => {
+      if (!weeks[i]) return '<td>—</td>';
+      const tail = i === 3 && weeks[4] ? block(weeks[4], 'Semana 5 · tramo final') : '';
+      return '<td>' + block(weeks[i]) + tail + '</td>';
+    });
+    return '<tr><th scope="row">' + name + '</th>' + cells.join('') + '</tr>';
+  }).join('');
+}
+
 function credits() {
   const rows = [];
   for (const ap of data.accounts.filter(a => a.report)) for (const c of ap.report.credits || []) {
@@ -297,8 +322,13 @@ function foot() {
     const p = ap.report.params;
     items.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: ${num(p.PointsPerWindow, 0)} puntos por ventana (estimado), ${p.WindowsPerDay} ventanas al día, no antes de las ${String(Math.floor(p.DayStart / 3.6e12)).padStart(2, '0')}:00.`);
   }
-  const anyCredit = data.accounts.find(a => a.report && (a.report.credits || []).length);
-  if (anyCredit) items.push('<b>Supuesto sin comprobar:</b> ' + esc(anyCredit.report.credits[0].assumption) + '. Se confirma con el primer canje real.');
+  for (const ap of data.accounts.filter(a => a.report)) {
+    const r = ap.report, verified = r.redeem_restarts_week_verified;
+    const effect = r.params.RedeemRestartsWeek ? 'canjear reinicia la semana' : 'canjear no reinicia la semana';
+    const assumption = verified ? effect + ' (verificado el ' + D(verified).toLocaleDateString('es-ES') + ')'
+      : r.credits?.[0]?.assumption;
+    if (assumption) items.push('<b>' + esc(NAMES[ap.account.id] || ap.account.id) + ':</b> ' + esc(assumption) + '.');
+  }
   $('foot').innerHTML = items.map(i => `<li>${i}</li>`).join('');
 }
 
@@ -306,7 +336,7 @@ function render() {
   if (!data) return;
   const order = sortedAccounts();
   $('cards').innerHTML = order.map((ap, i) => card(ap, i === 0 && order.length > 1)).join('');
-  calendar(); credits(); foot();
+  calendar(); month(); credits(); foot();
   const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
   $('fresh').innerHTML = mins > 6 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
 }

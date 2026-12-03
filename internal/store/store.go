@@ -303,3 +303,20 @@ func (s *Store) LatestInventory(ctx context.Context, accountID string) (model.Sa
 	sample.SetAccount(accountID)
 	return sample, e
 }
+
+// WithStableHistory serializa la actualización de datos derivados del histórico con
+// otros procesos que usan esta base. El lector solo es válido durante la llamada.
+func (s *Store) WithStableHistory(ctx context.Context, use func(history func(string) ([]model.Sample, error)) error) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	return use(func(accountID string) ([]model.Sample, error) {
+		return readHistory(ctx, conn, accountID, time.Time{})
+	})
+}

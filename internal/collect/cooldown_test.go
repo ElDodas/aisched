@@ -3,31 +3,31 @@ package collect
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
 
-// A 429 must stop every later request for that source and account until the cool-down
-// ends, across processes (it is persisted), and must honour Retry-After.
+// Un 429 bloquea las peticiones de la misma fuente y cuenta hasta el final de la
+// espera persistida y respeta Retry-After.
 func TestGetBacksOffAfter429(t *testing.T) {
 	SetCooldownDir(t.TempDir())
 	t.Cleanup(func() { SetCooldownDir("") })
 	calls := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := &http.Client{Transport: transport(func(*http.Request) (*http.Response, error) {
 		calls++
-		w.Header().Set("Retry-After", "300")
-		w.WriteHeader(http.StatusTooManyRequests)
-	}))
-	defer srv.Close()
+		resp := response(http.StatusTooManyRequests, "")
+		resp.Header.Set("Retry-After", "300")
+		return resp, nil
+	})}
+	const url = "https://example.invalid"
 	h := map[string]string{"Authorization": "Bearer synthetic-a"}
 
-	_, err := get(context.Background(), srv.Client(), time.Second, srv.URL, h, "claude-api", false)
+	_, err := get(context.Background(), client, time.Second, url, h, "claude-api", false)
 	if err == nil || !strings.Contains(err.Error(), "429") {
 		t.Fatalf("first call must report the 429: %v", err)
 	}
-	_, err = get(context.Background(), srv.Client(), time.Second, srv.URL, h, "claude-api", false)
+	_, err = get(context.Background(), client, time.Second, url, h, "claude-api", false)
 	if err == nil || calls != 1 {
 		t.Fatalf("second call must not reach the server during the cool-down: calls=%d err=%v", calls, err)
 	}
@@ -37,7 +37,7 @@ func TestGetBacksOffAfter429(t *testing.T) {
 	}
 	// Another account of the same provider is not blocked.
 	other := map[string]string{"Authorization": "Bearer synthetic-b"}
-	_, _ = get(context.Background(), srv.Client(), time.Second, srv.URL, other, "claude-api", false)
+	_, _ = get(context.Background(), client, time.Second, url, other, "claude-api", false)
 	if calls != 2 {
 		t.Fatalf("another account must back off independently: calls=%d", calls)
 	}

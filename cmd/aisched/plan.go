@@ -35,19 +35,20 @@ func planCommand(now func() time.Time, format *string) *cobra.Command {
 			if err := validMode(mode); err != nil {
 				return err
 			}
-			return runPlan(cmd.Context(), cmd.OutOrStdout(), c, now, *format, accountID, options{restarts, mode})
+			return runPlan(cmd.Context(), cmd.OutOrStdout(), c, now, *format, accountID, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
 		},
 	}
 	cmd.Flags().StringVar(&accountID, "account", "", "Planificar solo esta cuenta")
-	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear un reinicio arranca una semana nueva (sin verificar)")
+	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Fijar si canjear un reinicio arranca una semana nueva")
 	cmd.Flags().StringVar(&mode, "mode", plan.Adaptive, "Ritmo: adaptativo, intensivo o equilibrado")
 	return cmd
 }
 
 // options son los ajustes del motor elegidos por el usuario.
 type options struct {
-	restarts bool
-	mode     string
+	restarts         bool
+	restartsExplicit bool
+	mode             string
 }
 
 func validMode(m string) error {
@@ -99,6 +100,10 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 	if e != nil {
 		return nil, e
 	}
+	learned, e := learnRedemptions(ctx, db, c)
+	if e != nil {
+		return nil, e
+	}
 	plans := []accountPlan{}
 	for _, pr := range status.Providers {
 		ap := accountPlan{Account: pr.Account, Warnings: pr.Warnings, Fallback: pr.Fallback}
@@ -118,10 +123,24 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 			st := stateFor(now(), pr.Sample, pr.Inventory, history)
 			p := plan.Defaults(pr.Account.Provider, time.Local)
 			p.RedeemRestartsWeek = o.restarts
+			if evidence := learned[pr.Account.Provider]; !o.restartsExplicit && evidence.Restarted != nil {
+				p.RedeemRestartsWeek = *evidence.Restarted
+				p.RedeemRestartsWeekVerified = evidence.At
+			}
 			if o.mode != "" {
 				p.Mode = o.mode
 			}
 			r := plan.Analyze(st, p)
+			weeklyKnown := false
+			for _, w := range pr.Sample.Windows {
+				if w.Kind == model.Weekly && w.Scope == "all" {
+					weeklyKnown = true
+					break
+				}
+			}
+			if !weeklyKnown {
+				r.Month = nil
+			}
 			ap.Report = &r
 			ap.Rate = plan.RateOf(history, model.Session, "all")
 		}
@@ -299,7 +318,21 @@ func writePlan(out io.Writer, plans []accountPlan) {
 				fmt.Fprintf(out, "      canjear %s · sirve hasta %s (declara %s) · empezar a gastar como tarde %s\n",
 					day(c.RedeemAt), day(c.UsefulExpiry), day(c.DeclaredExpiry), day(c.LatestStart))
 			}
-			fmt.Fprintf(out, "    supuesto: %s\n", r.Credits[0].Assumption)
+		}
+		if !r.RedeemRestartsWeekVerified.IsZero() {
+			fmt.Fprintf(out, "  supuesto: %s\n", r.Params.RedeemAssumption())
+		} else if len(r.Credits) > 0 {
+			fmt.Fprintf(out, "  supuesto: %s\n", r.Credits[0].Assumption)
+		}
+		if r.Month == nil {
+			fmt.Fprintln(out, "  Mes: cuota semanal desconocida")
+		} else {
+			weeks := make([]string, 0, len(r.Month.Weeks))
+			for i, week := range r.Month.Weeks {
+				weeks = append(weeks, fmt.Sprintf("semana %d %s/%s pts, %d días muertos",
+					i+1, num(week.Planned), num(week.Available), week.DeadDays))
+			}
+			fmt.Fprintf(out, "  Mes: %s (estimado)\n", strings.Join(weeks, " · "))
 		}
 		franja := time.Time{}.Add(r.Params.DayStart).Format("15:04") + "–" + endHour(r.Params.DayEnd)
 		findes := "findes solo si hay cuota en juego"

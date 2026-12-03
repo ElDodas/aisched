@@ -91,11 +91,7 @@ func AnalyzeCredits(st State, p Params) []Credit {
 	}
 	sort.SliceStable(units, func(i, j int) bool { return units[i].c.ExpiresAt.Before(units[j].c.ExpiresAt) })
 
-	assumption := "conservador: canjear no reinicia el reloj semanal (sin verificar)"
-	if p.RedeemRestartsWeek {
-		assumption = "canjear arranca una semana nueva (sin verificar)"
-	}
-
+	assumption := p.RedeemAssumption()
 	t, used, reset, started, sess := st.Now, st.WeeklyUsed, st.WeeklyReset, st.WeeklyStarted, st.Session
 	var out []Credit
 	for _, u := range units {
@@ -115,6 +111,7 @@ func AnalyzeCredits(st State, p Params) []Credit {
 			after                  func()
 		}
 		var best *option
+		var bestStreak int
 		for week := 0; week < 12; week++ {
 			if !started {
 				first := Project(t, exp, sess, 100-used, p)
@@ -149,11 +146,30 @@ func AnalyzeCredits(st State, p Params) []Credit {
 				o = option{redeem: exp, useful: exp, value: redeemValue(exp, reset, used+Total(slots), p)}
 				o.after = func() { t, used, sess, reset = exp, 0, Session{}, r }
 			}
-			if o.after != nil && (best == nil || o.value > best.value+0.5) {
-				cp := o
-				best = &cp
+			if o.after != nil {
+				switch {
+				case o.value >= 90:
+					// Se elige la semana que deja menos días muertos en total en el mes, no la
+					// racha más larga: las semanas sin reinicios igualaban la racha de todas
+					// las opciones y el desempate por fecha metía los dos reinicios de Codex
+					// en la misma semana. A igualdad, la primera opción.
+					candidates := append(append([]Credit{}, out...), Credit{RedeemAt: o.redeem})
+					m := ProjectMonth(st, candidates, p)
+					dead := m.Totals.DeadDays*100 + m.MaxDeadDays
+					// Dos reinicios en la misma semana obligan a gastar 300 puntos en días y
+					// dejan las semanas siguientes sin ninguno: si hay otra semana válida, se
+					// reparte (un reinicio por semana).
+					if n := len(out); n > 0 && out[n-1].UsefulExpiry.Equal(o.useful) {
+						dead += 1_000_000
+					}
+					if best == nil || best.value < 90 || dead < bestStreak {
+						best, bestStreak = &o, dead
+					}
+				case best == nil || (best.value < 90 && o.value > best.value+0.5):
+					best = &o
+				}
 			}
-			if (best != nil && best.value >= 90) || !reset.Before(exp) {
+			if !reset.Before(exp) {
 				break
 			}
 			// Siguiente semana: la cuota se rellena sola en el reinicio natural.
@@ -271,11 +287,13 @@ type Report struct {
 	Credits []Credit `json:"credits"`
 	// Calendar y CalendarNoRedeem: el mismo horizonte canjeando y sin canjear, para que se
 	// vea lo que aporta cada reinicio en días muertos evitados.
-	Calendar         Timeline `json:"calendar"`
-	CalendarNoRedeem Timeline `json:"calendar_no_redeem"`
-	Today            Today    `json:"today"`
-	Advice           Advice   `json:"advice"`
-	Params           Params   `json:"params"`
+	Calendar                   Timeline  `json:"calendar"`
+	CalendarNoRedeem           Timeline  `json:"calendar_no_redeem"`
+	Month                      *Month    `json:"month"`
+	RedeemRestartsWeekVerified time.Time `json:"redeem_restarts_week_verified,omitzero"`
+	Today                      Today     `json:"today"`
+	Advice                     Advice    `json:"advice"`
+	Params                     Params    `json:"params"`
 	// Mode: modo efectivo tras resolver el adaptativo, y por qué.
 	Mode       string `json:"mode"`
 	ModeReason string `json:"mode_reason"`
@@ -293,6 +311,9 @@ func Analyze(st State, p Params) Report {
 	// semana sin agotar. Las dos vistas usan el mismo ritmo para que la comparación sea justa.
 	r.Calendar = ProjectTimeline(st, r.Credits, horizon, creditsPace(p))
 	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, creditsPace(p))
+	month := ProjectMonth(st, r.Credits, creditsPace(p))
+	r.Month = &month
+	r.RedeemRestartsWeekVerified = p.RedeemRestartsWeekVerified
 	r.Mode, r.ModeReason = resolveMode(st, r.Credits, p)
 	paced := p
 	if r.Mode == Balanced {

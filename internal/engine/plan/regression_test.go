@@ -129,3 +129,22 @@ func TestReviewCalendarRedeemsBeforeFull(t *testing.T) {
 			first.In(madrid), spent, 100-st.WeeklyUsed)
 	}
 }
+
+// Dos reinicios de Codex con caducidades distintas (12 y 26 de diciembre) no se canjean en
+// la misma semana si el segundo cabe en la siguiente: el usuario quiere el mes parejo.
+func TestTwoCreditsSpreadAcrossWeeks(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	st := State{Now: at("2026-12-03 09:00"), WeeklyStarted: true, WeeklyUsed: 10, WeeklyReset: at("2026-12-09 18:44"),
+		Credits: []model.ResetCredit{
+			credit("c1", model.Codex, at("2026-11-12 21:10"), at("2026-12-12 21:10")),
+			credit("c2", model.Codex, at("2026-11-26 05:53"), at("2026-12-26 05:53")),
+		}}
+	r := Analyze(st, p)
+	if len(r.Credits) != 2 {
+		t.Fatalf("credits = %d", len(r.Credits))
+	}
+	if r.Credits[0].UsefulExpiry.Equal(r.Credits[1].UsefulExpiry) {
+		t.Fatalf("both credits planned in the same week (useful %v): spread them",
+			r.Credits[0].UsefulExpiry.In(madrid))
+	}
+}

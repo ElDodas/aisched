@@ -39,13 +39,29 @@ type Params struct {
 	WeekDuration time.Duration
 	// RedeemRestartsWeek: si canjear un reinicio arranca una semana nueva. Sin verificar;
 	// el valor conservador es false. Ver RESEARCH.md §8.4.
-	RedeemRestartsWeek bool
+	RedeemRestartsWeek         bool
+	RedeemRestartsWeekVerified time.Time `json:"-"`
 	// Location: zona horaria para contar días.
 	Location *time.Location
 	// Mode: intensivo, equilibrado o adaptativo. Ver Analyze.
 	Mode string
 	// DailyCap: tope de puntos por día. Cero = sin tope (intensivo).
 	DailyCap float64
+}
+
+// RedeemAssumption describe el valor usado y la fecha de la evidencia, si existe.
+func (p Params) RedeemAssumption() string {
+	if !p.RedeemRestartsWeekVerified.IsZero() {
+		effect := "canjear no reinicia la semana"
+		if p.RedeemRestartsWeek {
+			effect = "canjear reinicia la semana"
+		}
+		return effect + " (verificado el " + p.RedeemRestartsWeekVerified.In(p.Location).Format("2006-01-02") + ")"
+	}
+	if p.RedeemRestartsWeek {
+		return "canjear arranca una semana nueva (sin verificar)"
+	}
+	return "conservador: canjear no reinicia el reloj semanal (sin verificar)"
 }
 
 const (

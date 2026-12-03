@@ -11,7 +11,7 @@ revisada.
 | 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
 | 1 — Monitorización | **hecha** | F1-1 a F1-13 hechas y verificadas contra las cuentas reales |
 | 2 — Motor de planificación | **hecha** | `aisched plan`, `notify` y modos; verificado contra las cuentas reales |
-| 3 — Calendario dinámico | **en curso** | web local con calendario de dos semanas, con y sin canjear. App de barra de menús (ADR-005) hecha. Falta disponibilidad por franjas |
+| 3 — Calendario dinámico | **en curso** | web local con calendario de dos semanas, con y sin canjear, y resumen móvil de 28 días. App de barra de menús (ADR-005) hecha. Falta disponibilidad por franjas |
 | 4 — Gestión de tareas | no iniciada | — |
 | 5 — Aprendizaje del consumo | no iniciada | — |
 | 6 — Integración con el orquestador | no iniciada | — |

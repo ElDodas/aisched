@@ -38,7 +38,7 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			h := newServer(c, now, refresh, options{restarts, mode})
+			h := newServer(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
 			fmt.Fprintf(cmd.OutOrStdout(), "aisched en http://%s\n", addr)
 			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
 			return srv.ListenAndServe()

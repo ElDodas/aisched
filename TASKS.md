@@ -448,6 +448,12 @@ nota final), la fase B no está limitada por la caducidad útil. El motor debe m
 parámetro explícito, `redeem_restarts_week`, con valor conservador `false` hasta que se observe
 un canje real, y mostrar en la salida qué supuesto está usando.
 
+**Estado (2026-12-03).** Implementado el aprendizaje por proveedor en el histórico de
+inventarios y ventanas semanales, con dos lecturas compatibles y exclusión de reinicios
+naturales. La verificación con un canje real de Codex sigue pendiente. Implementada
+también la proyección móvil de 28 días en CLI, JSON y web, y la selección por menor
+racha de días muertos entre opciones de al menos 90 puntos.
+
 ### F2-3 · Presupuesto y avisos · depende de F2-2 · hecha · Claude
 
 Comando `aisched budget`: presupuesto semanal restante por proveedor, ritmo actual, y

@@ -7,6 +7,16 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Aprendizaje del canje y vista de cuatro semanas — 2026-12-03
+
+- El plan aprende por proveedor si un canje observado reinicia el reloj semanal. Guarda
+  la evidencia fechada en `learned.json` junto a SQLite y muestra cuándo se verificó.
+  El valor explícito de `--redeem-restarts-week` tiene prioridad.
+- La CLI y la web resumen 28 días de capacidad estimada, puntos planificados y días
+  con la cuota agotada, agrupados por semanas locales.
+- Entre canjes de al menos 90 puntos de valor, se prefiere el que acorta la mayor
+  racha de días muertos. Si hay empate, se propone el canje más temprano.
+
 ### Revisión a fondo — 2026-12-03
 
 Tres revisiones en paralelo (motor; colectores y base; CLI, web, avisos y app). Cada fallo
