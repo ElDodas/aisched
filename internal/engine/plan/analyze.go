@@ -63,10 +63,10 @@ type Credit struct {
 	// UsefulExpiry: lo que llegue antes, la caducidad declarada o el reinicio natural de la
 	// semana en la que se canjea. Pasado el reinicio natural la cuota se rellena sola.
 	UsefulExpiry time.Time `json:"useful_expiry"`
-	RedeemAt     time.Time `json:"redeem_at"`
+	RedeemAt     time.Time `json:"redeem_at,omitzero"`
 	// LatestStart: último momento para empezar a gastar y llegar al 100 % antes de
 	// UsefulExpiry. Cero si ya pasó.
-	LatestStart   time.Time `json:"latest_start,omitempty"`
+	LatestStart   time.Time `json:"latest_start,omitzero"`
 	Value         float64   `json:"value"`
 	Status        string    `json:"status"`
 	ApplicableNow *bool     `json:"applicable_now"`
@@ -314,7 +314,33 @@ func Analyze(st State, p Params) Report {
 	r.Today = today(st, r, pace)
 	r.Advice = advise(st, r, pace)
 	r.Params = pace
+	r.fillEmpty()
 	return r
+}
+
+// fillEmpty cambia las listas nil por listas vacías: en JSON una lista nil sale como null,
+// y la web y el panel recorren esas listas sin comprobarlo.
+func (r *Report) fillEmpty() {
+	if r.Credits == nil {
+		r.Credits = []Credit{}
+	}
+	if r.Week.Slots == nil {
+		r.Week.Slots = []Slot{}
+	}
+	if r.Today.Slots == nil {
+		r.Today.Slots = []Slot{}
+	}
+	for _, tl := range []*Timeline{&r.Calendar, &r.CalendarNoRedeem} {
+		if tl.Slots == nil {
+			tl.Slots = []Slot{}
+		}
+		if tl.Redeems == nil {
+			tl.Redeems = []time.Time{}
+		}
+		if tl.Resets == nil {
+			tl.Resets = []time.Time{}
+		}
+	}
 }
 
 // resolveMode decide el modo efectivo. Adaptativo: intensivo si hay un reinicio salvable

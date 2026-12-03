@@ -219,7 +219,7 @@ function card(ap, lead = false) {
   const r = ap.report, adv = r.advice;
   const s = win(ap, 'session'), w = win(ap, 'weekly');
   const done = r.today.done != null ? ` · llevas ${num(r.today.done)} desde las ${hm(D(r.today.done_since))}` : '';
-  const dots = r.today.slots.map(sl => `<span class="dot ${sl.current ? 'half' : ''}"></span>`).join('');
+  const dots = (r.today.slots || []).map(sl => `<span class="dot ${sl.current ? 'half' : ''}"></span>`).join('');
   let meters = '';
   if (s) meters += `<div class="meter"><div class="mrow"><span>Ventana de 5 h</span><span><b>${num(s.used_percent)} %</b>${s.resets_at ? ' · reinicia ' + hm(D(s.resets_at)) : ' · sin iniciar'}</span></div><div class="bar"><i class="u" style="width:${s.used_percent}%"></i></div></div>`;
   if (w) {
@@ -254,11 +254,11 @@ function calendar() {
     let dead = 0;
     for (const d of days) {
       const past = d < new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const slots = tl.slots.filter(s => sameDay(D(s.start), d));
+      const slots = (tl.slots || []).filter(s => sameDay(D(s.start), d));
       const tags = [];
       (tl.redeems || []).filter(x => sameDay(D(x), d)).forEach(() => tags.push(['redeem', '◆ canjear']));
       (tl.resets || []).filter(x => sameDay(D(x), d)).forEach(x => tags.push(['rs', '↻ ' + hm(D(x))]));
-      if (mode === 'con') r.credits.filter(c => c.status !== 'no_salvable' && sameDay(D(c.useful_expiry), d))
+      if (mode === 'con') (r.credits || []).filter(c => c.status !== 'no_salvable' && sameDay(D(c.useful_expiry), d))
         .forEach(c => tags.push(['dl', '⚑ ' + hm(D(c.useful_expiry))]));
       const isDead = !past && !slots.length && !sameDay(d, now);
       if (isDead) dead++;
@@ -277,14 +277,14 @@ function calendar() {
 
 function credits() {
   const rows = [];
-  for (const ap of data.accounts.filter(a => a.report)) for (const c of ap.report.credits) {
+  for (const ap of data.accounts.filter(a => a.report)) for (const c of ap.report.credits || []) {
     const useful = D(c.useful_expiry), declared = D(c.declared_expiry);
     const differs = valid(useful) && valid(declared) && Math.abs(useful - declared) > 60000;
-    const [cls, label] = STATUS[c.status] || ['warn', c.status];
+    const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
     rows.push(`<tr><td><b>${esc(NAMES[ap.account.id] || ap.account.id)}</b><br><span style="color:var(--muted);font-size:12px">${esc(c.title)}</span></td>
       <td><b>${day(useful)}</b>${differs ? `<br><span class="strike">${day(declared)}</span>` : ''}</td>
-      <td>${c.status === 'no_salvable' ? '—' : day(D(c.redeem_at)) + ', al llegar al 100 %'}</td>
-      <td>${c.status === 'no_salvable' ? '—' : day(D(c.latest_start))}</td>
+      <td>${c.status === 'no_salvable' || !c.redeem_at ? '—' : day(D(c.redeem_at)) + ', al llegar al 100 %'}</td>
+      <td>${c.status === 'no_salvable' || !c.latest_start ? '—' : day(D(c.latest_start))}</td>
       <td>${num(c.value, 0)}</td><td><span class="st ${cls}">${label}</span></td></tr>`);
   }
   $('credits').innerHTML = rows.join('') || '<tr><td colspan="6" style="color:var(--muted)">Sin reinicios disponibles.</td></tr>';
@@ -297,7 +297,7 @@ function foot() {
     const p = ap.report.params;
     items.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: ${num(p.PointsPerWindow, 0)} puntos por ventana (estimado), ${p.WindowsPerDay} ventanas al día, no antes de las ${String(Math.floor(p.DayStart / 3.6e12)).padStart(2, '0')}:00.`);
   }
-  const anyCredit = data.accounts.find(a => a.report && a.report.credits.length);
+  const anyCredit = data.accounts.find(a => a.report && (a.report.credits || []).length);
   if (anyCredit) items.push('<b>Supuesto sin comprobar:</b> ' + esc(anyCredit.report.credits[0].assumption) + '. Se confirma con el primer canje real.');
   $('foot').innerHTML = items.map(i => `<li>${i}</li>`).join('');
 }
@@ -308,7 +308,7 @@ function render() {
   $('cards').innerHTML = order.map((ap, i) => card(ap, i === 0 && order.length > 1)).join('');
   calendar(); credits(); foot();
   const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
-  $('fresh').innerHTML = mins > 3 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
+  $('fresh').innerHTML = mins > 6 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
 }
 
 async function load() {
@@ -320,7 +320,10 @@ async function load() {
   } catch (e) {
     $('error').innerHTML = `<div class="err">No se pudo actualizar: ${esc(e.message)}. Se muestran los últimos datos.</div>`;
   }
-  render();
+  // Un fallo al pintar no debe dejar la página en blanco y sin explicación.
+  try { render(); } catch (e) {
+    $('error').innerHTML = `<div class="err">Error al mostrar los datos: ${esc(e.message)}</div>`;
+  }
 }
 
 function tick() {

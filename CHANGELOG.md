@@ -7,6 +7,31 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Revisión a fondo — 2026-12-03
+
+Tres revisiones en paralelo (motor; colectores y base; CLI, web, avisos y app). Cada fallo
+quedó demostrado con un test antes de corregirlo; están en los `regression_test.go`.
+
+- **Motor**: horas de reloj en los días de cambio de hora (la primera ventana salía a las
+  08:00 o a las 10:00); una ventana abierta anoche ya no gasta una de hoy; con la semana
+  al 100 % se puede canjear en el acto; «Canjea ahora» solo si el plan canjea ahora; el
+  modo equilibrado reparte entre los días que abren ventanas (dejaba 20 de 100 puntos sin
+  gastar y sin avisar); el calendario usa el mismo ritmo que los canjes (canjeaba con la
+  semana a medias).
+- **Colectores**: la API de Claude etiqueta la muestra con su cuenta (para cuentas que no
+  fueran la personal, la API no servía nunca); un tipo de límite nuevo ya no duplica una
+  ventana ni invalida la muestra; el invariante 4 empareja ventanas por reinicio al minuto
+  con un punto de tolerancia (los microsegundos de la API impedían aplicarlo).
+- **Configuración**: se admiten comentarios al final de línea.
+- **Avisos**: claves estables al minuto; cada uso de un reinicio con varios usos tiene su
+  clave; solo sale el recordatorio de plazo más corto y dice el tiempo real que queda;
+  margen de un minuto en el techo de un aviso por hora.
+- **Servidor**: un fallo también cuenta para el refresco (antes cada petición volvía a
+  consultar las API); sin plan bueno se reintenta cada 30 s.
+- **Web y panel**: listas vacías en vez de `null` en el JSON, fechas cero omitidas, la
+  página explica un error al pintar en vez de quedarse en blanco, aviso de datos viejos a
+  partir de 6 min, icono actualizado al llegar los datos.
+
 ### Fuentes en vivo bajo launchd — 2026-12-03
 
 - **«CLI version unavailable» en el panel**: la app arrancaba su propio `aisched serve`

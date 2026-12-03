@@ -151,13 +151,17 @@ func sortByPriority(plans []accountPlan) {
 		return best
 	}
 	sort.SliceStable(plans, func(i, j int) bool {
-		si, sj := 9, 9
-		if plans[i].Report != nil {
-			si = rank[plans[i].Report.Advice.Severity]
+		// Una gravedad desconocida va al final, no al principio (el valor cero es «urgente»).
+		sev := func(ap accountPlan) int {
+			if ap.Report == nil {
+				return 9
+			}
+			if v, ok := rank[ap.Report.Advice.Severity]; ok {
+				return v
+			}
+			return 9
 		}
-		if plans[j].Report != nil {
-			sj = rank[plans[j].Report.Advice.Severity]
-		}
+		si, sj := sev(plans[i]), sev(plans[j])
 		if si != sj {
 			return si < sj
 		}

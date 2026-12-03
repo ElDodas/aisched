@@ -77,7 +77,7 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 
 // decideNote elige el aviso más importante que no se haya mandado ya, respetando el techo.
 func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
-	if !log.Last.IsZero() && now.Sub(log.Last) < notifyGap {
+	if !log.Last.IsZero() && now.Sub(log.Last) < notifyGap-time.Minute {
 		return nil
 	}
 	var cands []note
@@ -94,15 +94,19 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 		// Capacidad perdiéndose: una vez por semana, en las últimas 12 h, si es relevante.
 		if r.Week.Started && r.Week.Lost >= 10 && r.Week.ResetsAt.Sub(now) <= 12*time.Hour && r.Week.ResetsAt.After(now) {
 			cands = append(cands, note{
-				// Redondeado: las fuentes dan 03:59:59 o 04:00:00 para el mismo reinicio.
-				Key:   fmt.Sprintf("lost/%s/%d", name, r.Week.ResetsAt.Round(10*time.Minute).Unix()),
+				// Al minuto, con margen: las fuentes dan 03:59:59 o 04:00:00 para el mismo
+				// reinicio, y redondear a 10 min fallaba cuando caía cerca de xx:x5.
+				Key:   fmt.Sprintf("lost/%s/%d", name, r.Week.ResetsAt.Add(30*time.Second).Truncate(time.Minute).Unix()),
 				Title: name + ": se pierden ~" + fmt.Sprintf("%.0f", r.Week.Lost) + " puntos",
 				Body:  fmt.Sprintf("La semana se reinicia a las %s. Aún caben ~%.0f puntos.", r.Week.ResetsAt.Round(time.Minute).Local().Format("15:04"), r.Week.Reachable),
 				Rank:  1,
 			})
 		}
 		for _, c := range r.Credits {
-			id := name + "/" + c.ID + "/" + c.DeclaredExpiry.UTC().Format("20060102")
+			// Con varios usos de un mismo reinicio (Claude: resets_left > 1) comparten ID y
+			// caducidad declarada; la fecha de canje planificada distingue cada uso.
+			id := name + "/" + c.ID + "/" + c.DeclaredExpiry.UTC().Format("20060102") +
+				"/" + c.RedeemAt.UTC().Format("200601021504")
 			if c.Status == plan.Unsalvable {
 				cands = append(cands, note{Key: "closed/" + id, Title: name + ": reinicio sin salvar",
 					Body: "Ya no da tiempo a aprovechar «" + c.Title + "». Deja de recordarse.", Rank: 5})
@@ -119,14 +123,19 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 				cands = append(cands, note{Key: "redeem/" + id, Title: name + ": canjea el reinicio",
 					Body: fmt.Sprintf("Toca canjearlo ya; sirve hasta el %s.", day(c.UsefulExpiry)), Rank: 0})
 			}
-			// Recordatorios fijos de red de seguridad.
-			for _, lead := range []time.Duration{8 * 24 * time.Hour, 4 * 24 * time.Hour, 24 * time.Hour} {
-				at := c.UsefulExpiry.Add(-lead)
-				if !now.Before(at) && now.Before(c.UsefulExpiry) {
+			// Recordatorios de red de seguridad. Solo el de plazo más corto que ya toque: si el
+			// reinicio aparece tarde, no se manda «en 8 días» cuando quedan dos. El título
+			// dice el tiempo que queda de verdad.
+			if left := c.UsefulExpiry.Sub(now); left > 0 {
+				for _, lead := range []time.Duration{24 * time.Hour, 4 * 24 * time.Hour, 8 * 24 * time.Hour} {
+					if left > lead {
+						continue
+					}
 					cands = append(cands, note{Key: fmt.Sprintf("remind%d/%s", int(lead.Hours()), id),
-						Title: name + ": reinicio en " + leadText(lead),
+						Title: name + ": reinicio en " + leadText(left),
 						Body:  fmt.Sprintf("«%s» sirve hasta el %s. Plan: canjear el %s.", c.Title, day(c.UsefulExpiry), day(c.RedeemAt)),
 						Rank:  3 + int(math.Min(1, lead.Hours()/100))})
+					break
 				}
 			}
 		}
@@ -142,8 +151,8 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 }
 
 func leadText(d time.Duration) string {
-	if d <= 24*time.Hour {
-		return "24 h"
+	if d <= 36*time.Hour {
+		return fmt.Sprintf("%d h", max(1, int(d.Round(time.Hour).Hours())))
 	}
 	return fmt.Sprintf("%d días", int(d.Hours()/24))
 }

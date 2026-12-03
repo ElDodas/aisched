@@ -57,10 +57,12 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 	for _, w := range s.Windows {
 		key := windowKey{s.AccountID, w.Kind, w.Scope}
 		if reset, real := w.ResetsAt(); real {
-			previous, known := m.anchored[anchoredWindow{key, reset.UTC()}]
+			previous, known := m.anchored[anchoredWindow{key, anchorOf(reset)}]
 			// Un cambio de plan explícito cambia el cupo sobre el que se calcula el porcentaje.
 			planChanged := previous.plan != "" && s.Plan != "" && previous.plan != s.Plan
-			if known && !planChanged && w.UsedPercent < previous.percent {
+			// Tolerancia de un punto: claude-hud redondea a entero y la API da décimas, así que
+			// 48 (hud) seguido de 47,7 (API) es la misma lectura, no una bajada.
+			if known && !planChanged && w.UsedPercent < previous.percent-decreaseTolerance {
 				reason := fmt.Sprintf("usage decreased in the same window (%s/%s: %g%% to %g%%; resets_at=%s)", w.Kind, w.Scope, previous.percent, w.UsedPercent, reset.Format(time.RFC3339Nano))
 				return old.Clone(), reason
 			}
@@ -89,7 +91,7 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 		delete(m.pending, pendingKey)
 		m.known[pendingKey] = w
 		if newReal {
-			key := anchoredWindow{pendingKey, newReset.UTC()}
+			key := anchoredWindow{pendingKey, anchorOf(newReset)}
 			plan := s.Plan
 			if plan == "" {
 				plan = m.anchored[key].plan
@@ -111,4 +113,15 @@ func (m *Monitor) View(accountID string, freshness time.Duration) (model.Sample,
 	s = s.Clone()
 	s.Stale = s.Stale || m.Now().Sub(s.CapturedAt) > freshness
 	return s, true
+}
+
+// decreaseTolerance: bajada máxima que se atribuye al redondeo de las fuentes.
+const decreaseTolerance = 1.0
+
+// anchorOf identifica la ventana por su reinicio al minuto. La API de Claude devuelve
+// resets_at con microsegundos que varían entre lecturas (03:39:59.985935, 03:40:00.189490)
+// y claude-hud lo redondea a 03:40:00: con el instante exacto como clave el invariante 4
+// nunca encontraba la lectura anterior.
+func anchorOf(t time.Time) time.Time {
+	return t.Add(30 * time.Second).Truncate(time.Minute).UTC()
 }

@@ -65,7 +65,7 @@ func Load() (Config, error) {
 				return c, fmt.Errorf("configuration expects key = value")
 			}
 			key := strings.TrimSpace(parts[0])
-			value := strings.TrimSpace(parts[1])
+			value := strings.TrimSpace(stripComment(parts[1]))
 			if account != nil {
 				if keys[key] {
 					return c, fmt.Errorf("duplicate account configuration key %q", key)
@@ -156,4 +156,25 @@ func (c *Config) set(key, value string) error {
 		return bad()
 	}
 	return nil
+}
+
+// stripComment quita un comentario al final de la línea (`valor # nota`), válido en TOML,
+// sin tocar un # que esté dentro de una cadena entre comillas.
+func stripComment(v string) string {
+	inString := false
+	for i := 0; i < len(v); i++ {
+		switch v[i] {
+		case '\\':
+			if inString {
+				i++
+			}
+		case '"':
+			inString = !inString
+		case '#':
+			if !inString {
+				return v[:i]
+			}
+		}
+	}
+	return v
 }

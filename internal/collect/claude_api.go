@@ -120,7 +120,9 @@ func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
 	}
 	s, e := ParseClaudeAPI(b, now)
 	s.Plan = a.OAuth.Plan
-	return s, e
+	// Sin esto, la muestra de una cuenta que no es la predeterminada salía como
+	// personal-claude y el resolvedor la descartaba: la API no servía para esas cuentas.
+	return bindAccount(s, e, c.AccountID)
 }
 
 func precise(p, v *float64) *float64 {
@@ -203,6 +205,11 @@ func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
 				case "weekly":
 					k = model.Weekly
 				default:
+					continue
+				}
+				// Un tipo nuevo no debe duplicar una ventana general que ya llegó por su
+				// nombre conocido: el duplicado invalidaba la muestra entera.
+				if hasWindow(s.Windows, k, "all") {
 					continue
 				}
 			}
@@ -304,4 +311,13 @@ func ParseClaudeAPI(b []byte, now time.Time) (model.Sample, error) {
 		return model.Sample{}, unavailable(s.Source, "missing usage data", "update aisched")
 	}
 	return finish(s)
+}
+
+func hasWindow(ws []model.Window, k model.WindowKind, scope string) bool {
+	for _, w := range ws {
+		if w.Kind == k && w.Scope == scope {
+			return true
+		}
+	}
+	return false
 }

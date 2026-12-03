@@ -176,6 +176,8 @@ final class PlanModel: ObservableObject {
     }
 
     var onConnectionRefused: (() -> Void)?
+    // onUpdate: al llegar datos nuevos, para que el icono no vaya un ciclo por detrás.
+    var onUpdate: (() -> Void)?
 
     func refresh() {
         guard !loading else { return }
@@ -198,6 +200,7 @@ final class PlanModel: ObservableObject {
                     if refused { self.onConnectionRefused?() }
                 }
                 self.tick = Date()
+                self.onUpdate?()
             }
         }.resume()
     }
@@ -482,6 +485,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         model.onConnectionRefused = { [weak self] in self?.startServerIfNeeded() }
+        model.onUpdate = { [weak self] in self?.setIcon() }
         popover.behavior = .transient
         popover.contentViewController = NSHostingController(
             rootView: PanelView(model: model,
@@ -606,6 +610,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        // Una navegación cancelada (otra recarga en curso) no es un fallo del servidor.
+        if (error as NSError).code == NSURLErrorCancelled { return }
         webView.loadHTMLString("""
         <body style="font:15px -apple-system;padding:40px;color:#444">
         <h2>El planificador no responde</h2><p>\(error.localizedDescription)</p>

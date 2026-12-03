@@ -75,6 +75,10 @@ type planServer struct {
 	refresh  time.Duration
 	cached   []byte
 	cachedAt time.Time
+	// tried y lastErr: el último intento, haya salido bien o no. Un fallo también cuenta
+	// para el refresco; si no, cada petición volvía a consultar las API (y a provocar 429).
+	tried   time.Time
+	lastErr error
 }
 
 func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) http.Handler {
@@ -98,10 +102,18 @@ func (s *planServer) handlePlan(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	if s.cached == nil || s.now().Sub(s.cachedAt) >= s.refresh {
+	// Sin ningún plan bueno todavía se reintenta antes: la primera carga no debe quedarse
+	// cinco minutos en error por un fallo pasajero.
+	every := s.refresh
+	if s.cached == nil {
+		every = min(every, 30*time.Second)
+	}
+	if s.tried.IsZero() || s.now().Sub(s.tried) >= every {
 		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 		defer cancel()
+		s.tried = s.now()
 		plans, err := s.build(ctx)
+		s.lastErr = err
 		if err != nil {
 			if s.cached == nil {
 				w.WriteHeader(http.StatusBadGateway)
@@ -117,6 +129,15 @@ func (s *planServer) handlePlan(w http.ResponseWriter, r *http.Request) {
 			}
 			s.cached, s.cachedAt = body, s.now()
 		}
+	}
+	if s.cached == nil {
+		w.WriteHeader(http.StatusBadGateway)
+		msg := "plan not available yet"
+		if s.lastErr != nil {
+			msg = s.lastErr.Error()
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		return
 	}
 	_, _ = w.Write(s.cached)
 }
