@@ -143,6 +143,8 @@ local files are read.
 
 The CLI and web summarize estimated planned and available points and days with exhausted
 quota over the next 28 days, grouped by local Monday–Sunday weeks.
+The web calendar switches between two and four Monday–Sunday weeks, with or without
+planned redemptions. It remembers the selected horizon.
 
 Modes: `intensivo` (fill windows as early as possible), `equilibrado` (spread the week) and
 `adaptativo`, the default. When redeeming restarts the weekly clock, adaptive mode prioritizes

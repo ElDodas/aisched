@@ -1,11 +1,66 @@
 package plan
 
 import (
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/eldodas/aisched/internal/model"
 )
+
+func TestAnalyzeMonthCalendarHorizons(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	// La segunda semana incluye el cambio de hora de marzo.
+	st := State{Now: at("2026-03-19 14:30").UTC()}
+	r := Analyze(st, p)
+	for _, tc := range []struct {
+		name string
+		tl   Timeline
+		want time.Time
+	}{
+		{"calendar", r.Calendar, at("2026-03-30 00:00")},
+		{"calendar_no_redeem", r.CalendarNoRedeem, at("2026-03-30 00:00")},
+		{"calendar_month", r.CalendarMonth, at("2026-04-13 00:00")},
+		{"calendar_month_no_redeem", r.CalendarMonthNoRedeem, at("2026-04-13 00:00")},
+	} {
+		if !tc.tl.To.Equal(tc.want) {
+			t.Errorf("%s ends at %v, want %v", tc.name, tc.tl.To, tc.want)
+		}
+		if tc.tl.Slots == nil || tc.tl.Redeems == nil || tc.tl.Resets == nil {
+			t.Errorf("%s has a nil list", tc.name)
+		}
+	}
+}
+
+func TestAnalyzeMonthCalendarIncludesLaterRedeems(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	st := State{Now: at("2026-12-03 09:00"), WeeklyStarted: true, WeeklyUsed: 10,
+		WeeklyReset: at("2026-12-09 18:44"),
+		Credits: []model.ResetCredit{
+			credit("c1", model.Codex, at("2026-11-12 21:10"), at("2026-12-12 21:10")),
+			credit("c2", model.Codex, at("2026-11-26 05:53"), at("2026-12-26 05:53")),
+			credit("c3", model.Codex, at("2026-12-01 09:00"), at("2026-12-27 21:10")),
+		},
+	}
+	r := Analyze(st, p)
+	var want []time.Time
+	var later bool
+	for _, c := range r.Credits {
+		if c.Status != Unsalvable && !c.RedeemAt.IsZero() && c.RedeemAt.Before(r.CalendarMonth.To) {
+			want = append(want, c.RedeemAt)
+			later = later || !c.RedeemAt.Before(r.Calendar.To)
+		}
+	}
+	if !later {
+		t.Fatalf("expected a planned redeem after the two-week horizon, got %+v", r.Credits)
+	}
+	if !slices.EqualFunc(r.CalendarMonth.Redeems, want, time.Time.Equal) {
+		t.Errorf("month redeems = %v, want %v", r.CalendarMonth.Redeems, want)
+	}
+	if len(r.CalendarMonthNoRedeem.Redeems) != 0 {
+		t.Errorf("month without redeems has %v", r.CalendarMonthNoRedeem.Redeems)
+	}
+}
 
 func TestProjectMonthLocalWeeksAndTotals(t *testing.T) {
 	p := Defaults(model.Codex, madrid).Stretch()

@@ -304,8 +304,11 @@ type Report struct {
 	Credits []Credit `json:"credits"`
 	// Calendar y CalendarNoRedeem: el mismo horizonte canjeando y sin canjear, para que se
 	// vea lo que aporta cada reinicio en días muertos evitados.
-	Calendar                   Timeline  `json:"calendar"`
-	CalendarNoRedeem           Timeline  `json:"calendar_no_redeem"`
+	Calendar         Timeline `json:"calendar"`
+	CalendarNoRedeem Timeline `json:"calendar_no_redeem"`
+	// CalendarMonth y CalendarMonthNoRedeem cubren cuatro semanas locales completas.
+	CalendarMonth              Timeline  `json:"calendar_month"`
+	CalendarMonthNoRedeem      Timeline  `json:"calendar_month_no_redeem"`
 	Month                      *Month    `json:"month"`
 	RedeemRestartsWeekVerified time.Time `json:"redeem_restarts_week_verified,omitzero"`
 	Today                      Today     `json:"today"`
@@ -321,11 +324,15 @@ func Analyze(st State, p Params) Report {
 	r := Report{Credits: rescueCredits(st, p), Params: p}
 	paceCredits(st, r.Credits, p)
 	horizon := CalendarEnd(st.Now, p)
+	monthHorizon := CalendarEndWeeks(st.Now, p, 4)
 	// Al mismo ritmo con el que se calcularon los canjes: si no, el calendario canjea con la
 	// semana sin agotar. Las dos vistas usan el mismo ritmo para que la comparación sea justa.
-	r.Calendar = ProjectTimeline(st, r.Credits, horizon, creditsPace(p))
-	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, creditsPace(p))
-	month := ProjectMonth(st, r.Credits, creditsPace(p))
+	calendarPace := creditsPace(p)
+	r.Calendar = ProjectTimeline(st, r.Credits, horizon, calendarPace)
+	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, calendarPace)
+	r.CalendarMonth = ProjectTimeline(st, r.Credits, monthHorizon, calendarPace)
+	r.CalendarMonthNoRedeem = ProjectTimeline(st, nil, monthHorizon, calendarPace)
+	month := ProjectMonth(st, r.Credits, calendarPace)
 	r.Month = &month
 	r.RedeemRestartsWeekVerified = p.RedeemRestartsWeekVerified
 	var current *creditWeek
@@ -392,7 +399,7 @@ func (r *Report) fillEmpty() {
 	if r.Today.Slots == nil {
 		r.Today.Slots = []Slot{}
 	}
-	for _, tl := range []*Timeline{&r.Calendar, &r.CalendarNoRedeem} {
+	for _, tl := range []*Timeline{&r.Calendar, &r.CalendarNoRedeem, &r.CalendarMonth, &r.CalendarMonthNoRedeem} {
 		if tl.Slots == nil {
 			tl.Slots = []Slot{}
 		}
@@ -453,12 +460,16 @@ func balancedCap(st State, p Params) float64 {
 	return math.Max(p.PointsPerWindow, remaining/days)
 }
 
-// CalendarEnd: final del domingo de la semana siguiente, en hora local. Dos semanas
-// completas de lunes a domingo, como en la maqueta.
+// CalendarEnd devuelve el fin exclusivo del calendario de dos semanas.
 func CalendarEnd(now time.Time, p Params) time.Time {
+	return CalendarEndWeeks(now, p, 2)
+}
+
+// CalendarEndWeeks devuelve la medianoche local del lunes tras n semanas de calendario.
+func CalendarEndWeeks(now time.Time, p Params, n int) time.Time {
 	l := now.In(p.Location)
 	monday := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, p.Location).AddDate(0, 0, -((int(l.Weekday()) + 6) % 7))
-	return monday.AddDate(0, 0, 14)
+	return monday.AddDate(0, 0, 7*n)
 }
 
 func todaySlots(st State, budget float64, p Params) []Slot {

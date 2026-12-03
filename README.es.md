@@ -85,6 +85,8 @@ El planificador respeta y reserva capacidad para la cadena Claude → Codex → 
 
 La CLI y la web resumen los puntos planificados y disponibles estimados y los días con
 la cuota agotada durante los próximos 28 días, agrupados por semanas locales de lunes a domingo.
+El calendario web alterna entre dos y cuatro semanas de lunes a domingo, con o sin
+canjes previstos, y recuerda el horizonte elegido.
 
 Modos: `intensivo` (llenar ventanas cuanto antes), `equilibrado` (repartir la semana) y
 `adaptativo`, el modo por defecto. Cuando canjear reinicia el reloj semanal, el modo

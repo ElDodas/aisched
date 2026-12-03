@@ -7,6 +7,14 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Calendario mensual — 2026-12-03
+
+- La web permite alternar entre dos y cuatro semanas de lunes a domingo y recuerda
+  la vista elegida. La vista mensual muestra una fila por semana y cuenta, con sus
+  puntos planificados y disponibles y sus días muertos estimados con los canjes del plan.
+- Ambas vistas distinguen los fines de semana y permiten simular el calendario con o
+  sin canjes.
+
 ### Reparto de ventanas con reinicios extraordinarios — 2026-12-03
 
 - Si el canje mantiene el reloj semanal, el objetivo de hoy y el calendario reparten el

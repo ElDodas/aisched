@@ -11,7 +11,7 @@
   --cliente:#7a5bc7; --cliente-soft:#e7e0f6;
   --ok:#2e8a57; --ok-soft:#d8efe1; --warn:#b97a10; --warn-soft:#f7ead0;
   --bad:#c23b3b; --bad-soft:#f6dada; --dead:#ecebe7;
-  --mark:#fff8c5; --mark-ink:#7a6200;
+  --mark:#fff8c5; --mark-ink:#7a6200; --weekend:#f3f5f8;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
@@ -20,7 +20,7 @@
     --cliente:#a68cf0; --cliente-soft:#2c2442;
     --ok:#5cc489; --ok-soft:#173326; --warn:#e3a944; --warn-soft:#3a2d12;
     --bad:#ef6b6b; --bad-soft:#3d1c1c; --dead:#232321;
-    --mark:#3a3413; --mark-ink:#f0d96a;
+    --mark:#3a3413; --mark-ink:#f0d96a; --weekend:#232529;
   }
 }
 :root[data-theme="dark"]{
@@ -29,7 +29,7 @@
   --cliente:#a68cf0; --cliente-soft:#2c2442;
   --ok:#5cc489; --ok-soft:#173326; --warn:#e3a944; --warn-soft:#3a2d12;
   --bad:#ef6b6b; --bad-soft:#3d1c1c; --dead:#232321;
-  --mark:#3a3413; --mark-ink:#f0d96a;
+  --mark:#3a3413; --mark-ink:#f0d96a; --weekend:#232529;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);
@@ -89,19 +89,27 @@ code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);p
 .gain b{color:var(--ink)}
 .calwrap{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow-x:auto}
 .cal{display:grid;grid-template-columns:120px repeat(14,minmax(62px,1fr));min-width:1000px}
+.cal.cal-week{grid-template-columns:repeat(7,minmax(76px,1fr));min-width:532px}
 .cal > div{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:7px 6px;min-height:70px}
+.cal-week > div:nth-child(7n){border-right:0}
 .cal .hd{min-height:0;text-align:center;font-size:12px;color:var(--muted);padding:8px 4px}
 .cal .hd b{display:block;font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
+.cal .weekend{background-color:var(--weekend)}
 .cal .hd.today{background:var(--mark)} .cal .hd.today b{color:var(--mark-ink)}
 .cal .lab{font-size:12.5px;font-weight:600;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .cal .lab small{font-weight:400;color:var(--muted)}
+.cal-account h3{margin:0;padding:10px 12px;color:var(--c);font-size:14px}
+.cal-account h3 small{color:var(--muted);font-weight:400;margin-left:8px}
+.cal-account + .cal-account{border-top:1px solid var(--line)}
+.week-summary{margin:0;padding:6px 12px;color:var(--muted);font-size:12px}
 .month{min-width:540px}
 .month td small{display:block;color:var(--muted)}
 .month td div + div{margin-top:5px}
 .cell{position:relative;display:flex;flex-direction:column;gap:4px}
 .cell.past{opacity:.38}
-.cell.today{background:color-mix(in srgb,var(--mark) 45%,transparent)}
-.cell.dead{background:repeating-linear-gradient(-45deg,var(--dead) 0 6px,transparent 6px 12px)}
+.cell.today{background-color:color-mix(in srgb,var(--mark) 45%,transparent)}
+.cell.weekend.today{background-color:color-mix(in srgb,var(--mark) 45%,var(--weekend))}
+.cell.dead{background-image:repeating-linear-gradient(-45deg,var(--dead) 0 6px,transparent 6px 12px)}
 .slot{height:15px;border-radius:5px;border:1.5px solid var(--c)}
 .slot.plan{background:var(--cs)}
 .slot.done{background:var(--c)}
@@ -159,9 +167,13 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
       <button id="bCon" aria-pressed="true">Canjeando reinicios</button>
       <button id="bSin" aria-pressed="false">Sin canjear</button>
     </div>
+    <div class="seg" role="group" aria-label="Vista del calendario">
+      <button id="bTwoWeeks" aria-pressed="true">2 semanas</button>
+      <button id="bMonth" aria-pressed="false">Mes</button>
+    </div>
     <span class="gain" id="gain"></span>
   </div>
-  <div class="calwrap"><div class="cal" id="cal"></div></div>
+  <div class="calwrap"><div id="cal"></div></div>
   <div class="callegend">
     <em><span class="sw" style="background:var(--dead)"></span>ventana planificada</em>
     <em><span class="tag redeem">◆ canjear</span>canjear reinicio</em>
@@ -193,7 +205,7 @@ const D = s => s ? new Date(s) : null;
 const valid = d => d && d.getFullYear() > 1;
 const hm = d => d.toLocaleTimeString('es-ES', {hour:'2-digit', minute:'2-digit'});
 const day = d => valid(d) ? WD[d.getDay()] + ' ' + d.getDate() + ' · ' + hm(d) : 'ya pasó';
-const num = (v, k=1) => (v ?? 0).toLocaleString('es-ES', {minimumFractionDigits:k, maximumFractionDigits:k});
+const num = (v, k=1) => Number(v ?? 0).toLocaleString('es-ES', {minimumFractionDigits:k, maximumFractionDigits:k});
 const sameDay = (a, b) => a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate();
 const NAMES = {'personal-codex':'Codex · personal', 'personal-claude':'Claude · personal', 'cliente-1':'Claude · cliente'};
 const POLICY = {maximize:'maximizar', mixed:'mixta'};
@@ -201,6 +213,13 @@ const rowClass = a => a.id === 'cliente-1' ? 'cliente' : a.provider;
 const STATUS = {salvable:['ok','salvable'], en_riesgo:['warn','en riesgo'], no_salvable:['warn','no salvable']};
 
 let data = null, mode = 'con';
+const calendarViewKey = 'aisched.calendarView';
+let calendarView = 'twoWeeks';
+try {
+  if (localStorage.getItem(calendarViewKey) === 'month') calendarView = 'month';
+} catch {
+  // La vista sigue disponible cuando el navegador bloquea el almacenamiento.
+}
 
 // Prioridad: primero lo que antes pierde cuota. Criterio: gravedad del aviso y, a igualdad,
 // cuánto falta para el momento en que ya no hay vuelta atrás.
@@ -222,7 +241,7 @@ const sortedAccounts = () => [...data.accounts].sort(byPriority);
 function win(ap, kind) { return (ap.windows || []).find(w => w.kind === kind && w.scope === 'all'); }
 
 function card(ap, lead = false) {
-  const a = ap.account, cls = rowClass(a) + (lead ? ' lead' : '');
+  const a = ap.account, cls = esc(rowClass(a)) + (lead ? ' lead' : '');
   const head = `<div class="who"><b>${esc(NAMES[a.id] || a.id)}</b><span class="pill">${esc(a.plan || '—')}</span><span class="pill">${esc(POLICY[a.policy] || a.policy)}</span>${lead ? '<span class="pill lead-tag">atiende esto primero</span>' : ''}</div>`;
   if (!ap.report) return `<section class="card ${cls}">${head}<p class="skip">${esc(ap.skipped)}</p></section>`;
   const r = ap.report, adv = r.advice;
@@ -230,12 +249,12 @@ function card(ap, lead = false) {
   const done = r.today.done != null ? ` · llevas ${num(r.today.done)} desde las ${hm(D(r.today.done_since))}` : '';
   const dots = (r.today.slots || []).map(sl => `<span class="dot ${sl.current ? 'half' : ''}"></span>`).join('');
   let meters = '';
-  if (s) meters += `<div class="meter"><div class="mrow"><span>Ventana de 5 h</span><span><b>${num(s.used_percent)} %</b>${s.resets_at ? ' · reinicia ' + hm(D(s.resets_at)) : ' · sin iniciar'}</span></div><div class="bar"><i class="u" style="width:${s.used_percent}%"></i></div></div>`;
+  if (s) meters += `<div class="meter"><div class="mrow"><span>Ventana de 5 h</span><span><b>${num(s.used_percent)} %</b>${s.resets_at ? ' · reinicia ' + hm(D(s.resets_at)) : ' · sin iniciar'}</span></div><div class="bar"><i class="u" style="width:${Number(s.used_percent)}%"></i></div></div>`;
   if (w) {
     const wk = r.week;
     const bar = wk.started
-      ? `<i class="u" style="width:${wk.used}%"></i><i class="r" style="width:${wk.reachable}%"></i><i class="l" style="width:${wk.lost}%"></i>`
-      : `<i class="u" style="width:${wk.used}%"></i><i class="r" style="width:${wk.remaining}%"></i>`;
+      ? `<i class="u" style="width:${Number(wk.used)}%"></i><i class="r" style="width:${Number(wk.reachable)}%"></i><i class="l" style="width:${Number(wk.lost)}%"></i>`
+      : `<i class="u" style="width:${Number(wk.used)}%"></i><i class="r" style="width:${Number(wk.remaining)}%"></i>`;
     const legend = wk.started
       ? `<span style="--sw:var(--acc)">usado ${num(wk.used)}</span><span style="--sw:var(--ok)">rescatable ${num(wk.reachable)}</span><span style="--sw:var(--bad)">perdido ${num(wk.lost)}</span>`
       : `<span style="--sw:var(--ok)">semana sin empezar: no se pierde nada</span>`;
@@ -249,39 +268,79 @@ function card(ap, lead = false) {
     ${meters}<div class="src">${src} · modo ${esc(r.mode)}: ${esc(r.mode_reason)}</div></section>`;
 }
 
-function calendar() {
-  const accounts = sortedAccounts().filter(ap => ap.report);
-  if (!accounts.length) { $('cal').innerHTML = ''; return; }
-  const now = new Date();
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
-  const days = [...Array(14)].map((_, i) => new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i));
-  let html = '<div class="hd"></div>' + days.map(d => `<div class="hd${sameDay(d, now) ? ' today' : ''}">${WD[d.getDay()]}<b>${d.getDate()}</b></div>`).join('');
-  const gains = [];
-  for (const ap of accounts) {
-    const r = ap.report, tl = mode === 'con' ? r.calendar : r.calendar_no_redeem, cls = rowClass(ap.account);
-    html += `<div class="lab row-${cls}"><span style="color:var(--c)">${esc(NAMES[ap.account.id] || ap.account.id)}</span><small>${esc(ap.account.plan || '')}</small></div>`;
-    let dead = 0;
-    for (const d of days) {
-      const past = d < new Date(now.getFullYear(), now.getMonth(), now.getDate());
-      const slots = (tl.slots || []).filter(s => sameDay(D(s.start), d));
-      const tags = [];
-      (tl.redeems || []).filter(x => sameDay(D(x), d)).forEach(() => tags.push(['redeem', '◆ canjear']));
-      (tl.resets || []).filter(x => sameDay(D(x), d)).forEach(x => tags.push(['rs', '↻ ' + hm(D(x))]));
-      if (mode === 'con') (r.credits || []).filter(c => c.status !== 'no_salvable' && sameDay(D(c.useful_expiry), d))
-        .forEach(c => tags.push(['dl', '⚑ ' + hm(D(c.useful_expiry))]));
-      const isDead = !past && !slots.length && !sameDay(d, now);
-      if (isDead) dead++;
-      html += `<div class="cell row-${cls}${past ? ' past' : ''}${sameDay(d, now) ? ' today' : ''}${isDead ? ' dead' : ''}">`
-        + slots.map(s => `<div class="slot ${s.current ? 'now' : 'plan'}" title="${hm(D(s.start))}–${hm(D(s.end))} · ${num(s.points)} pts"></div>`).join('')
-        + tags.map(([c, t]) => `<div class="tag ${c}">${esc(t)}</div>`).join('')
-        + (isDead ? '<div class="tag deadt">agotada</div>' : '') + '</div>';
-    }
-    gains.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: <b>${num(tl.points, 0)} pts</b>, ${dead} días muertos`);
+const weekendClass = d => d.getDay() === 0 || d.getDay() === 6 ? ' weekend' : '';
+
+function dayHeaders(days, today) {
+  return days.map(d => `<div class="hd${weekendClass(d)}${sameDay(d, today) ? ' today' : ''}">${WD[d.getDay()]}<b>${d.getDate()}</b></div>`).join('');
+}
+
+function calendarCells(days, today, tl, credits, cls) {
+  let html = '', dead = 0;
+  for (const d of days) {
+    const past = d < today, isToday = sameDay(d, today);
+    const slots = (tl.slots || []).filter(s => sameDay(D(s.start), d));
+    const tags = [];
+    (tl.redeems || []).filter(x => sameDay(D(x), d)).forEach(() => tags.push(['redeem', '◆ canjear']));
+    (tl.resets || []).filter(x => sameDay(D(x), d)).forEach(x => tags.push(['rs', '↻ ' + hm(D(x))]));
+    credits.filter(c => c.status !== 'no_salvable' && sameDay(D(c.useful_expiry), d))
+      .forEach(c => tags.push(['dl', '⚑ ' + hm(D(c.useful_expiry))]));
+    const isDead = !past && !slots.length && !isToday;
+    if (isDead) dead++;
+    html += `<div class="cell row-${cls}${weekendClass(d)}${past ? ' past' : ''}${isToday ? ' today' : ''}${isDead ? ' dead' : ''}">`
+      + slots.map(s => `<div class="slot ${s.current ? 'now' : 'plan'}" title="${hm(D(s.start))}–${hm(D(s.end))} · ${num(s.points)} pts"></div>`).join('')
+      + tags.map(([c, t]) => `<div class="tag ${c}">${esc(t)}</div>`).join('')
+      + (isDead ? '<div class="tag deadt">agotada</div>' : '') + '</div>';
   }
-  $('cal').innerHTML = html;
-  $('gain').innerHTML = 'Hasta el domingo 2 semanas vista — ' + gains.join(' · ');
+  return {html, dead};
+}
+
+function calendar() {
+  const isMonth = calendarView === 'month', withRedeems = mode === 'con';
   $('bCon').setAttribute('aria-pressed', mode === 'con');
   $('bSin').setAttribute('aria-pressed', mode === 'sin');
+  $('bTwoWeeks').setAttribute('aria-pressed', !isMonth);
+  $('bMonth').setAttribute('aria-pressed', isMonth);
+  if (!data) return;
+  const accounts = sortedAccounts().filter(ap => ap.report);
+  const cal = $('cal');
+  cal.classList.toggle('cal', !isMonth);
+  if (!accounts.length) { cal.innerHTML = ''; $('gain').innerHTML = ''; return; }
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const monday = today.getDate() - ((today.getDay() + 6) % 7);
+  const days = Array.from({length: isMonth ? 28 : 14}, (_, i) =>
+    new Date(today.getFullYear(), today.getMonth(), monday + i));
+  let html = isMonth ? '' : '<div class="hd"></div>' + dayHeaders(days, today);
+  const gains = [];
+  for (const ap of accounts) {
+    const r = ap.report, cls = esc(rowClass(ap.account));
+    const name = esc(NAMES[ap.account.id] || ap.account.id);
+    const plan = esc(ap.account.plan || '');
+    const credits = withRedeems ? r.credits || [] : [];
+    if (isMonth) {
+      const tl = withRedeems ? r.calendar_month : r.calendar_month_no_redeem;
+      html += `<section class="cal-account row-${cls}"><h3>${name}<small>${plan}</small></h3>`;
+      for (let i = 0; i < 4; i++) {
+        const weekDays = days.slice(i * 7, (i + 1) * 7);
+        const w = r.month?.weeks?.[i];
+        html += '<div class="cal cal-week">' + dayHeaders(weekDays, today)
+          + calendarCells(weekDays, today, tl, credits, cls).html + '</div>';
+        html += '<p class="week-summary">' + (w
+          ? `${num(w.planned)} / ${num(w.available)} pts planificados / disponibles · ${esc(w.dead_days)} días muertos`
+          : 'Resumen semanal no disponible') + '</p>';
+      }
+      html += '</section>';
+    } else {
+      const tl = withRedeems ? r.calendar : r.calendar_no_redeem;
+      const row = calendarCells(days, today, tl, credits, cls);
+      html += `<div class="lab row-${cls}"><span style="color:var(--c)">${name}</span><small>${plan}</small></div>` + row.html;
+      gains.push(`${name}: <b>${num(tl.points, 0)} pts</b>, ${row.dead} días muertos`);
+    }
+  }
+  cal.innerHTML = html;
+  $('gain').innerHTML = isMonth
+    ? 'Resúmenes semanales estimados con los canjes del plan'
+    : 'Hasta el domingo 2 semanas vista — ' + gains.join(' · ');
 }
 
 function month() {
@@ -320,7 +379,7 @@ function foot() {
     '"Caduca de verdad" = lo que llegue antes: la caducidad que dice el proveedor o el reinicio natural de la semana en la que se canjea.'];
   for (const ap of data.accounts.filter(a => a.report)) {
     const p = ap.report.params;
-    items.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: ${num(p.PointsPerWindow, 0)} puntos por ventana (estimado), ${p.WindowsPerDay} ventanas al día, no antes de las ${String(Math.floor(p.DayStart / 3.6e12)).padStart(2, '0')}:00.`);
+    items.push(`${esc(NAMES[ap.account.id] || ap.account.id)}: ${num(p.PointsPerWindow, 0)} puntos por ventana (estimado), ${esc(p.WindowsPerDay)} ventanas al día, no antes de las ${String(Math.floor(p.DayStart / 3.6e12)).padStart(2, '0')}:00.`);
   }
   for (const ap of data.accounts.filter(a => a.report)) {
     const r = ap.report, verified = r.redeem_restarts_week_verified;
@@ -363,6 +422,16 @@ function tick() {
 
 $('bCon').onclick = () => { mode = 'con'; calendar(); };
 $('bSin').onclick = () => { mode = 'sin'; calendar(); };
+function setCalendarView(view) {
+  calendarView = view;
+  try { localStorage.setItem(calendarViewKey, view); } catch {
+    // El cambio se mantiene en memoria durante esta visita.
+  }
+  calendar();
+}
+$('bTwoWeeks').onclick = () => setCalendarView('twoWeeks');
+$('bMonth').onclick = () => setCalendarView('month');
+calendar();
 tick(); setInterval(tick, 30000);
 load(); setInterval(load, 60000);
 </script>
