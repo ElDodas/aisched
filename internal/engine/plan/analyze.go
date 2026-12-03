@@ -90,6 +90,10 @@ func AnalyzeCredits(st State, p Params) []Credit {
 }
 
 func selectCredits(st State, p Params) []Credit {
+	return selectCreditsAtPace(st, p, p)
+}
+
+func selectCreditsAtPace(st State, normal, p Params) []Credit {
 	type unit struct{ c model.ResetCredit }
 	var units []unit
 	for _, c := range st.Credits {
@@ -162,7 +166,7 @@ func selectCredits(st State, p Params) []Credit {
 					// las opciones y el desempate por fecha metía los dos reinicios de Codex
 					// en la misma semana. A igualdad, la primera opción.
 					candidates := append(append([]Credit{}, out...), Credit{RedeemAt: o.redeem})
-					m := ProjectMonth(st, candidates, p)
+					m := projectMonth(st, candidates, normal, p)
 					dead := m.Totals.DeadDays*100 + m.MaxDeadDays
 					// Dos reinicios en la misma semana obligan a gastar 300 puntos en días y
 					// dejan las semanas siguientes sin ninguno: si hay otra semana válida, se
@@ -214,7 +218,7 @@ func creditsPace(p Params) Params { return p.Stretch() }
 // cuando salvarlos exige pasar del ritmo normal.
 func rescueCredits(st State, p Params) []Credit {
 	sp := creditsPace(p)
-	out := selectCredits(st, sp)
+	out := selectCreditsAtPace(st, p, sp)
 	if !p.Stretches() {
 		return out
 	}
@@ -314,7 +318,7 @@ type Report struct {
 	Today                      Today     `json:"today"`
 	Advice                     Advice    `json:"advice"`
 	Params                     Params    `json:"params"`
-	// Mode: modo efectivo tras resolver el adaptativo, y por qué.
+	// Mode: ritmo efectivo de la semana actual, y por qué.
 	Mode       string `json:"mode"`
 	ModeReason string `json:"mode_reason"`
 }
@@ -325,55 +329,60 @@ func Analyze(st State, p Params) Report {
 	paceCredits(st, r.Credits, p)
 	horizon := CalendarEnd(st.Now, p)
 	monthHorizon := CalendarEndWeeks(st.Now, p, 4)
-	// Al mismo ritmo con el que se calcularon los canjes: si no, el calendario canjea con la
-	// semana sin agotar. Las dos vistas usan el mismo ritmo para que la comparación sea justa.
-	calendarPace := creditsPace(p)
-	r.Calendar = ProjectTimeline(st, r.Credits, horizon, calendarPace)
-	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, calendarPace)
-	r.CalendarMonth = ProjectTimeline(st, r.Credits, monthHorizon, calendarPace)
-	r.CalendarMonthNoRedeem = ProjectTimeline(st, nil, monthHorizon, calendarPace)
-	month := ProjectMonth(st, r.Credits, calendarPace)
+	creditPace := creditsPace(p)
+	r.Calendar = projectTimeline(st, r.Credits, horizon, p, creditPace)
+	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, p)
+	r.CalendarMonth = projectTimeline(st, r.Credits, monthHorizon, p, creditPace)
+	r.CalendarMonthNoRedeem = ProjectTimeline(st, nil, monthHorizon, p)
+	month := projectMonth(st, r.Credits, p, creditPace)
 	r.Month = &month
 	r.RedeemRestartsWeekVerified = p.RedeemRestartsWeekVerified
-	var current *creditWeek
+
+	reset := st.WeeklyReset
+	if !st.WeeklyStarted {
+		reset = st.Now.Add(p.WeekDuration)
+		if len(r.CalendarNoRedeem.Resets) > 0 {
+			reset = r.CalendarNoRedeem.Resets[0]
+		}
+	}
+	slots, normal, pace := paceWeek(st, reset, p, 0)
+	r.Week = Week{Started: st.WeeklyStarted, Used: st.WeeklyUsed,
+		Remaining: math.Max(0, 100-st.WeeklyUsed)}
+	if st.WeeklyStarted {
+		r.Week.ResetsAt = reset
+		r.Week.Reachable = Total(slots)
+		r.Week.Lost = math.Max(0, r.Week.Remaining-r.Week.Reachable)
+		r.Week.StretchGain = math.Max(0, r.Week.Reachable-normal)
+		r.Week.Stretch = r.Week.StretchGain >= 0.5
+	} else {
+		r.Week.Reachable = r.Week.Remaining
+	}
+	r.Mode, r.ModeReason = Balanced, "se reparte el saldo hasta el reinicio natural"
+	r.Week.Slots = slots
 	for _, c := range r.Credits {
 		if c.week != nil && c.week.from.Equal(st.Now) {
-			current = c.week
+			slots = c.week.slots
+			r.Week.Slots = slots
+			if redeem := c.week.redeems[0]; !redeem.IsZero() {
+				i := sort.Search(len(slots), func(i int) bool { return !slots[i].Start.Before(redeem) })
+				r.Week.Slots = slots[:i]
+			}
+			if c.week.even {
+				r.ModeReason = "se reparten la cuota semanal y los reinicios hasta la caducidad útil"
+			} else {
+				r.Mode, r.ModeReason = Intensive, "la cuota y los reinicios no caben repartidos antes de la caducidad útil"
+				pace = creditPace
+			}
 			break
 		}
-	}
-	r.Mode, r.ModeReason = resolveMode(st, r.Credits, p, current)
-	paced := p
-	if r.Mode == Balanced {
-		paced.DailyCap = balancedCap(st, p)
-	}
-	r.Week = AnalyzeWeek(st, paced)
-	// Lo rescatable es lo que cabe al ritmo máximo, no al ritmo cómodo: el usuario prefiere
-	// meter una ventana más antes que perder puntos.
-	normal := AnalyzeWeek(st, p)
-	full := AnalyzeWeek(st, p.Stretch())
-	r.Week.Reachable, r.Week.Lost = full.Reachable, full.Lost
-	r.Week.StretchGain = math.Max(0, full.Reachable-normal.Reachable)
-	r.Week.Stretch = r.Week.StretchGain >= 0.5
-	pace := paced
-	if r.Week.Stretch {
-		// Hoy toca apretar: el plan del día usa el techo de ventanas, no el ritmo normal.
-		pace = p.Stretch()
-	}
-	slots := r.Week.Slots
-	if !st.WeeklyStarted || r.Week.Stretch {
-		slots = todaySlots(st, r.Week.Remaining, pace)
-	}
-	if current != nil {
-		slots = current.slots
-		r.Week.Slots = slots
-		if redeem := current.redeems[0]; !redeem.IsZero() {
-			i := sort.Search(len(slots), func(i int) bool { return !slots[i].Start.Before(redeem) })
+		if p.RedeemRestartsWeek && c.Status != Unsalvable && !c.RedeemAt.IsZero() && c.RedeemAt.Before(reset) {
+			r.Mode, r.ModeReason = Intensive, "hay un reinicio que aprovechar; conviene llegar al 100 % cuanto antes"
+			pace = creditPace
+			slots = r.Calendar.Slots
+			i := sort.Search(len(slots), func(i int) bool { return !slots[i].Start.Before(c.RedeemAt) })
 			r.Week.Slots = slots[:i]
+			break
 		}
-	} else if p.RedeemRestartsWeek && r.Mode == Intensive && len(r.Calendar.Redeems) > 0 {
-		pace = creditsPace(p)
-		slots = r.Calendar.Slots
 	}
 	r.Today = today(st, slots, p)
 	r.Advice = advise(st, r, p)
@@ -412,54 +421,6 @@ func (r *Report) fillEmpty() {
 	}
 }
 
-// resolveMode decide el modo efectivo y explica qué determina el ritmo.
-func resolveMode(st State, credits []Credit, p Params, current *creditWeek) (string, string) {
-	if current != nil {
-		if current.even {
-			return Balanced, "se reparten la cuota semanal y los reinicios hasta la caducidad útil"
-		}
-		return Intensive, "la cuota y los reinicios no caben repartidos antes de la caducidad útil"
-	}
-	switch p.Mode {
-	case Intensive:
-		return Intensive, "elegido: llenar ventanas cuanto antes"
-	case Balanced:
-		return Balanced, "elegido: repartir la semana hasta el reinicio"
-	}
-	for _, c := range credits {
-		if !p.RedeemRestartsWeek || c.Status == Unsalvable || c.RedeemAt.IsZero() {
-			continue
-		}
-		if c.LatestStart.IsZero() || c.LatestStart.Sub(st.Now) <= 7*24*time.Hour {
-			return Intensive, "adaptativo: hay un reinicio que aprovechar; conviene llegar al 100 % cuanto antes"
-		}
-	}
-	return Balanced, "adaptativo: sin reinicios próximos; se reparte la semana hasta el reinicio natural"
-}
-
-// balancedCap reparte lo que queda de semana entre los días que faltan para el reinicio.
-func balancedCap(st State, p Params) float64 {
-	remaining := math.Max(0, 100-st.WeeklyUsed)
-	end := st.Now.Add(p.WeekDuration)
-	if st.WeeklyStarted {
-		end = st.WeeklyReset
-	}
-	// Días que de verdad abren ventanas: dividir por días naturales con el fin de semana
-	// fuera dejaba cuota sin gastar.
-	days := 0.0
-	for d := st.Now; d.Before(end); d = p.clockOn(d, 0).AddDate(0, 0, 1) {
-		start := maxTime(d, p.clockOn(d, p.DayStart))
-		if p.dayAvailable(d.In(p.Location)) && start.Before(end) && p.opens(start) {
-			days++
-		}
-	}
-	if days < 1 {
-		days = 1
-	}
-	// Nunca por debajo de una ventana completa, para no planificar ventanas a medias.
-	return math.Max(p.PointsPerWindow, remaining/days)
-}
-
 // CalendarEnd devuelve el fin exclusivo del calendario de dos semanas.
 func CalendarEnd(now time.Time, p Params) time.Time {
 	return CalendarEndWeeks(now, p, 2)
@@ -470,14 +431,6 @@ func CalendarEndWeeks(now time.Time, p Params, n int) time.Time {
 	l := now.In(p.Location)
 	monday := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, p.Location).AddDate(0, 0, -((int(l.Weekday()) + 6) % 7))
 	return monday.AddDate(0, 0, 7*n)
-}
-
-func todaySlots(st State, budget float64, p Params) []Slot {
-	horizon := st.Now.Add(p.WeekDuration)
-	if st.WeeklyStarted {
-		horizon = st.WeeklyReset
-	}
-	return Project(st.Now, horizon, st.Session, budget, p)
 }
 
 func today(st State, slots []Slot, p Params) Today {
@@ -544,7 +497,7 @@ func advise(st State, r Report, p Params) Advice {
 		if next != nil && !next.RedeemAt.IsZero() {
 			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
 		}
-		if r.Week.Stretch && len(r.Today.Slots) > p.WindowsPerDay {
+		if r.Week.Stretch && (len(r.Today.Slots) > p.WindowsPerDay || !p.dayAvailable(st.Now.In(p.Location))) {
 			why = fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos. %s",
 				len(r.Today.Slots), r.Week.StretchGain, why)
 		}
@@ -552,6 +505,9 @@ func advise(st State, r Report, p Params) Advice {
 	}
 	if !st.WeeklyStarted {
 		return Advice{"info", "Semana sin empezar", "El reloj semanal no corre hasta el primer uso; no se está perdiendo nada."}
+	}
+	if len(r.Today.Slots) == 0 && r.Today.Target == 0 && st.WeeklyUsed < 100 {
+		return Advice{"ok", "No hay sesiones previstas hoy", "El plan reparte el saldo entre los días que quedan hasta el reinicio."}
 	}
 	return Advice{"ok", "Objetivo de hoy cumplido, para", "Gastar más hoy no adelanta nada: el límite de ventanas del día ya está cubierto."}
 }

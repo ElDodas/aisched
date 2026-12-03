@@ -134,8 +134,8 @@ local files are read.
 
 | Concept | Value | Note |
 |---|---|---|
-| Normal pace | 2 windows a day, 09:00–00:00, weekdays | The comfortable rhythm |
-| Ceiling | 3 windows a day, weekends included | Used only when it prevents losing quota or a reset |
+| Normal pace | Up to 2 windows a day, 09:00–00:00, weekdays | Each natural week without a redemption spreads its remaining quota until its next reset. Extra windows go on the last eligible days. |
+| Ceiling | 3 windows a day | For a week without a redemption, add a third weekday window where needed, then open weekend windows only if weekday capacity still falls short. |
 | Points per full window | 16 Codex, 13 Claude | Inherited seeds, not provider ratios. To be calibrated |
 | Useful expiry | min(declared expiry, natural reset) | A reset is worth nothing past the weekly reset that refills you anyway |
 | Pacing with a reset credit | Spread the weekly balance and planned credits over open days until the useful expiry | Add weekend windows or a third daily window when needed. If the spread cannot fit, use the ceiling and report the partial value at normal pace. |
@@ -146,9 +146,9 @@ quota over the next 28 days, grouped by local Monday–Sunday weeks.
 The web calendar switches between two and four Monday–Sunday weeks, with or without
 planned redemptions. It remembers the selected horizon.
 
-Modes: `intensivo` (fill windows as early as possible), `equilibrado` (spread the week) and
-`adaptativo`, the default. When redeeming restarts the weekly clock, adaptive mode prioritizes
-an early redemption. Otherwise, a week with planned redemptions uses the pacing above.
+The report shows the effective pace. Natural weeks without a redemption always spread
+work through the next reset, including today’s target. A planned redemption can bring
+work forward when it restarts the weekly clock.
 
 Everything the engine derives from an uncalibrated estimate is labelled as estimated in the
 output. That is deliberate: a planner that hides its assumptions cannot be corrected.

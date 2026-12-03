@@ -84,11 +84,10 @@ func TestProjectMonthLocalWeeksAndTotals(t *testing.T) {
 
 func TestProjectMonthDoesNotCountIdleWeekendsWithQuota(t *testing.T) {
 	p := Defaults(model.Codex, madrid)
-	p.WindowsPerDay = 1
-	st := State{Now: at("2026-12-05 00:00")}
+	st := State{Now: at("2026-12-03 04:00"), WeeklyStarted: true, WeeklyReset: at("2026-12-10 04:00")}
 	m := ProjectMonth(st, nil, p)
-	if m.Totals.DeadDays != 0 {
-		t.Fatalf("idle days with quota counted as exhausted: %+v", m)
+	if m.Weeks[0].DeadDays != 0 {
+		t.Fatalf("idle days with quota counted as exhausted: %+v", m.Weeks[0])
 	}
 }
 

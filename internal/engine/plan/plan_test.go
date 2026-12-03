@@ -249,8 +249,8 @@ func TestTimelineRedeemBeatsNoRedeem(t *testing.T) {
 	}
 }
 
-// Modos: sin reinicios próximos, el adaptativo reparte la semana y el objetivo de hoy baja;
-// con un reinicio que mantiene el reloj semanal, reparte también ese saldo.
+// La semana natural se reparte en cualquier modo, incluido el objetivo de hoy.
+// Con un reinicio que mantiene el reloj semanal se reparte también ese saldo.
 func TestModes(t *testing.T) {
 	st := State{
 		Now:           at("2026-12-03 09:00"),
@@ -263,8 +263,9 @@ func TestModes(t *testing.T) {
 	}
 	p.Mode = Intensive
 	intensive := Analyze(st, p)
-	if adaptive.Today.Target >= intensive.Today.Target {
-		t.Fatalf("balanced today %.1f must be below intensive %.1f", adaptive.Today.Target, intensive.Today.Target)
+	if intensive.Mode != Balanced || adaptive.Today.Target != intensive.Today.Target {
+		t.Fatalf("natural week must keep the same pacing in both modes: %.1f/%.1f (%s)",
+			adaptive.Today.Target, intensive.Today.Target, intensive.Mode)
 	}
 	if adaptive.Week.Reachable != intensive.Week.Reachable || adaptive.Week.Lost != intensive.Week.Lost {
 		t.Fatal("reachable and lost capacity must not depend on the mode")

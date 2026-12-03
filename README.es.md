@@ -76,8 +76,8 @@ El planificador respeta y reserva capacidad para la cadena Claude → Codex → 
 
 | Concepto | Valor | Nota |
 |---|---|---|
-| Ritmo normal | 2 ventanas al día, 09:00–00:00, de lunes a viernes | El ritmo cómodo |
-| Techo | 3 ventanas al día, findes incluidos | Solo cuando evita perder cuota o un reinicio |
+| Ritmo normal | Hasta 2 ventanas al día, 09:00–00:00, de lunes a viernes | Cada semana natural sin canjes reparte el saldo hasta el próximo reinicio. Las ventanas sobrantes van en los últimos días disponibles. |
+| Techo | 3 ventanas al día | En las semanas sin canjes, se añade una tercera ventana laborable donde haga falta y se abre en fin de semana solo si aún no cabe todo entre semana. |
 | Puntos por ventana completa | 16 Codex, 13 Claude | Semillas heredadas, no ratios del proveedor. Sin calibrar |
 | Caducidad útil | mín(caducidad declarada, reinicio natural) | Un reinicio no vale nada pasado el reinicio semanal que ya te rellena |
 | Ritmo con un reinicio extraordinario | Repartir el saldo semanal y los reinicios previstos entre los días con aperturas hasta la caducidad útil | Se añaden ventanas en fin de semana o una tercera ventana diaria si hacen falta. Si el reparto no cabe, se usa el techo y se indica el valor parcial a ritmo normal. |
@@ -88,10 +88,9 @@ la cuota agotada durante los próximos 28 días, agrupados por semanas locales d
 El calendario web alterna entre dos y cuatro semanas de lunes a domingo, con o sin
 canjes previstos, y recuerda el horizonte elegido.
 
-Modos: `intensivo` (llenar ventanas cuanto antes), `equilibrado` (repartir la semana) y
-`adaptativo`, el modo por defecto. Cuando canjear reinicia el reloj semanal, el modo
-adaptativo prioriza un canje temprano. En caso contrario, una semana con canjes previstos
-usa el reparto de la tabla.
+El informe muestra el ritmo efectivo. En las semanas naturales sin canjes, el plan
+reparte el trabajo hasta el próximo reinicio e incluye el objetivo de hoy en ese reparto.
+Un canje previsto puede adelantar el trabajo si reinicia el reloj semanal.
 
 Toda cifra derivada de una estimación sin calibrar sale etiquetada como estimada. Es
 deliberado: un planificador que esconde sus supuestos no se puede corregir.

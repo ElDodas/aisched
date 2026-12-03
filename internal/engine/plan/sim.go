@@ -43,7 +43,7 @@ type Params struct {
 	RedeemRestartsWeekVerified time.Time `json:"-"`
 	// Location: zona horaria para contar días.
 	Location *time.Location
-	// Mode: intensivo, equilibrado o adaptativo. Ver Analyze.
+	// Mode: modo solicitado por el cliente. Analyze indica el ritmo efectivo.
 	Mode string
 	// DailyCap: tope de puntos por día. Cero = sin tope (intensivo).
 	DailyCap float64

@@ -276,6 +276,7 @@ function dayHeaders(days, today) {
 
 function calendarCells(days, today, tl, credits, cls) {
   let html = '', dead = 0;
+  const deadDates = new Set(tl.dead_dates || []);
   for (const d of days) {
     const past = d < today, isToday = sameDay(d, today);
     const slots = (tl.slots || []).filter(s => sameDay(D(s.start), d));
@@ -284,7 +285,8 @@ function calendarCells(days, today, tl, credits, cls) {
     (tl.resets || []).filter(x => sameDay(D(x), d)).forEach(x => tags.push(['rs', '↻ ' + hm(D(x))]));
     credits.filter(c => c.status !== 'no_salvable' && sameDay(D(c.useful_expiry), d))
       .forEach(c => tags.push(['dl', '⚑ ' + hm(D(c.useful_expiry))]));
-    const isDead = !past && !slots.length && !isToday;
+    const date = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+    const isDead = !past && !isToday && deadDates.has(date);
     if (isDead) dead++;
     html += `<div class="cell row-${cls}${weekendClass(d)}${past ? ' past' : ''}${isToday ? ' today' : ''}${isDead ? ' dead' : ''}">`
       + slots.map(s => `<div class="slot ${s.current ? 'now' : 'plan'}" title="${hm(D(s.start))}–${hm(D(s.end))} · ${num(s.points)} pts"></div>`).join('')

@@ -7,14 +7,15 @@ import (
 )
 
 // Timeline es la proyección para el calendario: ventanas de trabajo, canjes y reinicios
-// naturales hasta un horizonte. Los días sin ventanas dentro del horizonte son días muertos:
-// la cuota está agotada y se espera al reinicio.
+// naturales hasta un horizonte. DeadDates recoge los días locales con el saldo
+// agotado durante toda su parte proyectada.
 type Timeline struct {
-	From    time.Time   `json:"from"`
-	To      time.Time   `json:"to"`
-	Slots   []Slot      `json:"slots"`
-	Redeems []time.Time `json:"redeems"`
-	Resets  []time.Time `json:"resets"`
+	From      time.Time   `json:"from"`
+	To        time.Time   `json:"to"`
+	Slots     []Slot      `json:"slots"`
+	Redeems   []time.Time `json:"redeems"`
+	Resets    []time.Time `json:"resets"`
+	DeadDates []string    `json:"dead_dates"`
 	// Points: puntos que se consumirían dentro del horizonte.
 	Points float64 `json:"points"`
 }
@@ -22,7 +23,11 @@ type Timeline struct {
 // ProjectTimeline proyecta el calendario hasta to, canjeando los reinicios en las fechas que
 // eligió AnalyzeCredits. Con credits vacío es el plan "sin canjear".
 func ProjectTimeline(st State, credits []Credit, to time.Time, p Params) Timeline {
-	tl := Timeline{From: st.Now, To: to}
+	return projectTimeline(st, credits, to, p, p)
+}
+
+func projectTimeline(st State, credits []Credit, to time.Time, p, creditPace Params) Timeline {
+	tl := Timeline{From: st.Now, To: to, DeadDates: []string{}}
 	var redeems []time.Time
 	weeks := map[time.Time]*creditWeek{}
 	for _, c := range credits {
@@ -37,23 +42,21 @@ func ProjectTimeline(st State, credits []Credit, to time.Time, p Params) Timelin
 	sort.Slice(redeems, func(i, j int) bool { return redeems[i].Before(redeems[j]) })
 
 	t, used, reset, started, sess := st.Now, st.WeeklyUsed, st.WeeklyReset, st.WeeklyStarted, st.Session
+	redeemed := false
 	for guard := 0; guard < 60 && t.Before(to); guard++ {
 		if !started {
-			first := Project(t, to, sess, math.Max(0, 100-used), p)
+			firstPace := p
+			if len(redeems) > 0 || len(weeks) > 0 {
+				firstPace = creditPace
+			}
+			first := Project(t, t.Add(p.WeekDuration), sess, math.Max(0, 100-used), firstPace)
 			if len(first) == 0 {
 				break
 			}
 			reset, started = first[0].Start.Add(p.WeekDuration), true
 		}
 		if week := weeks[reset.UTC()]; week != nil {
-			for _, s := range week.slots {
-				if !s.Start.Before(to) {
-					break
-				}
-				s.Points = math.Min(s.Points, p.PointsPerWindow*float64(to.Sub(s.Start))/float64(p.FillTime))
-				tl.Slots = append(tl.Slots, s)
-				tl.Points += s.Points
-			}
+			tl.addSlots(week.slots, p)
 			for _, r := range week.redeems {
 				if !r.IsZero() && !r.After(to) {
 					tl.Redeems = append(tl.Redeems, r)
@@ -66,19 +69,39 @@ func ProjectTimeline(st State, credits []Credit, to time.Time, p Params) Timelin
 			t, used, sess, reset = reset, 0, Session{}, reset.Add(p.WeekDuration)
 			continue
 		}
-		end := minTime(reset, to)
+		end := reset
 		// Si hay un canje previsto dentro de esta semana, la semana "termina" en el canje.
 		var redeem *time.Time
 		if len(redeems) > 0 && !redeems[0].Before(t) && redeems[0].Before(reset) {
 			r := redeems[0]
-			redeem, end = &r, minTime(r, to)
+			redeem, end = &r, r
 		}
-		slots := Project(t, end, sess, math.Max(0, 100-used), p)
-		tl.Slots = append(tl.Slots, slots...)
-		tl.Points += Total(slots)
+		if redeem != nil || redeemed {
+			tl.addSlots(Project(t, end, sess, math.Max(0, 100-used), creditPace), p)
+		} else {
+			week := State{Now: t, Session: sess, WeeklyUsed: used, WeeklyStarted: st.WeeklyStarted || !t.Equal(st.Now)}
+			// Si el reinicio cae en mitad del día, siguen contando las aperturas
+			// de la semana anterior que ya se planificaron ese día.
+			openedToday := 0
+			day := t.In(p.Location).Format("2006-01-02")
+			for i := len(tl.Slots) - 1; i >= 0; i-- {
+				s := tl.Slots[i]
+				opened := s.Start
+				if s.Current {
+					opened = st.Session.ResetsAt.Add(-p.WindowDuration)
+				}
+				if opened.In(p.Location).Format("2006-01-02") != day {
+					break
+				}
+				openedToday++
+			}
+			slots, _, _ := paceWeek(week, reset, p, openedToday)
+			tl.addSlots(slots, p)
+		}
 		if redeem != nil && !redeem.After(to) {
 			tl.Redeems = append(tl.Redeems, *redeem)
 			redeems = redeems[1:]
+			redeemed = true
 			t, used, sess = *redeem, 0, Session{OpenedToday: true}
 			if p.RedeemRestartsWeek {
 				reset = redeem.Add(p.WeekDuration)
@@ -91,6 +114,24 @@ func ProjectTimeline(st State, credits []Credit, to time.Time, p Params) Timelin
 		tl.Resets = append(tl.Resets, reset)
 		t, used, sess = reset, 0, Session{}
 		reset = reset.Add(p.WeekDuration)
+		redeemed = false
+	}
+	for d := range timelineDays(tl, st.WeeklyUsed, p) {
+		if d.dead {
+			tl.DeadDates = append(tl.DeadDates, d.from.Format("2006-01-02"))
+		}
 	}
 	return tl
+}
+
+// addSlots recorta la vista sin cambiar el reparto hasta el reinicio.
+func (tl *Timeline) addSlots(slots []Slot, p Params) {
+	for _, s := range slots {
+		if !s.Start.Before(tl.To) {
+			break
+		}
+		s.Points = math.Min(s.Points, p.PointsPerWindow*float64(tl.To.Sub(s.Start))/float64(p.FillTime))
+		tl.Slots = append(tl.Slots, s)
+		tl.Points += s.Points
+	}
 }

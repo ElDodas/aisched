@@ -7,6 +7,14 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Reparto de las semanas naturales — 2026-12-03
+
+- El calendario, el resumen mensual y el objetivo de hoy reparten el saldo de cada semana
+  sin canjes hasta su próximo reinicio. Las aperturas sobrantes van al final del tramo.
+- Para evitar perder cuota, se añade primero una tercera ventana en días laborables y
+  luego se abre en fin de semana si todavía hace falta. La web marca «agotada» solo
+  cuando el saldo proyectado permanece a cero durante todo el día proyectado.
+
 ### Calendario mensual — 2026-12-03
 
 - La web permite alternar entre dos y cuatro semanas de lunes a domingo y recuerda
