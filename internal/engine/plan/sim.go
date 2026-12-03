@@ -20,8 +20,12 @@ type Params struct {
 	// FillTime: tiempo de trabajo necesario para agotar una ventana completa. No es la
 	// duración de la ventana: es el tiempo efectivo.
 	FillTime time.Duration
-	// WindowsPerDay: ventanas que el usuario puede atender en un día.
+	// WindowsPerDay: ventanas que el usuario atiende en un día a ritmo normal.
 	WindowsPerDay int
+	// MaxWindowsPerDay: techo de ventanas en un día cuando está en juego perder cuota.
+	// El usuario lo declaró el 2026-12-03: "me da igual hacer tres sesiones al día si
+	// puedo; la cosa es no perder". Tres ventanas de 5 h son 15 horas de reloj.
+	MaxWindowsPerDay int
 	// DayStart: hora local antes de la cual no se planifica abrir una ventana nueva.
 	DayStart time.Duration
 	// WeekDuration: duración de la ventana semanal.
@@ -54,16 +58,30 @@ func Defaults(p model.Provider, loc *time.Location) Params {
 		pp = 13
 	}
 	return Params{
-		PointsPerWindow: pp,
-		WindowDuration:  5 * time.Hour,
-		FillTime:        5 * time.Hour,
-		WindowsPerDay:   2,
-		DayStart:        9 * time.Hour,
-		WeekDuration:    7 * 24 * time.Hour,
-		Location:        loc,
-		Mode:            Adaptive,
+		PointsPerWindow:  pp,
+		WindowDuration:   5 * time.Hour,
+		FillTime:         5 * time.Hour,
+		WindowsPerDay:    2,
+		MaxWindowsPerDay: 3,
+		DayStart:         9 * time.Hour,
+		WeekDuration:     7 * 24 * time.Hour,
+		Location:         loc,
+		Mode:             Adaptive,
 	}
 }
+
+// Stretch devuelve los mismos parámetros al ritmo máximo que el usuario acepta: se usa
+// para calcular qué se puede rescatar todavía, no para proponerlo como rutina.
+func (p Params) Stretch() Params {
+	if p.MaxWindowsPerDay > p.WindowsPerDay {
+		p.WindowsPerDay = p.MaxWindowsPerDay
+	}
+	p.DailyCap = 0
+	return p
+}
+
+// Stretches indica si el techo deja margen sobre el ritmo normal.
+func (p Params) Stretches() bool { return p.MaxWindowsPerDay > p.WindowsPerDay || p.DailyCap > 0 }
 
 // Slot es una ventana de trabajo proyectada.
 type Slot struct {

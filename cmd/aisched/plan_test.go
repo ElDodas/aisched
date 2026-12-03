@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 )
 
@@ -52,5 +53,32 @@ func TestDoneToday(t *testing.T) {
 	// Una sola lectura de hoy: desconocido, no cero.
 	if p, _ := doneToday(now, 6, codexReset, "codex-api", h3[2:]); p != nil {
 		t.Fatalf("single reading must be unknown, got %v", *p)
+	}
+}
+
+// El orden de atención manda en toda la interfaz: primero quien antes pierde cuota.
+func TestSortByPriorityPutsUrgentFirst(t *testing.T) {
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.Local)
+	calm := accountPlan{Account: model.Account{ID: "personal-codex"}, Report: &plan.Report{
+		Advice: plan.Advice{Severity: "accion"},
+		Week:   plan.Week{Started: true, ResetsAt: now.Add(6 * 24 * time.Hour)}}}
+	urgent := accountPlan{Account: model.Account{ID: "personal-claude"}, Report: &plan.Report{
+		Advice: plan.Advice{Severity: "urgente"},
+		Week:   plan.Week{Started: true, ResetsAt: now.Add(4 * time.Hour)}}}
+	plans := []accountPlan{calm, urgent}
+	sortByPriority(plans)
+	if plans[0].Account.ID != "personal-claude" {
+		t.Fatalf("the account about to lose quota goes first, got %q", plans[0].Account.ID)
+	}
+
+	// A igualdad de gravedad decide la fecha: antes el que vence primero.
+	soon := calm
+	soon.Account.ID = "soon"
+	soon.Report = &plan.Report{Advice: plan.Advice{Severity: "accion"},
+		Week: plan.Week{Started: true, ResetsAt: now.Add(12 * time.Hour)}}
+	tie := []accountPlan{calm, soon}
+	sortByPriority(tie)
+	if tie[0].Account.ID != "soon" {
+		t.Fatalf("with equal severity the nearest deadline goes first, got %q", tie[0].Account.ID)
 	}
 }

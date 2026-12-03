@@ -7,6 +7,17 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Ritmo y prioridad — 2026-12-03
+
+- **Más de dos ventanas al día cuando está en juego perder cuota.** `MaxWindowsPerDay` (3)
+  es el techo; `WindowsPerDay` (2) sigue siendo el ritmo normal. Lo rescatable y lo perdido
+  se calculan al techo, el plan del día sube al techo solo si así se salvan puntos, y el
+  aviso dice cuántas sesiones hacen falta hoy. Un reinicio que no se salva a ritmo normal
+  se reevalúa al techo antes de darlo por perdido.
+- **Orden por urgencia en toda la interfaz**: primero la cuenta que antes pierde cuota
+  (gravedad del aviso y, a igualdad, lo que antes vence). La primera tarjeta va resaltada,
+  en el panel y en la web.
+
 ### App de escritorio — 2026-12-02
 
 - El panel de la barra de menús pasa a SwiftUI: instrucción completa de cada cuenta con su

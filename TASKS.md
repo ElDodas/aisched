@@ -391,6 +391,9 @@ Decisiones tomadas al implementar, no previstas en la especificación:
   compara las semanas posibles antes de la caducidad y elige la de más valor.
 - **`DayStart` = 09:00**: no se planifica abrir ventanas antes de esa hora. Supuesto hasta
   tener las franjas del usuario.
+- **Dos ventanas al día de ritmo normal, tres de techo** (2026-12-03, petición del usuario:
+  perder cuota es lo peor que puede pasar). El techo solo se usa cuando evita perder puntos,
+  y entonces el aviso lo dice.
 - **`FillTime` = 5 h**: agotar una ventana cuesta la ventana entera de trabajo. Es lo que
   describe el usuario; `quota-burn-for-t3` usa 60 minutos. Calibrable.
 - **Lo hecho hoy se mide desde la primera lectura guardada hoy** y la salida dice desde qué

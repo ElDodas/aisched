@@ -152,8 +152,27 @@ final class PlanModel: ObservableObject {
     @Published var tick = Date()
 
     var topSeverity: String? {
-        accounts.compactMap { $0.report?.advice?.severity }
-            .min { (Severity.order[$0] ?? 9) < (Severity.order[$1] ?? 9) }
+        sorted.first?.report?.advice?.severity
+    }
+
+    // Orden de atención: gravedad del aviso y, a igualdad, lo que antes vence.
+    var sorted: [AccountPlan] {
+        accounts.sorted { a, b in
+            let sa = Severity.order[a.report?.advice?.severity ?? ""] ?? 9
+            let sb = Severity.order[b.report?.advice?.severity ?? ""] ?? 9
+            if sa != sb { return sa < sb }
+            return Self.deadline(a) < Self.deadline(b)
+        }
+    }
+
+    private static func deadline(_ ap: AccountPlan) -> Date {
+        var times: [Date] = []
+        if let w = ap.report?.week, w.started, let r = w.resetsAt {
+            if w.lost >= 1 { times.append(r) }
+            times.append(r)
+        }
+        times.append(contentsOf: (ap.report?.credits ?? []).compactMap { $0.latestStart })
+        return times.min() ?? .distantFuture
     }
 
     var onConnectionRefused: (() -> Void)?
@@ -200,8 +219,9 @@ struct PanelView: View {
             } else {
                 ScrollView {
                     VStack(spacing: 10) {
-                        ForEach(model.accounts) { ap in
-                            AccountCard(plan: ap, now: model.tick)
+                        ForEach(Array(model.sorted.enumerated()), id: \.element.id) { i, ap in
+                            AccountCard(plan: ap, now: model.tick,
+                                        lead: i == 0 && model.sorted.count > 1)
                         }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 12)
@@ -268,6 +288,8 @@ struct PanelView: View {
 struct AccountCard: View {
     let plan: AccountPlan
     let now: Date
+    // lead: la cuenta que hay que atender primero, resaltada.
+    var lead: Bool = false
 
     private var week: Week? { plan.report?.week }
     private var advice: Advice? { plan.report?.advice }
@@ -281,16 +303,24 @@ struct AccountCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(13)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55),
+        .background(Color(nsColor: .controlBackgroundColor).opacity(lead ? 0.8 : 0.5),
                     in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(Color.secondary.opacity(0.16), lineWidth: 1))
+            .strokeBorder(lead ? Severity.color(advice?.severity).opacity(0.75)
+                               : Color.secondary.opacity(0.16),
+                          lineWidth: lead ? 1.5 : 1))
     }
 
     private var header: some View {
         HStack(spacing: 6) {
             Circle().fill(Severity.color(advice?.severity)).frame(width: 7, height: 7)
             Text(title).font(.system(size: 13, weight: .semibold))
+            if lead {
+                Text("primero").font(.system(size: 10, weight: .semibold))
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Severity.color(advice?.severity).opacity(0.2), in: Capsule())
+                    .foregroundStyle(Severity.color(advice?.severity))
+            }
             Spacer(minLength: 6)
             if let w = week, w.started, let r = w.resetsAt {
                 Text("semana \(Fmt.within(r, from: now))")
@@ -326,6 +356,9 @@ struct AccountCard: View {
             }
             if extraCredits > 0 {
                 line("ellipsis.circle", extraCredits == 1 ? "Otro reinicio después" : "\(extraCredits) reinicios más después")
+            }
+            if let m = plan.report?.mode {
+                line("speedometer", "Ritmo \(m)")
             }
             ForEach(Array(friendlyWarnings.enumerated()), id: \.offset) { _, w in
                 line("info.circle", w, color: Color(nsColor: .systemOrange))

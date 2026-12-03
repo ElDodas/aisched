@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -126,7 +127,42 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 		}
 		plans = append(plans, ap)
 	}
+	sortByPriority(plans)
 	return plans, nil
+}
+
+// sortByPriority deja primero la cuenta que antes pierde cuota: por gravedad del aviso y,
+// a igualdad, por lo que antes vence. Es el orden que usan la web, el panel y los avisos.
+func sortByPriority(plans []accountPlan) {
+	rank := map[string]int{"urgente": 0, "accion": 1, "espera": 2, "info": 3, "ok": 4}
+	deadline := func(ap accountPlan) time.Time {
+		if ap.Report == nil {
+			return time.Time{}.AddDate(9999, 0, 0)
+		}
+		best := time.Time{}.AddDate(9999, 0, 0)
+		if w := ap.Report.Week; w.Started && !w.ResetsAt.IsZero() && w.ResetsAt.Before(best) {
+			best = w.ResetsAt
+		}
+		for _, c := range ap.Report.Credits {
+			if !c.LatestStart.IsZero() && c.LatestStart.Before(best) {
+				best = c.LatestStart
+			}
+		}
+		return best
+	}
+	sort.SliceStable(plans, func(i, j int) bool {
+		si, sj := 9, 9
+		if plans[i].Report != nil {
+			si = rank[plans[i].Report.Advice.Severity]
+		}
+		if plans[j].Report != nil {
+			sj = rank[plans[j].Report.Advice.Severity]
+		}
+		if si != sj {
+			return si < sj
+		}
+		return deadline(plans[i]).Before(deadline(plans[j]))
+	})
 }
 
 // stateFor traduce la muestra resuelta al estado que necesita el motor.
@@ -261,7 +297,8 @@ func writePlan(out io.Writer, plans []accountPlan) {
 			}
 			fmt.Fprintf(out, "    supuesto: %s\n", r.Credits[0].Assumption)
 		}
-		fmt.Fprintf(out, "  Semillas: %s pts por ventana (estimado) · %d ventanas al día desde las %s\n",
-			num(r.Params.PointsPerWindow), r.Params.WindowsPerDay, time.Time{}.Add(r.Params.DayStart).Format("15:04"))
+		fmt.Fprintf(out, "  Semillas: %s pts por ventana (estimado) · %d ventanas al día desde las %s, hasta %d si hay cuota en juego\n",
+			num(r.Params.PointsPerWindow), r.Params.WindowsPerDay,
+			time.Time{}.Add(r.Params.DayStart).Format("15:04"), r.Params.MaxWindowsPerDay)
 	}
 }

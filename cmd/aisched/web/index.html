@@ -46,6 +46,8 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;
   border-top:4px solid var(--acc)}
+.card.lead{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 6px 22px -14px var(--acc)}
+.pill.lead-tag{background:var(--acc);color:#fff}
 .card.codex{--acc:var(--codex);--acc-soft:var(--codex-soft)}
 .card.claude{--acc:var(--claude);--acc-soft:var(--claude-soft)}
 .card.cliente{--acc:var(--cliente);--acc-soft:var(--cliente-soft)}
@@ -191,11 +193,28 @@ const STATUS = {salvable:['ok','salvable'], en_riesgo:['warn','en riesgo'], no_s
 
 let data = null, mode = 'con';
 
+// Prioridad: primero lo que antes pierde cuota. Criterio: gravedad del aviso y, a igualdad,
+// cuánto falta para el momento en que ya no hay vuelta atrás.
+const SEV = {urgente:0, accion:1, espera:2, info:3, ok:4};
+function deadlineOf(ap) {
+  const r = ap.report; if (!r) return Infinity;
+  const times = [];
+  if (r.week && r.week.started && r.week.lost >= 1 && r.week.resets_at) times.push(D(r.week.resets_at));
+  for (const c of r.credits || []) if (c.latest_start) times.push(D(c.latest_start));
+  if (r.week && r.week.started && r.week.resets_at) times.push(D(r.week.resets_at));
+  return times.length ? Math.min(...times) : Infinity;
+}
+function byPriority(a, b) {
+  const sa = SEV[a.report?.advice?.severity] ?? 9, sb = SEV[b.report?.advice?.severity] ?? 9;
+  return sa - sb || deadlineOf(a) - deadlineOf(b);
+}
+const sortedAccounts = () => [...data.accounts].sort(byPriority);
+
 function win(ap, kind) { return (ap.windows || []).find(w => w.kind === kind && w.scope === 'all'); }
 
-function card(ap) {
-  const a = ap.account, cls = rowClass(a);
-  const head = `<div class="who"><b>${esc(NAMES[a.id] || a.id)}</b><span class="pill">${esc(a.plan || '—')}</span><span class="pill">${esc(POLICY[a.policy] || a.policy)}</span></div>`;
+function card(ap, lead = false) {
+  const a = ap.account, cls = rowClass(a) + (lead ? ' lead' : '');
+  const head = `<div class="who"><b>${esc(NAMES[a.id] || a.id)}</b><span class="pill">${esc(a.plan || '—')}</span><span class="pill">${esc(POLICY[a.policy] || a.policy)}</span>${lead ? '<span class="pill lead-tag">atiende esto primero</span>' : ''}</div>`;
   if (!ap.report) return `<section class="card ${cls}">${head}<p class="skip">${esc(ap.skipped)}</p></section>`;
   const r = ap.report, adv = r.advice;
   const s = win(ap, 'session'), w = win(ap, 'weekly');
@@ -222,7 +241,7 @@ function card(ap) {
 }
 
 function calendar() {
-  const accounts = data.accounts.filter(ap => ap.report);
+  const accounts = sortedAccounts().filter(ap => ap.report);
   if (!accounts.length) { $('cal').innerHTML = ''; return; }
   const now = new Date();
   const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
@@ -285,7 +304,8 @@ function foot() {
 
 function render() {
   if (!data) return;
-  $('cards').innerHTML = data.accounts.map(card).join('');
+  const order = sortedAccounts();
+  $('cards').innerHTML = order.map((ap, i) => card(ap, i === 0 && order.length > 1)).join('');
   calendar(); credits(); foot();
   const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
   $('fresh').innerHTML = mins > 3 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;

@@ -34,6 +34,10 @@ type Week struct {
 	Lost      float64   `json:"lost"`
 	ResetsAt  time.Time `json:"resets_at,omitempty"`
 	Slots     []Slot    `json:"slots"`
+	// Stretch: rescatar lo que queda exige pasar del ritmo normal de ventanas al día.
+	Stretch bool `json:"stretch"`
+	// StretchGain: puntos que se salvan solo gracias a ese esfuerzo extra.
+	StretchGain float64 `json:"stretch_gain,omitempty"`
 }
 
 // AnalyzeWeek separa capacidad rescatable de capacidad ya perdida.
@@ -163,6 +167,38 @@ func AnalyzeCredits(st State, p Params) []Credit {
 	return out
 }
 
+// rescueCredits analiza los reinicios al ritmo normal y, si alguno no se salva así,
+// repite el análisis al ritmo máximo y se queda con el resultado que lo rescata.
+func rescueCredits(st State, p Params) []Credit {
+	normal := AnalyzeCredits(st, p)
+	if !p.Stretches() {
+		return normal
+	}
+	needs := false
+	for _, c := range normal {
+		if c.Status != Salvable {
+			needs = true
+		}
+	}
+	if !needs {
+		return normal
+	}
+	sp := p.Stretch()
+	stretched := AnalyzeCredits(st, sp)
+	out := make([]Credit, 0, len(normal))
+	for i, c := range normal {
+		if i < len(stretched) && c.Status != Salvable && stretched[i].Value > c.Value+0.5 {
+			s := stretched[i]
+			s.Assumption = fmt.Sprintf("solo se salva con %d ventanas al día; %s",
+				sp.WindowsPerDay, s.Assumption)
+			out = append(out, s)
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 // redeemValue: puntos que aporta canjear en a con spent puntos consumidos.
 // Con reinicio de semana, se recupera todo lo gastado. En el supuesto conservador, solo
 // lo que dé tiempo a volver a gastar antes del reinicio natural.
@@ -249,7 +285,9 @@ type Report struct {
 func Analyze(st State, p Params) Report {
 	// Los reinicios y el calendario se analizan siempre en intensivo: es el único ritmo
 	// que permite llegar al 100 % y canjear. El modo solo cambia el ritmo de hoy y de la semana.
-	r := Report{Credits: AnalyzeCredits(st, p), Params: p}
+	// Perder cuota es lo peor que puede pasar, así que los reinicios se evalúan también al
+	// ritmo máximo: si al ritmo normal uno se pierde y apretando se salva, manda el apretado.
+	r := Report{Credits: rescueCredits(st, p), Params: p}
 	horizon := CalendarEnd(st.Now, p)
 	r.Calendar = ProjectTimeline(st, r.Credits, horizon, p)
 	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, p)
@@ -259,14 +297,21 @@ func Analyze(st State, p Params) Report {
 		paced.DailyCap = balancedCap(st, p)
 	}
 	r.Week = AnalyzeWeek(st, paced)
-	if r.Mode == Balanced {
-		// El tope diario reparte el gasto, pero lo rescatable es lo que cabe a máximo ritmo.
-		full := AnalyzeWeek(st, p)
-		r.Week.Reachable, r.Week.Lost = full.Reachable, full.Lost
+	// Lo rescatable es lo que cabe al ritmo máximo, no al ritmo cómodo: el usuario prefiere
+	// meter una ventana más antes que perder puntos.
+	normal := AnalyzeWeek(st, p)
+	full := AnalyzeWeek(st, p.Stretch())
+	r.Week.Reachable, r.Week.Lost = full.Reachable, full.Lost
+	r.Week.StretchGain = math.Max(0, full.Reachable-normal.Reachable)
+	r.Week.Stretch = r.Week.StretchGain >= 0.5
+	pace := paced
+	if r.Week.Stretch {
+		// Hoy toca apretar: el plan del día usa el techo de ventanas, no el ritmo normal.
+		pace = p.Stretch()
 	}
-	p = paced
-	r.Today = today(st, r, p)
-	r.Advice = advise(st, r, p)
+	r.Today = today(st, r, pace)
+	r.Advice = advise(st, r, pace)
+	r.Params = pace
 	return r
 }
 
@@ -380,6 +425,10 @@ func advise(st State, r Report, p Params) Advice {
 		why := fmt.Sprintf("Hoy caben %d ventanas.", len(r.Today.Slots))
 		if next != nil && !next.RedeemAt.IsZero() {
 			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
+		}
+		if r.Week.Stretch && len(r.Today.Slots) > 0 {
+			why = fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos. %s",
+				len(r.Today.Slots), r.Week.StretchGain, why)
 		}
 		return Advice{"accion", fmt.Sprintf("Abre sesión: objetivo de hoy %.0f puntos", r.Today.Target), why}
 	}

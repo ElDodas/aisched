@@ -279,3 +279,51 @@ func TestModes(t *testing.T) {
 		t.Fatalf("a credit to chase must switch adaptive to intensive, got %s (%s)", r.Mode, r.ModeReason)
 	}
 }
+
+// Perder cuota es peor que trabajar de más: si al ritmo normal de 2 ventanas al día se
+// pierden puntos y con 3 se salvan, el motor planifica con 3 y lo dice.
+func TestStretchBeatsLosingCapacity(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, loc)
+	p := Defaults(model.Codex, loc)
+	st := State{
+		Now:           now,
+		WeeklyStarted: true,
+		WeeklyUsed:    10,
+		WeeklyReset:   now.Add(48 * time.Hour),
+	}
+	normal := AnalyzeWeek(st, p)
+	stretched := AnalyzeWeek(st, p.Stretch())
+	if !(stretched.Reachable > normal.Reachable) {
+		t.Fatalf("stretching must reach more: normal %.1f, stretched %.1f", normal.Reachable, stretched.Reachable)
+	}
+
+	r := Analyze(st, p)
+	if !r.Week.Stretch || r.Week.StretchGain < 0.5 {
+		t.Fatalf("the report must flag the extra effort: %+v", r.Week)
+	}
+	if r.Week.Reachable != stretched.Reachable {
+		t.Fatalf("reachable must be the stretched figure: got %.1f, want %.1f", r.Week.Reachable, stretched.Reachable)
+	}
+	if len(r.Today.Slots) <= p.WindowsPerDay {
+		t.Fatalf("today's plan must use the ceiling: %d slots", len(r.Today.Slots))
+	}
+	if !strings.Contains(r.Advice.Why, "sesiones hoy") {
+		t.Fatalf("the advice must say how many sessions are needed: %q", r.Advice.Why)
+	}
+}
+
+// Sin nada que perder, el plan se queda en el ritmo normal.
+func TestNoStretchWhenNothingIsLost(t *testing.T) {
+	loc := time.UTC
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, loc)
+	p := Defaults(model.Codex, loc)
+	st := State{Now: now, WeeklyStarted: true, WeeklyUsed: 10, WeeklyReset: now.Add(7 * 24 * time.Hour)}
+	r := Analyze(st, p)
+	if r.Week.Stretch {
+		t.Fatalf("a whole week ahead needs no extra sessions: %+v", r.Week)
+	}
+	if len(r.Today.Slots) > p.WindowsPerDay {
+		t.Fatalf("normal pace must stay at %d windows, got %d", p.WindowsPerDay, len(r.Today.Slots))
+	}
+}
