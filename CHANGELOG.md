@@ -6,6 +6,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 ---
 
 ## [Sin publicar]
+### Calendario mensual compartido — 2026-12-03
+- Una cuadrícula de cuatro semanas reúne las sesiones de todas las cuentas con puntos de
+  color y una leyenda. Cada día muestra los canjes, los reinicios semanales, las caducidades
+  útiles y la cuota agotada por cuenta.
+- Debajo de cada semana se resumen en una sola línea los puntos y días muertos estimados
+  de todas las cuentas.
 
 ### Reparto de las semanas naturales — 2026-12-03
 

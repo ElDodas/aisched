@@ -8,28 +8,34 @@
 :root{
   --bg:#f6f5f2; --panel:#ffffff; --ink:#1d1d1b; --muted:#6b6a66; --line:#e3e1db;
   --codex:#2f6fde; --codex-soft:#dbe6fb; --claude:#c8642e; --claude-soft:#f6e0d3;
-  --cliente:#7a5bc7; --cliente-soft:#e7e0f6;
+  --cliente:#c4373a; --cliente-soft:#f7dcdc;
   --ok:#2e8a57; --ok-soft:#d8efe1; --warn:#b97a10; --warn-soft:#f7ead0;
   --bad:#c23b3b; --bad-soft:#f6dada; --dead:#ecebe7;
   --mark:#fff8c5; --mark-ink:#7a6200; --weekend:#f3f5f8;
+  --month-blue:var(--codex); --month-orange:#ad501f; --month-red:var(--bad);
+  --month-green:#22764a; --month-purple:#7252b7; --month-teal:#007b80; --month-pink:#b83a79;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
     --bg:#141414; --panel:#1d1d1c; --ink:#ecebe6; --muted:#9a9891; --line:#2e2d2b;
     --codex:#6a9ef5; --codex-soft:#1d2c47; --claude:#e58a57; --claude-soft:#3d271b;
-    --cliente:#a68cf0; --cliente-soft:#2c2442;
+    --cliente:#ef6b6e; --cliente-soft:#45201f;
     --ok:#5cc489; --ok-soft:#173326; --warn:#e3a944; --warn-soft:#3a2d12;
     --bad:#ef6b6b; --bad-soft:#3d1c1c; --dead:#232321;
     --mark:#3a3413; --mark-ink:#f0d96a; --weekend:#232529;
+    --month-orange:var(--claude);
+    --month-green:#6ac590; --month-purple:#b79af6; --month-teal:#57c6c6; --month-pink:#f088bb;
   }
 }
 :root[data-theme="dark"]{
   --bg:#141414; --panel:#1d1d1c; --ink:#ecebe6; --muted:#9a9891; --line:#2e2d2b;
   --codex:#6a9ef5; --codex-soft:#1d2c47; --claude:#e58a57; --claude-soft:#3d271b;
-  --cliente:#a68cf0; --cliente-soft:#2c2442;
+  --cliente:#ef6b6e; --cliente-soft:#45201f;
   --ok:#5cc489; --ok-soft:#173326; --warn:#e3a944; --warn-soft:#3a2d12;
   --bad:#ef6b6b; --bad-soft:#3d1c1c; --dead:#232321;
   --mark:#3a3413; --mark-ink:#f0d96a; --weekend:#232529;
+  --month-orange:var(--claude);
+  --month-green:#6ac590; --month-purple:#b79af6; --month-teal:#57c6c6; --month-pink:#f088bb;
 }
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);
@@ -43,9 +49,9 @@ h1{font-size:20px;margin:0;letter-spacing:-.01em}
   font-size:13px;margin:10px 0 22px}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
   margin:30px 0 12px;font-weight:600}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;
-  border-top:4px solid var(--acc)}
+  border-top:4px solid var(--acc);overflow-wrap:anywhere}
 .card.lead{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 6px 22px -14px var(--acc)}
 .pill.lead-tag{background:var(--acc);color:#fff}
 .card.codex{--acc:var(--codex);--acc-soft:var(--codex-soft)}
@@ -89,19 +95,39 @@ code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);p
 .gain b{color:var(--ink)}
 .calwrap{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow-x:auto}
 .cal{display:grid;grid-template-columns:120px repeat(14,minmax(62px,1fr));min-width:1000px}
-.cal.cal-week{grid-template-columns:repeat(7,minmax(76px,1fr));min-width:532px}
 .cal > div{border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:7px 6px;min-height:70px}
-.cal-week > div:nth-child(7n){border-right:0}
 .cal .hd{min-height:0;text-align:center;font-size:12px;color:var(--muted);padding:8px 4px}
 .cal .hd b{display:block;font-size:16px;color:var(--ink);font-variant-numeric:tabular-nums}
 .cal .weekend{background-color:var(--weekend)}
 .cal .hd.today{background:var(--mark)} .cal .hd.today b{color:var(--mark-ink)}
 .cal .lab{font-size:12.5px;font-weight:600;display:flex;flex-direction:column;justify-content:center;gap:2px}
 .cal .lab small{font-weight:400;color:var(--muted)}
-.cal-account h3{margin:0;padding:10px 12px;color:var(--c);font-size:14px}
-.cal-account h3 small{color:var(--muted);font-weight:400;margin-left:8px}
-.cal-account + .cal-account{border-top:1px solid var(--line)}
-.week-summary{margin:0;padding:6px 12px;color:var(--muted);font-size:12px}
+.month-calendar{display:grid;grid-template-columns:repeat(7,minmax(90px,1fr));min-width:630px}
+.month-week{display:contents}
+.month-heading,.month-day{border-bottom:1px solid var(--line);border-right:1px solid var(--line)}
+.month-heading:nth-child(7),.month-day:last-child{border-right:0}
+.month-heading{text-align:center;padding:5px;color:var(--muted);font-size:12px}
+.month-calendar .weekend{background-color:var(--weekend)}
+.month-calendar .today{background-color:color-mix(in srgb,var(--mark) 45%,var(--panel))}
+.month-calendar .weekend.today{background-color:color-mix(in srgb,var(--mark) 45%,var(--weekend))}
+.cell.month-day{min-height:80px;padding:4px 6px;gap:3px}
+.month-date{font-size:12px;line-height:16px}
+.month-day.today .month-date{color:var(--mark-ink)}
+.month-dots,.month-markers{display:flex;align-items:center;gap:4px;line-height:10px}
+.month-markers{flex-wrap:wrap;gap:2px 4px}
+.month-dot{display:inline-block;width:9px;height:9px;flex:none;border-radius:50%;
+  background:var(--month-color,currentColor)}
+.month-extra{font-size:10px;color:var(--month-color)}
+.month-marker{display:inline-grid;place-items:center;min-width:12px;height:12px;
+  color:var(--month-color,currentColor);font-size:13px;font-weight:650;line-height:1}
+.month-marker.month-dead{font-size:10px;opacity:.5;text-decoration:line-through}
+.month-legend em{min-width:0}
+.month-legend .month-marker{flex:none}
+.week-summary{grid-column:1/-1;display:flex;gap:12px;margin:0;padding:5px 8px;
+  overflow-x:auto;border-bottom:1px solid var(--line);font-size:11px;white-space:nowrap}
+.week-summary:last-child{border-bottom:0}
+.week-summary span{flex:none;color:var(--month-color)}
+.week-summary .month-dot{margin-right:4px;width:7px;height:7px}
 .month{min-width:540px}
 .month td small{display:block;color:var(--muted)}
 .month td div + div{margin-top:5px}
@@ -124,6 +150,8 @@ code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);p
 .row-claude{--c:var(--claude);--cs:var(--claude-soft)}
 .row-cliente{--c:var(--cliente);--cs:var(--cliente-soft)}
 .callegend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:10px}
+.callegend[hidden]{display:none}
+.callegend.month-legend{margin:0 0 8px;gap:4px 12px;overflow-wrap:anywhere}
 .callegend em{font-style:normal;display:inline-flex;align-items:center;gap:6px}
 .sw{width:18px;height:11px;border-radius:4px;border:1.5px solid var(--muted);display:inline-block}
 
@@ -173,8 +201,9 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
     </div>
     <span class="gain" id="gain"></span>
   </div>
+  <div class="callegend month-legend" id="monthLegend" hidden></div>
   <div class="calwrap"><div id="cal"></div></div>
-  <div class="callegend">
+  <div class="callegend" id="twoWeeksLegend">
     <em><span class="sw" style="background:var(--dead)"></span>ventana planificada</em>
     <em><span class="tag redeem">◆ canjear</span>canjear reinicio</em>
     <em><span class="tag dl">⚑ límite</span>caducidad útil</em>
@@ -207,9 +236,11 @@ const hm = d => d.toLocaleTimeString('es-ES', {hour:'2-digit', minute:'2-digit'}
 const day = d => valid(d) ? WD[d.getDay()] + ' ' + d.getDate() + ' · ' + hm(d) : 'ya pasó';
 const num = (v, k=1) => Number(v ?? 0).toLocaleString('es-ES', {minimumFractionDigits:k, maximumFractionDigits:k});
 const sameDay = (a, b) => a.getFullYear()===b.getFullYear() && a.getMonth()===b.getMonth() && a.getDate()===b.getDate();
-const NAMES = {'personal-codex':'Codex · personal', 'personal-claude':'Claude · personal', 'cliente-1':'Claude · cliente'};
+const NAMES = new Proxy({'personal-codex':'Codex · personal', 'personal-claude':'Claude · personal'}, {
+  get: (t, id) => t[id] || (typeof id === 'string' && id.startsWith('cliente-') ? 'Claude · ' + id.slice(8) : undefined)
+});
 const POLICY = {maximize:'maximizar', mixed:'mixta'};
-const rowClass = a => a.id === 'cliente-1' ? 'cliente' : a.provider;
+const rowClass = a => a.id.startsWith('cliente-') ? 'cliente' : a.provider;
 const STATUS = {salvable:['ok','salvable'], en_riesgo:['warn','en riesgo'], no_salvable:['warn','no salvable']};
 
 let data = null, mode = 'con';
@@ -296,6 +327,96 @@ function calendarCells(days, today, tl, credits, cls) {
   return {html, dead};
 }
 
+const MONTH_PALETTE = ['green', 'purple', 'teal', 'pink'];
+const monthPoints = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 1});
+const MONTH_MARKERS = {
+  redeem: ['◆', 'Canjear reinicio'],
+  reset: ['↻', 'Reinicio semanal'],
+  expiry: ['⚑', 'Caducidad útil'],
+  dead: ['●', 'Cuota agotada']
+};
+const monthColor = color => `style="--month-color:var(--month-${color})"`;
+const monthMarker = (kind, attrs) =>
+  `<span class="month-marker month-${kind}" ${attrs}>${MONTH_MARKERS[kind][0]}</span>`;
+
+function monthColors() {
+  const colors = new Map();
+  let next = 0;
+  // El orden por identificador mantiene el color aunque cambie la prioridad del plan.
+  for (const id of data.accounts.map(ap => ap.account.id).sort()) {
+    if (id === 'personal-claude') colors.set(id, 'orange');
+    else if (id === 'personal-codex') colors.set(id, 'blue');
+    else if (id.startsWith('cliente-')) colors.set(id, 'red');
+    else colors.set(id, MONTH_PALETTE[next++ % MONTH_PALETTE.length]);
+  }
+  return colors;
+}
+
+function monthDay(date, today, accounts) {
+  const isToday = sameDay(date, today);
+  const dateKey = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map(n => String(n).padStart(2, '0')).join('-');
+  const occursToday = value => value && sameDay(D(value), date);
+  const rows = [], markers = [];
+  for (const {name, color, timeline, credits, deadDates} of accounts) {
+    const slots = (timeline.slots || []).filter(slot => occursToday(slot.start));
+    const slotTitle = slot => `${name} · ${hm(D(slot.start))}–${hm(D(slot.end))} · ${num(slot.points)} pts`;
+    if (slots.length) {
+      const dots = slots.slice(0, 4)
+        .map(slot => `<span class="month-dot" title="${esc(slotTitle(slot))}"></span>`).join('');
+      const extra = slots.slice(4);
+      const overflow = extra.length
+        ? `<span class="month-extra" title="${esc(extra.map(slotTitle).join('\n'))}">+${extra.length}</span>` : '';
+      rows.push(`<div class="month-dots" ${monthColor(color)}>${dots}${overflow}</div>`);
+    }
+    const marker = (kind, time) => {
+      const title = `${name} · ${MONTH_MARKERS[kind][1]}${time ? ' · ' + hm(D(time)) : ''}`;
+      markers.push(monthMarker(kind, `${monthColor(color)} title="${esc(title)}"`));
+    };
+    (timeline.redeems || []).filter(occursToday).forEach(time => marker('redeem', time));
+    (timeline.resets || []).filter(occursToday).forEach(time => marker('reset', time));
+    credits.filter(c => c.status !== 'no_salvable' && occursToday(c.useful_expiry))
+      .forEach(c => marker('expiry', c.useful_expiry));
+    if (deadDates.has(dateKey)) marker('dead');
+  }
+  const classes = `${weekendClass(date)}${date < today ? ' past' : ''}${isToday ? ' today' : ''}`;
+  return `<div class="cell month-day${classes}"><time class="month-date" datetime="${dateKey}"${isToday ? ' aria-current="date"' : ''}>${date.getDate()}</time>`
+    + rows.join('') + (markers.length ? `<div class="month-markers">${markers.join('')}</div>` : '') + '</div>';
+}
+
+function monthCalendar(days, today, plans, withRedeems) {
+  const colors = monthColors();
+  const accounts = plans.map(({account, report}) => {
+    const timeline = (withRedeems ? report.calendar_month : report.calendar_month_no_redeem) || {};
+    return {
+      name: Object.hasOwn(NAMES, account.id) ? NAMES[account.id] : account.id,
+      color: colors.get(account.id),
+      timeline,
+      credits: withRedeems ? report.credits || [] : [],
+      deadDates: new Set(timeline.dead_dates || []),
+      weeks: report.month?.weeks || []
+    };
+  });
+  $('monthLegend').innerHTML = accounts.map(({name, color}) =>
+    `<em ${monthColor(color)}><span class="month-dot" aria-hidden="true"></span>${esc(name)}</em>`).join('')
+    + Object.entries(MONTH_MARKERS).map(([kind, [, label]]) =>
+      `<em>${monthMarker(kind, 'aria-hidden="true"')}${label}</em>`).join('');
+  let html = days.slice(0, 7).map(d =>
+    `<div class="month-heading${weekendClass(d)}">${WD[d.getDay()]}</div>`).join('');
+  for (let week = 0; week < 4; week++) {
+    const cells = days.slice(week * 7, (week + 1) * 7).map(d => monthDay(d, today, accounts)).join('');
+    const summary = accounts.map(({name, color, weeks}) => {
+      const w = weeks[week];
+      const totals = w
+        ? `${esc(monthPoints.format(w.planned))}/${esc(monthPoints.format(w.available))} pts · ${esc(w.dead_days)} ${w.dead_days === 1 ? 'muerto' : 'muertos'}`
+        : 'sin resumen';
+      return `<span ${monthColor(color)}><i class="month-dot" aria-hidden="true"></i>${esc(name)} ${totals}</span>`;
+    }).join('');
+    html += `<div class="month-week">${cells}</div><p class="week-summary">${summary}</p>`;
+  }
+  return `<div class="month-calendar">${html}</div>`;
+}
+
 function calendar() {
   const isMonth = calendarView === 'month', withRedeems = mode === 'con';
   $('bCon').setAttribute('aria-pressed', mode === 'con');
@@ -306,43 +427,33 @@ function calendar() {
   const accounts = sortedAccounts().filter(ap => ap.report);
   const cal = $('cal');
   cal.classList.toggle('cal', !isMonth);
+  $('monthLegend').hidden = !isMonth || !accounts.length;
+  $('twoWeeksLegend').hidden = isMonth;
   if (!accounts.length) { cal.innerHTML = ''; $('gain').innerHTML = ''; return; }
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const monday = today.getDate() - ((today.getDay() + 6) % 7);
   const days = Array.from({length: isMonth ? 28 : 14}, (_, i) =>
     new Date(today.getFullYear(), today.getMonth(), monday + i));
-  let html = isMonth ? '' : '<div class="hd"></div>' + dayHeaders(days, today);
+  if (isMonth) {
+    cal.innerHTML = monthCalendar(days, today, accounts, withRedeems);
+    $('gain').innerHTML = 'Resúmenes semanales estimados con los canjes del plan';
+    return;
+  }
+  let html = '<div class="hd"></div>' + dayHeaders(days, today);
   const gains = [];
   for (const ap of accounts) {
     const r = ap.report, cls = esc(rowClass(ap.account));
     const name = esc(NAMES[ap.account.id] || ap.account.id);
     const plan = esc(ap.account.plan || '');
     const credits = withRedeems ? r.credits || [] : [];
-    if (isMonth) {
-      const tl = withRedeems ? r.calendar_month : r.calendar_month_no_redeem;
-      html += `<section class="cal-account row-${cls}"><h3>${name}<small>${plan}</small></h3>`;
-      for (let i = 0; i < 4; i++) {
-        const weekDays = days.slice(i * 7, (i + 1) * 7);
-        const w = r.month?.weeks?.[i];
-        html += '<div class="cal cal-week">' + dayHeaders(weekDays, today)
-          + calendarCells(weekDays, today, tl, credits, cls).html + '</div>';
-        html += '<p class="week-summary">' + (w
-          ? `${num(w.planned)} / ${num(w.available)} pts planificados / disponibles · ${esc(w.dead_days)} días muertos`
-          : 'Resumen semanal no disponible') + '</p>';
-      }
-      html += '</section>';
-    } else {
-      const tl = withRedeems ? r.calendar : r.calendar_no_redeem;
-      const row = calendarCells(days, today, tl, credits, cls);
-      html += `<div class="lab row-${cls}"><span style="color:var(--c)">${name}</span><small>${plan}</small></div>` + row.html;
-      gains.push(`${name}: <b>${num(tl.points, 0)} pts</b>, ${row.dead} días muertos`);
-    }
+    const tl = withRedeems ? r.calendar : r.calendar_no_redeem;
+    const row = calendarCells(days, today, tl, credits, cls);
+    html += `<div class="lab row-${cls}"><span style="color:var(--c)">${name}</span><small>${plan}</small></div>` + row.html;
+    gains.push(`${name}: <b>${num(tl.points, 0)} pts</b>, ${row.dead} días muertos`);
   }
   cal.innerHTML = html;
-  $('gain').innerHTML = isMonth
-    ? 'Resúmenes semanales estimados con los canjes del plan'
-    : 'Hasta el domingo 2 semanas vista — ' + gains.join(' · ');
+  $('gain').innerHTML = 'Hasta el domingo 2 semanas vista — ' + gains.join(' · ');
 }
 
 function month() {
