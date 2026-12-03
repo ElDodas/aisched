@@ -7,6 +7,18 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+### Publicación y disponibilidad — 2026-12-03
+
+- Repositorio público en GitHub con licencia MIT y guía de puesta en marcha para terceros.
+- Historial reescrito antes de publicar: sin el binario de 18 MB que estaba versionado,
+  sin rutas de usuario, sin el nombre del cliente y con una sola identidad de autoría.
+  Las cuentas de ejemplo pasan a `cliente-1` y `~/.claude-cliente`.
+- **Franja horaria**: `DayEnd` (00:00) además de `DayStart` (09:00). No se planifican
+  ventanas fuera de la franja.
+- **Fines de semana**: fuera del ritmo normal; el techo los usa solo cuando hay cuota o un
+  reinicio en juego. Los reinicios se analizan siempre a ese techo, porque son justo el
+  caso en el que el usuario acepta apretar.
+
 ### Ritmo y prioridad — 2026-12-03
 
 - **Más de dos ventanas al día cuando está en juego perder cuota.** `MaxWindowsPerDay` (3)

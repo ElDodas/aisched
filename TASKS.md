@@ -391,6 +391,8 @@ Decisiones tomadas al implementar, no previstas en la especificación:
   compara las semanas posibles antes de la caducidad y elige la de más valor.
 - **`DayStart` = 09:00**: no se planifica abrir ventanas antes de esa hora. Supuesto hasta
   tener las franjas del usuario.
+- **Franja de 09:00 a 00:00 entre semana; findes solo si hay cuota en juego**
+  (2026-12-03, declarado por el usuario). Los reinicios se evalúan siempre al techo.
 - **Dos ventanas al día de ritmo normal, tres de techo** (2026-12-03, petición del usuario:
   perder cuota es lo peor que puede pasar). El techo solo se usa cuando evita perder puntos,
   y entonces el aviso lo dice.
