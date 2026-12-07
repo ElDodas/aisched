@@ -186,7 +186,7 @@ planificador funciona igual, con datos algo más antiguos.
 ### Qué sale de tu equipo
 
 Nada, salvo las consultas de cuota a los propios proveedores. La base de datos es un
-SQLite local. El servidor web escucha en loopback y acepta peticiones dirigidas a
+SQLite local. El servidor web escucha en loopback y por omisión acepta peticiones dirigidas a
 `127.0.0.1`, `localhost` o `[::1]` con puerto explícito. No hay telemetría. La aplicación
 lee las credenciales donde ya están y las mantiene fuera de sus archivos y registros.
 
@@ -222,13 +222,35 @@ Requiere `~/.config/aisched/config.toml` con `allow_codex_api = true` y
 `allow_claude_api = true` para leer las API de uso (solo peticiones GET).
 Sin ellas solo se leen los ficheros locales.
 
+### Ver la web desde el móvil
+
+En el Mac, añade el nombre de Tailscale y el puerto HTTPS al nivel superior de
+`config.toml` y reinicia `aisched serve`. El servidor sigue escuchando en loopback.
+
+```toml
+serve_allowed_hosts = ["mac.example.ts.net:8742"]
+```
+
+Ejecuta `tailscale serve --bg --https=<puerto> http://127.0.0.1:8742` en el Mac
+y sustituye `<puerto>` por el puerto HTTPS de la entrada configurada. Desde el móvil
+en la misma red privada de Tailscale, abre la URL HTTPS con ese nombre y puerto
+exactos, por ejemplo `https://mac.example.ts.net:8742`.
+
+## API de lectura
+
+`aisched serve` expone `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` y `/v1/risk`.
+Usa `?account=<id>` para filtrar la capacidad o el inventario de reinicios. Las rutas
+comparten la comprobación de `Host` y el intervalo de refresco del plan web. Desde Go
+se puede importar `github.com/eldodas/aisched/api/v1` y usar
+`Client{BaseURL: "http://127.0.0.1:8742"}`.
+
 ## Compilación
 
 Requiere Go 1.26+ y acceso al proxy de módulos para resolver las dependencias.
 
 ```sh
 go mod tidy
-gofmt -w cmd internal
+make fmt
 make check
 mkdir -p bin
 CGO_ENABLED=0 go build -o bin/aisched ./cmd/aisched

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,57 @@ func TestInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestServeAllowedHosts(t *testing.T) {
+	path := filepath.Join(isolated(t), "config.toml")
+	for _, tt := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"omitted", "", nil},
+		{"empty list", "serve_allowed_hosts = []", nil},
+		{"configured", `serve_allowed_hosts = ["mac.example.ts.net:8742", "Other.example.test:65535"]`,
+			[]string{"mac.example.ts.net:8742", "Other.example.test:65535"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte(tt.body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c, err := Load()
+			if err != nil || !reflect.DeepEqual(c.ServeAllowedHosts, tt.want) {
+				t.Fatalf("ServeAllowedHosts = %q, err = %v, want %q", c.ServeAllowedHosts, err, tt.want)
+			}
+		})
+	}
+}
+
+func TestInvalidServeAllowedHosts(t *testing.T) {
+	path := filepath.Join(isolated(t), "config.toml")
+	for _, entry := range []string{
+		"",
+		"mac.example.ts.net",
+		"mac.example.ts.net:",
+		"mac.example.ts.net:0",
+		"mac.example.ts.net:65536",
+		"mac.example.ts.net:-1",
+		"mac.example.ts.net:https",
+		"*.ts.net:8742",
+		"https://mac.example.ts.net:8742",
+		"mac.example.ts.net:8742/plan",
+		"mac.example.ts.net/plan:8742",
+	} {
+		t.Run(entry, func(t *testing.T) {
+			body := `serve_allowed_hosts = ["mac.example.ts.net:8742", ` + strconv.Quote(entry) + "]"
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), strconv.Quote(entry)) {
+				t.Fatalf("Load error = %v, want it to name %q", err, entry)
+			}
+		})
+	}
+}
+
 func TestAccountConfiguration(t *testing.T) {
 	dir := isolated(t)
 	body := `allow_claude_api = true
@@ -94,7 +146,7 @@ config_dir = "~/other"
 		len(client.Projects) != 2 || client.Projects[0] != "a,b" || second.Snapshot != "" {
 		t.Fatal(c.Accounts)
 	}
-	for _, suffix := range []string{"reserved_points = -1", "reserved_points = NaN", "reserved_points = 101", "projects = [42]", "policy = \"mixed\"", `[[account]]
+	for _, suffix := range []string{"reserved_points = -1", "reserved_points = NaN", "reserved_points = 101", "projects = [42]", "projects = [\"\"]", "policy = \"mixed\"", `[[account]]
 id = "client"
 provider = "claude"
 policy = "maximize"`} {

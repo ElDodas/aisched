@@ -10,11 +10,11 @@ revisada.
 |---|---|---|
 | 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
 | 1 — Monitorización | **hecha** | F1-1 a F1-13 hechas y verificadas contra las cuentas reales |
-| 2 — Motor de planificación | **hecha** | `aisched plan`, `notify` y modos; verificado contra las cuentas reales |
+| 2 — Motor de planificación | **cerrada el 2026-12-08** | `aisched plan`, `notify` y modos; `F2-5` calibra el ratio por cuenta; revisada por el usuario contra las tres cuentas reales |
 | 3 — Calendario dinámico | **en curso**, reducida | web local con calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales. App de barra de menús (ADR-005) hecha. Falta la disponibilidad por franjas como dato de entrada |
 | 4 — Gestión de tareas | **disuelta** | la cola de tareas pasa a la factoría; la estimación, a la Fase 5; "¿cabe esta tarea?", a la Fase 6 |
 | 5 — Aprendizaje del consumo | partida en **5a** y **5b** | 5a calibración del ratio por cuenta (`F2-5`) implementada. 5b predicción por tipo de tarea: necesita datos que solo produce la factoría |
-| 6 — Contrato con la factoría | no iniciada | `S-1` a `S-7`: API local versionada, `fit`, reservas, ingesta de consumo y `auth_status` |
+| 6 — Contrato con la factoría | **en curso** | `S-1` y `S-2` en revisión: paquete Go público y cuatro rutas de lectura. `S-3` a `S-7` pendientes |
 | 7 — Disponibilidad y calendario | no iniciada, reducida | el segundo cerebro pasa a la factoría; aquí queda exponer disponibilidad y sincronizar el calendario |
 
 ---
@@ -79,7 +79,7 @@ ninguna credencial expuesta; ninguna llamada de escritura.
 
 ---
 
-## Fase 2 — Motor de planificación
+## Fase 2 — Motor de planificación · cerrada el 2026-12-08
 
 **Objetivo**: motor independiente de la interfaz que simule ventanas, reinicios naturales,
 extraordinarios y caducidades, y maximice el aprovechamiento de las suscripciones.
@@ -104,6 +104,20 @@ Sin observaciones propias, el motor planifica sobre una cifra heredada.
 
 **Decisión ya tomada (ADR-002)**: heurística en el MVP, interfaz preparada para añadir un
 `CpSatPlanner` con OR-Tools sin tocar nada más. Reevaluación en la Fase 4.
+
+**Cierre, 2026-12-08.** Revisada por el usuario sobre las tres cuentas reales. Lo que se
+comprobó: toda cifra sale con su procedencia, los reinicios que no caben se declaran no
+salvables en lugar de generar una recomendación imposible, los tres modos dan planes
+distintos, el caso de `RESEARCH.md` §8.1 pasa como test, y las tres cuentas se leen en vivo.
+
+**Hallazgo del cierre, y la razón de ser de `F2-5`**: la cuenta `personal-claude` calibra en
+**18,4 puntos por ventana**, no en los 13 de la semilla heredada. Un error del 41 % en la cifra
+de la que depende todo el motor: creía disponer de 7,7 ventanas completas por semana cuando son
+5,4. Estaba **sobreestimando** la capacidad. La cuenta Team sigue con la semilla porque aún no
+tiene histórico propio suficiente; se calibrará sola con el uso.
+
+**Reevaluación de OR-Tools (ADR-002)**: se traslada a la factoría junto con la Fase 4. Aquí la
+heurística basta.
 
 ---
 

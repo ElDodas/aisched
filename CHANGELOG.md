@@ -7,6 +7,13 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `aisched serve` publica cuentas, capacidad, inventario de reinicios y riesgo en cuatro
+  rutas de lectura `/v1` con el mismo caché que usa el plan web. El paquete público
+  `api/v1` incorpora los tipos del contrato y un cliente Go.
+
+- `aisched serve` admite autoridades `Host` explícitas mediante
+  `serve_allowed_hosts` para acceder desde el móvil con Tailscale Serve.
+
 ## [0.1.0] — 2026-12-07
 
 ### Monitorización e integración continua

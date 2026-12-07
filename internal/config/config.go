@@ -4,6 +4,7 @@ package config
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,16 +15,17 @@ import (
 )
 
 type Config struct {
-	Accounts       []model.Account
-	DB             string
-	Snapshot       string
-	File           string
-	Auth           string
-	Sessions       string
-	AllowCodexAPI  bool
-	AllowClaudeAPI bool
-	Timeout        time.Duration
-	Freshness      time.Duration
+	Accounts          []model.Account
+	DB                string
+	Snapshot          string
+	File              string
+	Auth              string
+	Sessions          string
+	AllowCodexAPI     bool
+	AllowClaudeAPI    bool
+	Timeout           time.Duration
+	Freshness         time.Duration
+	ServeAllowedHosts []string
 }
 
 func Load() (Config, error) {
@@ -96,13 +98,28 @@ func Load() (Config, error) {
 	return c, c.prepareAccounts(home)
 }
 
-// Subconjunto deliberado de TOML: claves escalares globales documentadas.
+// Subconjunto deliberado de TOML: claves globales documentadas.
 
 func (c *Config) set(key, value string) error {
 	bad := func() error {
 		return fmt.Errorf("invalid configuration key or value for %s", key)
 	}
 	switch key {
+	case "serve_allowed_hosts":
+		authorities, ok := stringList(value)
+		if !ok {
+			return bad()
+		}
+		for _, authority := range authorities {
+			host, port, err := net.SplitHostPort(authority)
+			number, portErr := strconv.ParseUint(port, 10, 16)
+			if err != nil || portErr != nil || number == 0 || host == "" ||
+				net.JoinHostPort(host, port) != authority || strings.ContainsAny(host, "*/\\?#@[]") ||
+				strings.ContainsFunc(host, func(r rune) bool { return r <= ' ' || r == 127 }) {
+				return fmt.Errorf("invalid serve_allowed_hosts entry %q: expected host:port with a port from 1 to 65535", authority)
+			}
+		}
+		c.ServeAllowedHosts = authorities
 	case "allow_codex_api", "allow_claude_api":
 
 		v, e := strconv.ParseBool(value)

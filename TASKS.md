@@ -29,7 +29,8 @@ correcciones de la revisión del 2026-12-05 y `S-<n>` para el contrato con la fa
 | Disponibilidad personal | **2 ventanas de 5 h al día** |
 | Avisos de caducidad | Aviso principal **calculado** en `ultimo_arranque_A`, más recordatorios fijos a 8 días, 4 días y 24 h. Tres días fijos se descartan: con 2 ventanas al día hacen falta 6,2 días en Codex y 7,7 en Claude (`RESEARCH.md` §8.4) |
 
-**No quedan bloqueantes.** La Fase 1 y la Fase 2 están listas para implementar.
+**Fases 0 a 2 cerradas.** La 2 la cerró el usuario el 2026-12-08 tras revisarla contra las tres
+cuentas reales. La fase abierta es la **6**, el contrato con la factoría.
 
 ---
 
@@ -866,6 +867,79 @@ además exige que todas las ventanas sean completas. Donde se nota es en el inte
 de ventanas parciales con semanal cero: sale más estrecho de lo que debería. Conviene unificar
 las dos ramas cuando se toque este cálculo.
 
+
+### C-11 · Ver la web desde el móvil por la red privada · prioridad media · hecha · Codex
+
+El usuario quiere consultar `aisched` desde el iPhone. El teléfono ya alcanza el Mac por la
+red privada (Tailscale), y el camino previsto es **Tailscale Serve** delante del servidor:
+TLS y solo dentro de la red privada, con el proxy en el propio Mac. El servidor **sigue
+escuchando solo en loopback**; lo que cambia es qué autoridades `Host` acepta.
+
+El problema: Tailscale Serve conserva la cabecera `Host` original
+(`<máquina>.<tailnet>.ts.net:<puerto>`), y `requireLoopbackHost` (C-2) la rechaza con 403.
+
+Cambios:
+
+- Nueva clave opcional en `config.toml`, de nivel superior:
+  `serve_allowed_hosts = ["<host>:<puerto>", ...]`. Por omisión, vacía: el comportamiento
+  queda **idéntico** al actual.
+- `requireLoopbackHost` acepta además las autoridades de esa lista: coincidencia **exacta**
+  de `host:puerto`, nombre sin distinguir mayúsculas, puerto explícito obligatorio y sin
+  comodines ni sufijos (`*.ts.net` no vale, y `evil.<host>` no coincide con `<host>`).
+- `loopbackOnly` **no cambia**: `--addr` sigue admitiendo solo loopback.
+- La validación de la lista va al cargar la configuración: una entrada sin puerto, con
+  puerto 0 o fuera de rango, con comodín, con esquema (`https://`) o con ruta es un error de
+  configuración que impide arrancar `serve`, con un mensaje que diga qué entrada falla.
+- Al arrancar, `serve` escribe en su log las autoridades extra que acepta, para que exponerlo
+  nunca sea silencioso.
+- `config.example.toml` documenta la clave con un ejemplo ficticio (`mac.example.ts.net:8742`)
+  y una línea que diga que solo tiene sentido detrás de un proxy de la red privada.
+- README (inglés y español): una sección corta de cómo verlo en el móvil con
+  `tailscale serve --bg --https=<puerto> http://127.0.0.1:8742` y la clave. Sin nombres de
+  máquina ni de tailnet reales.
+- El plist `local.aisched.serve` **no cambia**: la clave vive en la configuración local.
+
+Fuera de alcance: autenticación propia, escuchar fuera de loopback, rutas nuevas, cambios
+en la interfaz web.
+
+**Aceptación**:
+
+- Sin la clave, el test de C-2 sigue pasando entero, sin tocarlo.
+- Con `serve_allowed_hosts = ["mac.example.ts.net:8742"]`: `Host: mac.example.ts.net:8742`
+  y `Host: MAC.example.ts.net:8742` reciben 200 en `/` y en `/api/plan`;
+  `mac.example.ts.net`, `mac.example.ts.net:8743`, `evil.mac.example.ts.net:8742`,
+  `mac.example.ts.net.evil.test:8742` y `ejemplo.test:8742` reciben 403, y una petición
+  rechazada no llega al constructor del plan, igual que en C-2.
+- Las entradas inválidas descritas arriba hacen fallar la carga con un error que nombra la
+  entrada; hay test de tabla.
+- `--addr 0.0.0.0:8742` sigue rechazándose aunque la lista tenga entradas.
+- `make check` y `gofmt` limpios.
+
+**Revisado por Claude el 2026-12-07.** Cumple. El servidor sigue escuchando solo en
+loopback. La lista se compara con `Host` entero, sin distinguir mayúsculas, y una petición
+rechazada no llega al constructor del plan. Las entradas inválidas impiden arrancar y el
+error nombra la entrada. `make check` sale con 0 en el repositorio real.
+
+Dos cambios que no pedía la especificación, revisados y aceptados:
+
+- Una línea en `CHANGELOG.md`.
+- `stringList` ya no rechaza las cadenas vacías; ahora lo hace `projects`, su único otro
+  uso. Así `serve_allowed_hosts = [""]` da un error que nombra la entrada.
+
+**Nit, no bloqueante**: la configuración acepta un puerto con ceros a la izquierda
+(`host:08742`). Como la comparación es exacta, esa entrada no coincidiría nunca con lo que
+manda un navegador. Inofensivo.
+
+### C-11 · Concordancia y preposiciones en la salida · prioridad baja · lista · Codex
+
+Defectos de redacción observados en la salida real de `aisched plan` el 2026-12-07, todos en
+texto que se le muestra al usuario:
+
+- `Hoy caben 1 ventanas` → singular cuando la cifra es 1.
+- `1 días muertos` → singular cuando la cifra es 1.
+**Aceptación**: un caso con 1 ventana y 1 día muerto se imprime en singular; un caso con 0 y
+con 2 o más, en plural; test de tabla sobre las dos cifras con 0, 1 y 2.
+
 ---
 
 ## Fase 6 — Contrato con la factoría
@@ -885,13 +959,156 @@ sigue funcionando solo, sin la factoría.
 
 | Id | Tarea | Depende de | Estado |
 |---|---|---|---|
-| `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | lista |
-| `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | lista |
+| `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | en revisión |
+| `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | en revisión |
 | `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | bloqueada |
 | `S-4` | Reservas de capacidad: `POST` y `DELETE /v1/reservations`, con caducidad y persistencia | `S-2` | lista |
 | `S-5` | `POST /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol | `S-2` | lista |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
+
+### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
+
+Crea `api/v1`, **fuera de `internal/`**, con los tipos de la API y un cliente HTTP. Solo
+contrato: ninguna lógica de planificación, ningún colector, ningún acceso al Llavero.
+
+**Por qué tipos propios y no los de `internal/model`**: Go impide importar `internal/` desde
+otro módulo, así que los tipos públicos tienen que ser nuevos. Es deliberado además de
+obligado: la superficie pública no queda clavada a los structs internos y `aisched` puede
+cambiarlos sin romper a la factoría. La conversión vive en el lado servidor (`cmd/aisched`),
+nunca en `api/v1`.
+
+Contenido:
+
+- `Confidence string` con exactamente tres valores: `confirmed`, `estimated`, `unknown`.
+  Constantes exportadas. Nada más es válido.
+- `Provenance` incrustado en toda cifra: `Source string`, `ObservedAt time.Time`,
+  `Confidence Confidence`.
+- `Account`: `ID`, `Provider`, `Plan`, `Owner`, `Policy`, `AuthStatus`. **Sin** `ConfigDir`,
+  **sin** `Snapshot`, **sin** nombre de servicio del Llavero, **sin** rutas del sistema de
+  archivos. `SharedScopeID` se omite: hoy `aisched` no modela cuotas compartidas entre cuentas,
+  y un campo vacío que la factoría pudiera interpretar como "no comparte" sería peor que su
+  ausencia.
+- `AuthStatus string` con tres valores: `ok`, `required`, `unknown`.
+- `Window`: `Kind`, `Scope`, `UsedPercent`, `RemainingPercent`, `DurationSeconds`,
+  `Started bool`, `ResetAt *time.Time`, más `Provenance`. **`ResetAt` es puntero y vale `nil`
+  cuando `Started` es falso.** Es el invariante central de `aisched` y el tipo tiene que hacerlo
+  imposible de confundir con una fecha real.
+- `WindowPoints`: `Value`, `Source` (`configuration` | `observation` | `inherited_seed`),
+  `IntervalMin *float64`, `IntervalMax *float64`, `Windows int`, más `Provenance`.
+  `IntervalMax` nulo significa sin cota superior, no cero.
+- `ResetCredit`: `ID`, `Title`, `Status`, `ExpiresAt`, `GrantedAt`, `ResetsLeft`,
+  `ResetsTotal`, `ApplicableNow *bool`, `UsableNow *bool`, más `Provenance`. Los dos punteros
+  son de tres estados: sí, no y desconocido. Un `nil` no es un `false`.
+- `Risk`: por cuenta, `AtRiskPercent`, `LatestStart *time.Time`, `UsefulExpiry`,
+  `CreditID`, `Status`, más `Provenance`.
+- `Client` con `BaseURL`, un `*http.Client` inyectable y un método por endpoint de lectura.
+  Timeout por omisión y configurable. Un error de transporte y una respuesta no 2xx devuelven
+  errores **distinguibles**, porque la factoría tiene que poder diferenciar "el scheduler no
+  está" de "el scheduler dice que no".
+- `ErrUnavailable` para el primero y un `APIError` con código y cuerpo para el segundo.
+
+**Aceptación**: `api/v1` compila sin importar nada de `internal/`, verificado con un test que
+inspecciona las importaciones del paquete; un `Window` con `Started: false` y `ResetAt`
+no nulo se rechaza en la validación del tipo; `json.Marshal` de un `ApplicableNow` nulo produce
+`null` y no `false`; deserializar una `Confidence` desconocida falla en vez de pasar como válida;
+un servidor que devuelve 500 produce `APIError` y un puerto cerrado produce `ErrUnavailable`;
+ningún tipo del paquete tiene campo alguno de credenciales, rutas o nombres de servicio,
+verificado con un test que recorre los campos por reflexión y falla ante una lista de nombres
+prohibidos.
+**Seguridad**: el paquete no lee ficheros, no ejecuta procesos y no abre el Llavero.
+
+**Revisado por Claude el 2026-12-08.** Cumple. Un módulo Go externo importa `api/v1` sin
+tocar `internal/`, y hay tests que inspeccionan las importaciones y recorren los campos por
+reflexión contra la lista prohibida. La validación rechaza una ventana sin iniciar que traiga
+`ResetAt`, y una `Confidence` fuera del contrato falla al deserializar en vez de pasar.
+`APIError` y `ErrUnavailable` se distinguen con un transporte inyectado.
+
+### S-2 · Endpoints de lectura `/v1` · depende de S-1 · hecha · Codex
+
+Monta en el `serve` que ya existe, en el mismo `127.0.0.1:8742`, **reutilizando el middleware
+`requireLoopbackHost` de `C-2`**. El `GET /api/plan` actual no se toca: lo consume la web y la
+app de Swift.
+
+- `GET /v1/accounts` → las cuentas efectivas con `AuthStatus`. Hasta que llegue `S-6`,
+  `AuthStatus` se deriva de la última recogida: `ok` si la cuenta se leyó con éxito, `unknown`
+  si no hay muestra o la fuente no estaba disponible. **Nunca `ok` por omisión.**
+- `GET /v1/capacity?account=<id>` → las ventanas de la cuenta más su `WindowPoints`. Sin el
+  parámetro, todas las cuentas. Una cuenta inexistente da 404, no una lista vacía.
+- `GET /v1/resets?account=<id>` → el inventario de reinicios con caducidades y los dos campos
+  de tres estados intactos.
+- `GET /v1/risk` → por cuenta, la capacidad en riesgo de perderse y el arranque más tardío que
+  la salva. Sale de `plan.Report`: `Credit.Status`, `LatestStart`, `UsefulExpiry` y `Value`, más
+  la pérdida semanal que ya calcula `Month`.
+
+Reglas que valen para los cuatro:
+
+- Versionado en la ruta. Un cambio incompatible sería `/v2` y `/v1` seguiría sirviendo.
+- Toda cifra sale con `source`, `observed_at` y `confidence`. Una cifra sin procedencia es un
+  error del servidor, no una respuesta incompleta.
+- Una ventana no iniciada sale con `reset_at: null`. Jamás con la fecha provisional.
+- `confidence: unknown` se emite tal cual. No se sustituye por un valor por omisión ni se
+  convierte en ausencia del campo.
+- Ninguna respuesta incluye tokens, rutas del sistema de archivos ni nombres de servicio del
+  Llavero.
+- El plan se reutiliza del mismo caché que ya usa `handlePlan`, con su `refresh`. Estos
+  endpoints **no** fuerzan una recogida nueva por petición: la factoría los va a consultar en
+  bucle y no puede provocar un 429 al proveedor.
+
+**Aceptación**: las cuatro rutas responden 200 con `Host: 127.0.0.1:8742` y **403** con
+`Host: ejemplo.test`, igual que `/api/plan`; una cuenta cuya ventana semanal está sin iniciar
+devuelve `reset_at: null` y no la fecha provisional, con un fixture del caso real; una cuenta
+con inventario desconocido devuelve `confidence: unknown` y no un cero; `/v1/capacity` de una
+cuenta inexistente da 404; cien peticiones seguidas a `/v1/capacity` no disparan más de una
+recogida, verificado contando las llamadas al constructor del plan; ninguna respuesta contiene
+las cadenas de la lista prohibida de `S-1`, verificado sobre el JSON serializado de las cuatro
+rutas; `aisched serve` sigue sirviendo la web y `/api/plan` sin cambios.
+**Seguridad**: los cuatro endpoints son de solo lectura. No se añade ninguna ruta de escritura
+en esta tarea.
+
+**Revisado por Claude el 2026-12-08, contra el sistema real.** Codex no pudo abrir un socket
+TCP en su entorno, así que la prueba de integración de verdad la hice yo: compilé el binario,
+lo arranqué en `127.0.0.1:8799` y consulté las cuatro rutas contra las tres cuentas reales.
+
+| Comprobación | Resultado |
+|---|---|
+| `Host: ejemplo.test` en `/v1/accounts` | **403** |
+| `/v1/accounts` | las tres cuentas, sin un solo campo de credenciales |
+| `/v1/capacity?account=personal-claude` | ventanas con `remaining_percent`, `started`, procedencia completa y `window_points` con su intervalo |
+| `/v1/capacity?account=no-existe` | **404**, no una lista vacía |
+| `/v1/resets?account=` de una cuenta con cero créditos | `credits: []` con `confidence: confirmed` |
+| `/v1/risk` | el crédito `en_riesgo` sale con `at_risk_percent: 80,95` y `value: 19,05`, que suman 100 |
+| Cadenas prohibidas en las cuatro rutas | ninguna |
+
+**Decisión de contrato que tomó Codex y confirmo**: `credits: null` significa inventario
+desconocido y `credits: []` significa cero créditos. Es la regla "un dato ausente no es un
+cero" llevada al formato de la respuesta, y era justo lo que faltaba por definir.
+
+**Nit, no bloqueante**: en la misma respuesta de `/v1/risk`, un `latest_start` sale con
+desplazamiento local (`...+01:00`) y otro en UTC (`...Z`). Los dos son RFC3339 válidos y
+apuntan al instante correcto, pero vienen de rutas de código distintas y un contrato debería
+normalizar a UTC en el cable. Queda como `C-12`.
+
+**Observación sobre tus datos, no sobre el código**: el campo `owner` sale con el valor de tu
+configuración, que hoy identifica al cliente real. La API es solo de loopback, pero la factoría
+va a **persistir** ese valor en su propia base y puede acabar en sus registros o artefactos. Si
+algún día eso se comparte, el nombre viaja. Cambiarlo en tu configuración es decisión tuya;
+`aisched` hace lo correcto al devolver lo que declaraste.
+
+**Pregunta abierta para `S-4`, no para esta tarea**: los endpoints de escritura irán sobre el
+mismo puerto de loopback sin autenticación, así que cualquier proceso local podrá reservar y
+registrar consumo. Para lectura es aceptable. Antes de `S-4` hay que decidir si hace falta un
+secreto compartido en un fichero con permisos restringidos.
+
+### C-12 · Normalizar las fechas de `/v1` a UTC · prioridad baja · lista · Codex
+
+En una misma respuesta de `/v1/risk`, un `latest_start` sale con desplazamiento local y otro en
+UTC, porque se construyen en rutas distintas. Ambos son válidos y el instante es correcto, pero
+un contrato versionado no debería variar la representación entre elementos de la misma lista.
+
+**Aceptación**: toda fecha de las cuatro rutas de `/v1` se serializa en UTC con `Z`; un test
+recorre el JSON de las cuatro rutas y falla si encuentra un desplazamiento distinto de `Z`; los
+instantes no cambian, verificado comparando antes y después sobre el mismo fixture.
 
 ### S-4 es el único que toca el diseño interno
 

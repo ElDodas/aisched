@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -108,6 +110,75 @@ func TestServerRequiresLoopbackHost(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatalf("expected one build for the valid requests, got %d", calls)
+	}
+}
+
+func TestServerAllowsConfiguredHosts(t *testing.T) {
+	for _, tt := range []struct {
+		host string
+		want int
+	}{
+		{"mac.example.ts.net:8742", http.StatusOK},
+		{"MAC.example.ts.net:8742", http.StatusOK},
+		{"mac.example.ts.net", http.StatusForbidden},
+		{"mac.example.ts.net:8743", http.StatusForbidden},
+		{"mac.example.ts.net:08742", http.StatusForbidden},
+		{"evil.mac.example.ts.net:8742", http.StatusForbidden},
+		{"mac.example.ts.net.evil.test:8742", http.StatusForbidden},
+		{"ejemplo.test:8742", http.StatusForbidden},
+	} {
+		for _, path := range []string{"/", "/api/plan"} {
+			t.Run(tt.host+path, func(t *testing.T) {
+				calls := 0
+				s := &planServer{
+					allowedHosts: []string{"mac.example.ts.net:8742"},
+					now:          func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) },
+					build: func(context.Context) ([]accountPlan, error) {
+						calls++
+						return []accountPlan{}, nil
+					},
+				}
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Host = tt.host
+				w := httptest.NewRecorder()
+				s.handler().ServeHTTP(w, r)
+				if w.Code != tt.want {
+					t.Fatalf("status = %d, want %d", w.Code, tt.want)
+				}
+				wantCalls := 0
+				if path == "/api/plan" && tt.want == http.StatusOK {
+					wantCalls = 1
+				}
+				if calls != wantCalls {
+					t.Fatalf("plan builder called %d times, want %d", calls, wantCalls)
+				}
+			})
+		}
+	}
+}
+
+func TestServeRejectsUnsafeStartup(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		addr string
+		host string
+		want string
+	}{
+		{"non-loopback address", "0.0.0.0:8742", "mac.example.ts.net:8742", `refusing to listen on "0.0.0.0"`},
+		{"invalid allowed host", "127.0.0.1:8742", "mac.example.ts.net", `invalid serve_allowed_hosts entry "mac.example.ts.net"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte(`serve_allowed_hosts = ["`+tt.host+`"]`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("AISCHED_CONFIG", path)
+			cmd := newCommand(time.Now)
+			cmd.SetArgs([]string{"serve", "--addr", tt.addr})
+			if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("serve error = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 

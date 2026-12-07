@@ -1,0 +1,211 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	v1 "github.com/eldodas/aisched/api/v1"
+	"github.com/eldodas/aisched/internal/model"
+)
+
+func (s *planServer) registerV1(mux *http.ServeMux) {
+	mux.Handle("GET /v1/accounts", planRead(s, false, accountV1))
+	mux.Handle("GET /v1/capacity", planRead(s, true, capacityV1))
+	mux.Handle("GET /v1/resets", planRead(s, true, resetsV1))
+	mux.Handle("GET /v1/risk", planRead(s, false, riskV1))
+}
+
+type planObservation struct {
+	at     time.Time
+	failed bool
+}
+
+func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan, planObservation) (T, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		status := s.refreshPlan(r.Context())
+		plans := s.cachedPlans
+		observation := planObservation{at: s.cachedAt, failed: s.lastErr != nil}
+		s.mu.Unlock()
+
+		w.Header().Set("Cache-Control", "no-store")
+		if status != http.StatusOK {
+			writeV1Error(w, status)
+			return
+		}
+		var accountID string
+		if filterAccount {
+			accountID = r.URL.Query().Get("account")
+		}
+		result := make([]T, 0, len(plans))
+		for _, ap := range plans {
+			if accountID != "" && ap.Account.ID != accountID {
+				continue
+			}
+			item, err := convert(ap, observation)
+			if err != nil {
+				writeV1Error(w, http.StatusInternalServerError)
+				return
+			}
+			result = append(result, item)
+		}
+		if accountID != "" && len(result) == 0 {
+			writeV1Error(w, http.StatusNotFound)
+			return
+		}
+		body, err := json.Marshal(result)
+		if err != nil {
+			writeV1Error(w, http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(body)
+	}
+}
+
+func writeV1Error(w http.ResponseWriter, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": http.StatusText(status)})
+}
+
+func accountV1(ap accountPlan, observation planObservation) (v1.Account, error) {
+	a := ap.Account
+	auth := v1.AuthUnknown
+	if ap.quotaReadOK && !observation.failed {
+		auth = v1.AuthOK
+	}
+	return v1.Account{ID: a.ID, Provider: string(a.Provider), Plan: a.Plan, Owner: a.Owner, Policy: string(a.Policy), AuthStatus: auth}, nil
+}
+
+func windowProvenance(ap accountPlan, w model.Window) v1.Provenance {
+	p := v1.Provenance{Source: w.Source, ObservedAt: w.CapturedAt, Confidence: v1.Confidence(ap.sampleConfidence)}
+	if w.Source == "" && w.CapturedAt.IsZero() && ap.CapturedAt != nil {
+		p.Source, p.ObservedAt = ap.Source, *ap.CapturedAt
+	}
+	return p
+}
+
+func capacityV1(ap accountPlan, observation planObservation) (v1.Capacity, error) {
+	out := v1.Capacity{AccountID: ap.Account.ID, Windows: make([]v1.Window, 0, len(ap.Windows))}
+	for _, w := range ap.Windows {
+		window := v1.Window{
+			Kind: string(w.Kind), Scope: w.Scope, UsedPercent: w.UsedPercent,
+			RemainingPercent: 100 - w.UsedPercent, DurationSeconds: w.Duration.Seconds(),
+			Started: w.Started, Provenance: windowProvenance(ap, w),
+		}
+		if reset, ok := w.ResetsAt(); ok {
+			window.ResetAt = &reset
+		}
+		if err := window.Validate(); err != nil {
+			return out, err
+		}
+		out.Windows = append(out.Windows, window)
+	}
+	points := ap.WindowPoints
+	out.WindowPoints = v1.WindowPoints{Value: points.Value, Provenance: v1.Provenance{
+		Source: points.Source, ObservedAt: observation.at, Confidence: v1.Confidence(points.Confidence),
+	}}
+	switch points.Source {
+	case "observation":
+		if points.Observation == nil {
+			return out, errors.New("window points observation missing")
+		}
+		out.WindowPoints.ObservedAt = points.Observation.CapturedAt
+	case "configuration", "inherited_seed":
+	default:
+		return out, errors.New("invalid window points source")
+	}
+	if o := points.Observation; o != nil {
+		// La semilla con señal insuficiente también conserva la procedencia de su cota.
+		out.WindowPoints.ObservedAt = o.CapturedAt
+		out.WindowPoints.Windows = o.Windows
+		if o.Interval != nil {
+			out.WindowPoints.IntervalMin = &o.Interval.Min
+			out.WindowPoints.IntervalMax = o.Interval.Max
+		}
+	}
+	return out, out.WindowPoints.Validate()
+}
+
+func resetsV1(ap accountPlan, observation planObservation) (v1.ResetInventory, error) {
+	out := v1.ResetInventory{AccountID: ap.Account.ID, Provenance: v1.Provenance{
+		Source: "resolver", ObservedAt: observation.at, Confidence: v1.ConfidenceUnknown,
+	}}
+	if inv := ap.inventory; inv != nil && inv.InventoryKnown {
+		out.Provenance = v1.Provenance{Source: inv.Source, ObservedAt: inv.CapturedAt, Confidence: v1.Confidence(inv.Confidence)}
+		if inv.Confidence != model.Unknown {
+			out.Credits = make([]v1.ResetCredit, 0, len(inv.ResetCredits))
+			for _, r := range inv.ResetCredits {
+				credit := v1.ResetCredit{
+					ID: r.ID, Title: r.Title, Status: r.Status, ExpiresAt: r.ExpiresAt, GrantedAt: r.GrantedAt,
+					ApplicableNow: r.ApplicableNow, UsableNow: r.UsableNow, Provenance: out.Provenance,
+				}
+				// Los créditos individuales de Codex no informan de esos contadores.
+				if r.Provider == model.Claude {
+					credit.ResetsLeft, credit.ResetsTotal = &r.ResetsLeft, &r.ResetsTotal
+				}
+				out.Credits = append(out.Credits, credit)
+			}
+		}
+	}
+	return out, out.Provenance.Validate()
+}
+
+func riskV1(ap accountPlan, observation planObservation) (v1.AccountRisk, error) {
+	out := v1.AccountRisk{AccountID: ap.Account.ID, Provenance: v1.Provenance{
+		Source: "plan", ObservedAt: observation.at, Confidence: v1.ConfidenceUnknown,
+	}}
+	if ap.Report == nil || ap.Report.Month == nil {
+		return out, out.Provenance.Validate()
+	}
+	p := v1.Provenance{Source: "plan", ObservedAt: observation.at, Confidence: v1.Confidence(ap.Report.Month.Confidence)}
+	for _, w := range ap.Windows {
+		if w.Scope != "all" || (w.Kind != model.Weekly && w.Kind != model.Session) {
+			continue
+		}
+		input := windowProvenance(ap, w)
+		if err := input.Validate(); err != nil {
+			return out, err
+		}
+		if input.ObservedAt.Before(p.ObservedAt) {
+			p.ObservedAt = input.ObservedAt
+		}
+		if input.Confidence == v1.ConfidenceUnknown {
+			p.Confidence = v1.ConfidenceUnknown
+		}
+	}
+	if inv := ap.inventory; inv != nil && inv.InventoryKnown {
+		inventory := v1.Provenance{Source: inv.Source, ObservedAt: inv.CapturedAt, Confidence: v1.Confidence(inv.Confidence)}
+		if err := inventory.Validate(); err != nil {
+			return out, err
+		}
+		if len(ap.Report.Credits) > 0 && inventory.ObservedAt.Before(p.ObservedAt) {
+			p.ObservedAt = inventory.ObservedAt
+		}
+		if inv.Confidence != model.Unknown && p.Confidence != v1.ConfidenceUnknown {
+			out.Credits = make([]v1.Risk, 0, len(ap.Report.Credits))
+			for _, c := range ap.Report.Credits {
+				out.Credits = append(out.Credits, v1.Risk{
+					CreditID: c.ID, Status: c.Status, Value: c.Value, AtRiskPercent: 100 - c.Value,
+					LatestStart: timeOrNil(c.LatestStart), UsefulExpiry: c.UsefulExpiry, Provenance: p,
+				})
+			}
+		}
+	}
+	out.Provenance = p
+	out.WeeklyLoss = make([]v1.WeeklyLoss, 0, len(ap.Report.Month.Weeks))
+	for _, week := range ap.Report.Month.Weeks {
+		out.WeeklyLoss = append(out.WeeklyLoss, v1.WeeklyLoss{From: week.From, To: week.To, LostPoints: week.Lost, Provenance: p})
+	}
+	return out, p.Validate()
+}
+
+func timeOrNil(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}

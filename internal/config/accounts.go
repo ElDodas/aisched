@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,7 @@ func setAccount(account *model.Account, key, value string) error {
 	switch key {
 	case "projects":
 		projects, ok := stringList(value)
-		if !ok {
+		if !ok || slices.Contains(projects, "") {
 			return bad
 		}
 		account.Projects = projects
@@ -81,7 +82,7 @@ func stringList(value string) ([]string, bool) {
 			return nil, false
 		}
 		v, err := strconv.Unquote(quoted)
-		if err != nil || v == "" {
+		if err != nil {
 			return nil, false
 		}
 		values = append(values, v)

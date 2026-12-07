@@ -73,6 +73,10 @@ type accountPlan struct {
 	Report       *plan.Report          `json:"report,omitempty"`
 	Rate         plan.Rate             `json:"session_rate"`
 	Skipped      string                `json:"skipped,omitempty"`
+
+	sampleConfidence model.Confidence
+	inventory        *model.Sample
+	quotaReadOK      bool
 }
 
 func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, o options) error {
@@ -112,12 +116,15 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 	for _, pr := range status.Providers {
 		p, points := accountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID])
 		ap := accountPlan{Account: pr.Account, WindowPoints: points, Warnings: pr.Warnings, Fallback: pr.Fallback, Events: pr.Events}
+		ap.inventory = pr.Inventory
 		if !o.restartsExplicit {
 			redemption := learned.redemptionFor(pr.Account)
 			ap.Redemption = &redemption
 		}
 		if pr.Sample != nil {
 			ap.Windows, ap.Source, ap.CapturedAt = pr.Sample.Windows, pr.Sample.Source, &pr.Sample.CapturedAt
+			ap.sampleConfidence = pr.Sample.Confidence
+			ap.quotaReadOK = !pr.Failed && !pr.Sample.Stale
 		}
 		switch {
 		case pr.Account.Policy != model.Maximize:

@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -41,6 +43,9 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			}
 			h := newServer(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
 			fmt.Fprintf(cmd.OutOrStdout(), "aisched en http://%s\n", addr)
+			if len(c.ServeAllowedHosts) > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "aisched admite autoridades Host adicionales: %q\n", c.ServeAllowedHosts)
+			}
 			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
 			return srv.ListenAndServe()
 		},
@@ -70,12 +75,16 @@ func loopbackOnly(addr string) error {
 }
 
 // requireLoopbackHost comprueba la autoridad HTTP antes de servir datos locales.
-func requireLoopbackHost(next http.Handler) http.Handler {
+func requireLoopbackHost(next http.Handler, allowedHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, port, err := net.SplitHostPort(r.Host)
 		number, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || portErr != nil || number == 0 || net.JoinHostPort(host, port) != r.Host ||
-			(host != "127.0.0.1" && host != "localhost" && host != "::1") {
+		if err != nil || portErr != nil || number == 0 || net.JoinHostPort(host, port) != r.Host {
+			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+			return
+		}
+		if host != "127.0.0.1" && host != "localhost" && host != "::1" &&
+			!slices.ContainsFunc(allowedHosts, func(authority string) bool { return strings.EqualFold(authority, r.Host) }) {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
@@ -84,12 +93,14 @@ func requireLoopbackHost(next http.Handler) http.Handler {
 }
 
 type planServer struct {
-	mu       sync.Mutex
-	build    func(ctx context.Context) ([]accountPlan, error)
-	now      func() time.Time
-	refresh  time.Duration
-	cached   []byte
-	cachedAt time.Time
+	allowedHosts []string
+	mu           sync.Mutex
+	build        func(ctx context.Context) ([]accountPlan, error)
+	now          func() time.Time
+	refresh      time.Duration
+	cached       []byte
+	cachedPlans  []accountPlan
+	cachedAt     time.Time
 	// tried y lastErr: el último intento, haya salido bien o no. Un fallo también cuenta
 	// para el refresco; si no, cada petición volvía a consultar las API (y a provocar 429).
 	tried   time.Time
@@ -97,7 +108,7 @@ type planServer struct {
 }
 
 func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) http.Handler {
-	s := &planServer{now: now, refresh: refresh, build: func(ctx context.Context) ([]accountPlan, error) {
+	s := &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, build: func(ctx context.Context) ([]accountPlan, error) {
 		return buildPlans(ctx, c, now, "", o)
 	}}
 	return s.handler()
@@ -111,7 +122,8 @@ func (s *planServer) handler() http.Handler {
 		_, _ = w.Write(indexHTML)
 	})
 	mux.HandleFunc("GET /api/plan", s.handlePlan)
-	return requireLoopbackHost(mux)
+	s.registerV1(mux)
+	return requireLoopbackHost(mux, s.allowedHosts)
 }
 
 // handlePlan sirve el plan, recalculado como mucho una vez por refresh: cada cálculo
@@ -121,6 +133,23 @@ func (s *planServer) handlePlan(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	if status := s.refreshPlan(r.Context()); status != http.StatusOK {
+		w.WriteHeader(status)
+		if status == http.StatusBadGateway {
+			msg := "plan not available yet"
+			if s.lastErr != nil {
+				msg = s.lastErr.Error()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+		}
+		return
+	}
+	_, _ = w.Write(s.cached)
+}
+
+// refreshPlan comparte el mismo intento y la misma instantánea entre ambas APIs.
+// Se llama con s.mu adquirido.
+func (s *planServer) refreshPlan(ctx context.Context) int {
 	// Sin ningún plan bueno todavía se reintenta antes: la primera carga no debe quedarse
 	// cinco minutos en error por un fallo pasajero.
 	every := s.refresh
@@ -128,35 +157,22 @@ func (s *planServer) handlePlan(w http.ResponseWriter, r *http.Request) {
 		every = min(every, 30*time.Second)
 	}
 	if s.tried.IsZero() || s.now().Sub(s.tried) >= every {
-		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 		defer cancel()
 		s.tried = s.now()
 		plans, err := s.build(ctx)
 		s.lastErr = err
-		if err != nil {
-			if s.cached == nil {
-				w.WriteHeader(http.StatusBadGateway)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-				return
-			}
-			// Se sirve el último plan válido; la interfaz muestra su antigüedad.
-		} else {
+		if err == nil {
 			body, err := json.Marshal(map[string]any{"generated_at": s.now(), "accounts": plans})
 			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				return
+				return http.StatusInternalServerError
 			}
-			s.cached, s.cachedAt = body, s.now()
+			s.cached, s.cachedAt, s.cachedPlans = body, s.now(), plans
 		}
+		// Si falla la recogida, se conserva la última instantánea válida.
 	}
 	if s.cached == nil {
-		w.WriteHeader(http.StatusBadGateway)
-		msg := "plan not available yet"
-		if s.lastErr != nil {
-			msg = s.lastErr.Error()
-		}
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-		return
+		return http.StatusBadGateway
 	}
-	_, _ = w.Write(s.cached)
+	return http.StatusOK
 }

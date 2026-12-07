@@ -92,7 +92,7 @@ still works, on slightly older data.
 ### What leaves your machine
 
 Nothing, beyond the quota queries to the providers themselves. The database is a local
-SQLite file. The web server listens on loopback and accepts requests addressed to
+SQLite file. The web server listens on loopback and by default accepts requests addressed to
 `127.0.0.1`, `localhost` or `[::1]` with an explicit port. There is no telemetry. The
 application reads credentials in place and keeps them out of its files and logs.
 
@@ -127,6 +127,29 @@ Command Line Tools.
 `~/.config/aisched/config.toml` needs `allow_codex_api = true` and
 `allow_claude_api = true` to read the usage APIs (GET requests only). Without them, only
 local files are read.
+
+### View the web interface from your phone
+
+On the Mac, add the Tailscale hostname and HTTPS port to the top level of `config.toml`
+and restart `aisched serve`. The server continues to listen on loopback.
+
+```toml
+serve_allowed_hosts = ["mac.example.ts.net:8742"]
+```
+
+Run `tailscale serve --bg --https=<port> http://127.0.0.1:8742` on the Mac, replacing
+`<port>` with the HTTPS port in the configured entry. From your phone on the same
+tailnet, open the HTTPS URL with that exact hostname and port, for example
+`https://mac.example.ts.net:8742`.
+
+---
+
+## Read API
+
+`aisched serve` serves `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` and `/v1/risk`.
+Use `?account=<id>` to filter capacity or reset inventory. The routes use the same
+host check and refresh interval as the web plan. Go consumers can import
+`github.com/eldodas/aisched/api/v1` and use `Client{BaseURL: "http://127.0.0.1:8742"}`.
 
 ---
 
@@ -216,7 +239,7 @@ Requires Go 1.26+ and access to the module proxy to resolve dependencies.
 
 ```sh
 go mod tidy
-gofmt -w cmd internal
+make fmt
 make check
 mkdir -p bin
 CGO_ENABLED=0 go build -o bin/aisched ./cmd/aisched

@@ -3,6 +3,8 @@ allow_codex_api = false
 allow_claude_api = false
 timeout = "30s"
 freshness = "5m"
+# Solo tiene sentido detrás de un proxy de la red privada.
+# serve_allowed_hosts = ["mac.example.ts.net:8742"]
 # Rutas opcionales (cadenas entre comillas, sin expansión de ~):
 # db = "/ruta/a/aisched.db"
 # claude_snapshot = "/ruta/a/claude-usage.json"

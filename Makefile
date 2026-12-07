@@ -12,7 +12,7 @@ vet:
 check: build test vet
 
 fmt:
-	gofmt -w cmd internal
+	gofmt -w api cmd internal
 
 .PHONY: install install-agents uninstall-agents
 
