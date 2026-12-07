@@ -567,7 +567,11 @@ F2-4. Necesita decisión del usuario y tarea propia.
 ## Correcciones de la revisión del 2026-12-05
 
 Vienen de [`REVISION.md`](REVISION.md), que las detalla con evidencia y corrección
-propuesta. Aquí van con identificador, orden y criterios para delegarlas. **Van antes de
+propuesta.
+
+> **Numeración.** Dos sesiones trabajan sobre este repositorio y el 2026-12-08 chocaron en
+> `C-11` y `C-12`. Antes de añadir una tarea `C-<n>`, comprobar el número más alto que ya existe
+> en este archivo, **incluido lo sin commitear**. Van por `C-14`. Aquí van con identificador, orden y criterios para delegarlas. **Van antes de
 abrir la Fase 6**: son la base sobre la que se apoya todo lo que exponga el contrato.
 
 ### C-1 · Claves de notificación estables · prioridad alta · hecha · Codex
@@ -930,7 +934,10 @@ Dos cambios que no pedía la especificación, revisados y aceptados:
 (`host:08742`). Como la comparación es exacta, esa entrada no coincidiría nunca con lo que
 manda un navegador. Inofensivo.
 
-### C-11 · Concordancia y preposiciones en la salida · prioridad baja · lista · Codex
+### C-13 · Concordancia de singular y plural en la salida · prioridad baja · lista · Codex
+
+*(Era `C-11`. Renumerada el 2026-12-08: la sesión de la factoría usó `C-11` para la tarea de
+acceso por la red privada, que ya está implementada, así que esta se mueve.)*
 
 Defectos de redacción observados en la salida real de `aisched plan` el 2026-12-07, todos en
 texto que se le muestra al usuario:
@@ -939,6 +946,47 @@ texto que se le muestra al usuario:
 - `1 días muertos` → singular cuando la cifra es 1.
 **Aceptación**: un caso con 1 ventana y 1 día muerto se imprime en singular; un caso con 0 y
 con 2 o más, en plural; test de tabla sobre las dos cifras con 0, 1 y 2.
+
+
+### C-12 · Logs acotados y reinicio sin bucle en los LaunchAgents · prioridad media · lista · Codex
+
+Sale de `F0-8` de la factoría, que exige servicios de usuario con logs rotados y reinicio con
+espera creciente. Hoy los dos agentes (`serve` y `notify`) escriben en ficheros que crecen
+sin límite. Y `local.aisched.serve` tiene `KeepAlive` a `true`: si el puerto está ocupado,
+`serve` sale y `launchd` lo relanza cada 10 segundos, indefinidamente. Se vio el 2026-12-08
+al reiniciarlo.
+
+Cambios:
+
+- **Log con tamaño acotado.** Nueva opción global `--log-file <ruta>`. Si está puesta, la
+  salida que hoy va a stdout y stderr del comando va a ese fichero. Antes de cada escritura,
+  si el fichero pasa de 1 MiB, se renombra a `<ruta>.1` (sustituyendo la copia anterior) y
+  se empieza uno nuevo. Solo una copia de respaldo. Sin la opción, el comportamiento no
+  cambia.
+- **`serve` no sale si el puerto está ocupado.** Si `ListenAndServe` falla por dirección en
+  uso, reintenta con espera creciente (1 s, 2 s, 4 s… hasta un tope de 60 s), y lo registra
+  en el log una vez por intento. Cualquier otro error de escucha sale con código distinto de
+  0, como ahora. La validación de `--addr` (solo loopback) sigue antes de todo.
+- **Plists.** `serve` y `notify` pasan `--log-file __HOME__/.local/share/aisched/<nombre>.log`.
+  `StandardOutPath` y `StandardErrorPath` apuntan a `<nombre>.launchd.log`, que solo recoge
+  lo que escape del proceso (pánicos), así que se queda pequeño. En `serve`, `KeepAlive` pasa
+  a `<dict><key>SuccessfulExit</key><false/></dict>` y se añade `ThrottleInterval` de 30.
+- README (inglés y español): una línea sobre dónde están los logs y su límite.
+
+Fuera de alcance: la app de Swift y su plist, rotación por tiempo, compresión, `newsyslog`
+(necesita root).
+
+**Aceptación**:
+
+- Test del escritor: con un límite pequeño inyectado, al superarlo existe `<ruta>.1` con el
+  contenido anterior y `<ruta>` empieza vacío; una segunda rotación sustituye a `.1`; nunca
+  hay más de dos ficheros.
+- Test de `serve` con el puerto ocupado por un listener del propio test: no sale, reintenta
+  con esperas crecientes (reloj o función de espera inyectada, sin dormir de verdad) y sirve
+  en cuanto el puerto se libera.
+- `--addr 0.0.0.0:8742` sigue rechazándose antes de cualquier reintento.
+- Los dos plists son XML válido (`plutil -lint`) y conservan el marcador `__HOME__`.
+- `make check` y `gofmt` limpios.
 
 ---
 
@@ -1087,7 +1135,7 @@ cero" llevada al formato de la respuesta, y era justo lo que faltaba por definir
 **Nit, no bloqueante**: en la misma respuesta de `/v1/risk`, un `latest_start` sale con
 desplazamiento local (`...+01:00`) y otro en UTC (`...Z`). Los dos son RFC3339 válidos y
 apuntan al instante correcto, pero vienen de rutas de código distintas y un contrato debería
-normalizar a UTC en el cable. Queda como `C-12`.
+normalizar a UTC en el cable. Queda como `C-14`.
 
 **Observación sobre tus datos, no sobre el código**: el campo `owner` sale con el valor de tu
 configuración, que hoy identifica al cliente real. La API es solo de loopback, pero la factoría
@@ -1095,12 +1143,29 @@ va a **persistir** ese valor en su propia base y puede acabar en sus registros o
 algún día eso se comparte, el nombre viaja. Cambiarlo en tu configuración es decisión tuya;
 `aisched` hace lo correcto al devolver lo que declaraste.
 
-**Pregunta abierta para `S-4`, no para esta tarea**: los endpoints de escritura irán sobre el
-mismo puerto de loopback sin autenticación, así que cualquier proceso local podrá reservar y
-registrar consumo. Para lectura es aceptable. Antes de `S-4` hay que decidir si hace falta un
-secreto compartido en un fichero con permisos restringidos.
+**Pregunta abierta para `S-4`, y ahora más urgente**: los endpoints de escritura irán sobre el
+mismo puerto sin autenticación, así que cualquier proceso local podrá reservar capacidad y
+registrar consumo.
 
-### C-12 · Normalizar las fechas de `/v1` a UTC · prioridad baja · lista · Codex
+Lo que cambia la premisa: el commit `073b433` añade `serve_allowed_hosts`, que permite
+autoridades `Host` adicionales para servir la web por la tailnet. El cotejo es exacto sobre la
+autoridad completa y la lista está vacía por omisión, así que el comportamiento por omisión no
+cambia y el *DNS rebinding* sigue bloqueado. Pero **las rutas `/v1` heredan esa lista**: si se
+configura un nombre de la tailnet, el contrato deja de ser solo de loopback y pasa a ser
+alcanzable desde cualquier dispositivo de la tailnet.
+
+Para las cuatro rutas de lectura es tolerable: exponen consumo y reinicios, nunca credenciales.
+Para `S-4` y `S-5`, que **escriben**, no lo es: un dispositivo de la tailnet podría reservar
+capacidad o inyectar consumo falso en la calibración. Antes de `S-4` hay que decidir una de dos:
+que las rutas de escritura ignoren `serve_allowed_hosts` y acepten solo loopback, o un secreto
+compartido en un fichero con permisos restringidos. **Mi recomendación es la primera**: es más
+simple, no añade gestión de secretos, y la factoría corre en la misma máquina que el scheduler
+por diseño.
+
+### C-14 · Normalizar las fechas de `/v1` a UTC · prioridad baja · lista · Codex
+
+*(Era `C-12`. Renumerada el 2026-12-08 por el mismo motivo: `C-12` quedó para los logs
+acotados y los LaunchAgents.)*
 
 En una misma respuesta de `/v1/risk`, un `latest_start` sale con desplazamiento local y otro en
 UTC, porque se construyen en rutas distintas. Ambos son válidos y el instante es correcto, pero
