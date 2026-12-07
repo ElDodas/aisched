@@ -388,6 +388,47 @@ solo el inicio de sesión cuando llegue la cuenta.
 
 ---
 
+### 2.6 El proveedor puede reiniciar la semana por su cuenta (observado el 2026-12-03)
+
+**CONFIRMADO en este equipo.** La ventana semanal de Codex se reinició sola, sin canje de un
+reinicio extraordinario y sin ningún aviso.
+
+| Momento | Ventana semanal | Reinicio previsto | Inventario de reinicios |
+|---|---|---|---|
+| Antes (2026-12-02) | 13 % | 2026-12-09 18:44 | 2 disponibles |
+| 2026-12-03, entre 04:47 y 08:41 | **0 %, sin iniciar** | — (ventana no iniciada) | **2 disponibles, sin cambio** |
+| Al volver a usarlo (2026-12-05) | arranca de nuevo | 2026-12-12 16:37 | 2 disponibles |
+
+Que el inventario no cambiara es la prueba de que no fue un canje: un canje consume una
+unidad. Y la ventana quedó **sin iniciar**, coherente con §2.4: volvió al estado previo al
+primer uso, con `reset_at` provisional.
+
+**Qué funcionó bien.** El detector de canjes (`internal/engine/plan/redeem.go`) **no** lo tomó
+por un canje, porque exige que la ventana estuviera por encima del 90 % antes de la caída. No
+se escribió nada en `learned.json`: no se aprendió un dato falso. La regla de "dos lecturas
+compatibles antes de publicar un salto a casi cero" (`AGENTS.md`, reglas de datos) hizo su
+trabajo.
+
+**Qué implica para el motor.**
+
+- La fecha de reinicio semanal es una **predicción del proveedor, no un compromiso**. Puede
+  adelantarse sin motivo visible desde el cliente.
+- Un plan de caducidades construido sobre esa fecha tiene una fuente de error que el modelo no
+  representa hoy. Al adelantarse el reinicio, los canjes previstos se mueven y una semana que
+  iba a perder cuota deja de perderla, **en silencio**.
+- Hace falta distinguir tres cosas que hoy se parecen en los datos: reinicio natural a su
+  hora, canje de un reinicio extraordinario, y **reinicio anticipado del proveedor**. Las dos
+  primeras ya se distinguen; la tercera no tiene representación.
+- Tarea `C-4` en `TASKS.md`: evento `early_reset` cuando la semanal cae a casi cero, el
+  inventario no cambia y faltaban más de 2 h para el reinicio previsto, con aviso informativo
+  al usuario.
+
+**Causa desconocida.** No se sabe si fue un ajuste del proveedor, un cambio de plan o un
+incidente. No se especula: queda registrado como comportamiento observado una vez. Si vuelve a
+ocurrir, hay que anotar la fecha aquí y revisar si es periódico.
+
+---
+
 ## 3. Limitaciones técnicas de cada proveedor
 
 1. **No hay API oficial de cuotas en ninguno de los dos.** Todo consumo en frío depende

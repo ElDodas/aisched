@@ -116,6 +116,49 @@ falta, la web sigue siendo el mismo código y Tauri se puede retomar sin tocar e
 
 **Firma**: ad hoc (`codesign --sign -`), suficiente para uso personal sin distribución.
 
+### ADR-006 — Retención del histórico por archivado, no por borrado
+
+**Fecha**: 2026-12-07. **Decidido por el usuario** entre las dos opciones planteadas.
+
+**Problema**: la base crece unos 8,1 MB cada 3 días, con unas 730 muestras diarias y ~1,2 MB
+de payload al día. Son **~1 GB al año**, y la regla de datos del proyecto dice que el
+histórico es append-only: no se borra y no se sobreescribe. Así que solo puede crecer. La
+mayoría de esas muestras son redundantes: capturas consecutivas en las que no cambió nada.
+
+**Decisión**: archivado por resolución decreciente.
+
+- Las muestras de los últimos **30 días** se conservan íntegras. Es el rango que usan el
+  motor de ritmo, el detector de canjes y la calibración.
+- Pasados 30 días se conserva **una muestra por hora**, más, obligatoriamente y sin excepción:
+  toda muestra en la que cambie el porcentaje de una ventana, toda transición de ventana
+  iniciada a no iniciada o al revés, toda muestra en la que cambie el inventario de reinicios,
+  y los extremos de cada ventana.
+- El resto **se mueve** a una base de archivo aparte (`history-archive.db`). No se borra. La
+  base principal queda con la resolución reducida y el archivo conserva el original.
+- El archivado es un comando explícito, nunca automático al arrancar. Deja constancia de qué
+  rango movió y cuántas muestras, y es idempotente.
+
+**Por qué no la alternativa**: bajar la frecuencia de muestreo cuando nadie mira la web genera
+menos datos y no necesita limpieza, pero sacrifica resolución **en el presente**, que es justo
+lo que necesita la calibración del ratio por cuenta (`F2-5`) y la Fase 5. Hoy la debilidad
+principal del proyecto es que planifica sobre semillas heredadas; reducir la señal con la que
+se van a calibrar empeora eso para ahorrar disco, que es el recurso más barato de los dos.
+
+**Compatibilidad con la regla append-only**: la regla existe para que una medición no se
+reescriba nunca y las correcciones sean muestras posteriores. Mover una muestra a otra base no
+la reescribe ni la contradice. Los triggers que bloquean `UPDATE` y `DELETE` en
+`internal/store/store.go` **no se relajan**: el archivado necesita su propia ruta explícita,
+auditada, y no una excepción general a los triggers.
+
+**Coste aceptado**: una consulta que necesite resolución fina de hace más de 30 días tiene que
+abrir el archivo. Es un caso raro y vale la pena.
+
+**Pendiente**: tarea propia en `TASKS.md`, no incluida en las correcciones `C-1` a `C-7`. No
+es urgente: a 1 GB al año hay margen, y el archivado tiene que escribirse con cuidado porque
+toca el histórico.
+
+---
+
 ---
 
 ## 3. Capas

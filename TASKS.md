@@ -6,8 +6,9 @@ Las tareas están redactadas para delegarse en Codex, con criterios de aceptaci�
 verificables. Contexto obligatorio antes de empezar cualquiera:
 [`ARCHITECTURE.md`](ARCHITECTURE.md) y [`AGENTS.md`](AGENTS.md).
 
-Convención de identificadores: `F<fase>-<n>`. Estado: `bloqueada` · `lista` ·
-`en curso` · `en revisión` · `hecha`.
+Convención de identificadores: `F<fase>-<n>` para trabajo de fase, `C-<n>` para
+correcciones de la revisión del 2026-12-05 y `S-<n>` para el contrato con la factoría
+(Fase 6). Estado: `bloqueada` · `lista` · `en curso` · `en revisión` · `hecha`.
 
 ---
 
@@ -20,7 +21,7 @@ Convención de identificadores: `F<fase>-<n>`. Estado: `bloqueada` · `lista` ·
 | "CQ" | Sin identificar, cerrado como no aplicable |
 | ADR-001 · arquitectura | Aplicación independiente con clientes nativos. **CodexBar no se instala** |
 | ADR-002 · optimizador | Heurística en el MVP; OR-Tools se reevalúa en la Fase 4 |
-| ADR-003 · lenguaje | **Go 1.23+** |
+| ADR-003 · lenguaje | **Go 1.26+** (subido desde 1.23 por `golang.org/x/text` v0.44) |
 | Lectura en vivo de los endpoints de Codex | Autorizada y realizada; esquemas en `RESEARCH.md` §2.1 |
 | Snapshot de `claude-hud` | Activado en `~/.claude/claude-hud.json` |
 | Repositorio git | Creado, rama `main` |
@@ -66,7 +67,7 @@ directorios; `collect --since` permite importar eventos de sesiones anteriores.
 
 ### F1-1 · Esqueleto del proyecto · hecha · Codex
 
-Módulo Go `github.com/eldodas/aisched`, Go 1.23+. Estructura de
+Módulo Go `github.com/eldodas/aisched`, Go 1.26+. Estructura de
 `ARCHITECTURE.md` §3: `cmd/aisched`, `internal/collect`, `internal/store`,
 `internal/engine`, `internal/model`. Dependencias: `spf13/cobra`,
 `modernc.org/sqlite`. Nada más en el MVP.
@@ -228,6 +229,11 @@ Tres cuentas previstas:
 | `personal-claude` | claude | pro | `maximize` | `CLAUDE_CONFIG_DIR` sin definir → servicio `Claude Code-credentials` |
 | `personal-codex` | codex | plus | `maximize` | `CODEX_HOME` = `~/.codex` |
 | `cliente-1` | claude | team | `mixed` | `CLAUDE_CONFIG_DIR` = `~/.claude-cliente` → servicio `Claude Code-credentials-c0ea7e44` |
+
+> **Nota del 2026-12-07.** La política de la cuenta del cliente en la tabla es la que se
+> preveía al especificar `F1-9`. El usuario decidió el 2026-12-03 configurarla como
+> `maximize`, **sin reserva**, y así está en su configuración real. La política `mixed` sigue
+> implementada y disponible para otros casos; simplemente no se usa hoy. Ver `F1-10`.
 
 Cambios:
 
@@ -483,16 +489,439 @@ menos la reserva; los tres modos producen planes distinguibles sobre el mismo es
 ventana final parcial no cuenta como completa; el plan indica el arranque más tardío
 posible, no solo el más temprano.
 
+### F2-5 · Puntos por ventana por cuenta · depende de F1-9 y F2-1 · hecha · Codex
+
+`plan.Defaults` (`internal/engine/plan/sim.go:75`) asigna 13 puntos por ventana a toda
+cuenta de Claude y 16 a toda cuenta de Codex, en función del proveedor y nada más. Esas
+semillas vienen de `quota-burn-for-t3`, que las declara estimaciones ajustables, y la de 13
+corresponde al plan Pro. La cuenta `cliente-1` es Team: su presupuesto semanal es mayor,
+así que una ventana de 5 h completa consume un **porcentaje menor** de la semana. Con la
+semilla de Pro el motor cree que esa cuenta se agota en unas 7,7 ventanas, deja de proponer
+trabajo antes de tiempo y pierde cuota, que es exactamente lo que el proyecto existe para
+evitar. El problema es del modelo, no de esa cuenta: cualquier plan distinto del semilla
+reproduce el mismo error.
+
+Cambios:
+
+- **Override explícito**: clave opcional `points_per_window` por `[[account]]`, parseada en
+  `setAccount` (`internal/config/accounts.go:23`), con campo `PointsPerWindow *float64` en
+  `model.Account`. Validación equivalente a la de `reserved_points`: número finito, mayor
+  que cero y no mayor que 100. Ausente significa ausente, no cero.
+- **Parámetros por cuenta, no por proveedor**: `cmd/aisched/plan.go:124` construye hoy los
+  `Params` con `plan.Defaults(pr.Account.Provider, time.Local)`. Pasa a resolverse por
+  cuenta, con este orden de precedencia: override de configuración, calibración observada,
+  semilla del proveedor.
+- **Calibración observada**: función nueva en `internal/engine/plan`, con la misma forma que
+  `plan.DetectRedemptions`, que deriva el ratio del histórico de la cuenta. Para cada ventana
+  de sesión que avanza sin que cambie el `resets_at` semanal, el ratio es el incremento del
+  porcentaje semanal dividido por la fracción de sesión consumida. Hay que distinguir
+  explícitamente los tres casos que F2-1 ya separa: sin muestras, con muestras pero sin
+  consumo, y con señal suficiente. Una ventana parcial sirve normalizada, pero se registra
+  con menos confianza que una completa.
+- **Persistencia por cuenta**: el ratio se guarda en `learned.json`
+  (`cmd/aisched/learned.go:17`), hoy indexado solo por proveedor. El ratio tiene que ir
+  indexado por `account.ID`. El cambio de esquema conserva lo ya aprendido. En esta tarea
+  **no** se toca el indexado de `Restarted`; ver la pregunta abierta de abajo.
+- **Procedencia visible**: `aisched plan` y `aisched status` dicen de dónde sale la cifra:
+  configuración, observación (con cuántas ventanas y desde qué fecha) o semilla heredada.
+  Una semilla heredada nunca se presenta como medida.
+
+**Aceptación**: test de tabla del orden de precedencia, con los tres orígenes sobre la misma
+cuenta; un `points_per_window` inválido (cero, negativo, NaN, mayor que 100 o no numérico) se
+rechaza con el mismo tipo de error de configuración que `reserved_points` y nombrando la
+clave; una cuenta sin observaciones mantiene 13 o 16 y la salida lo etiqueta como semilla
+heredada; una cuenta con la ventana semanal al 0 % no produce observación y no inventa un
+ratio; el ratio nunca se calcula cruzando dos `resets_at` semanales distintos; un
+`learned.json` previo con un canje aprendido lo conserva tras la migración; dos cuentas del
+mismo proveedor con ratios distintos nunca comparten la cifra, verificado con
+`personal-claude` y `cliente-1`.
+**Seguridad**: ninguna credencial ni token en la salida, los logs o los errores.
+
+**Revisado por Claude el 2026-12-07.** Cumple los criterios. `make check` en verde, cobertura de
+`cmd/aisched` de 75,2 % a 77,8 %. La precedencia es configuración → observación → semilla; el
+cambio en `model.Account` es puramente aditivo (`PointsPerWindow *float64`); `comparable` en
+`internal/engine/plan/calibration.go` exige `weeklyReset.Equal(prev.weeklyReset)`, así que el
+ratio nunca cruza dos `resets_at` semanales distintos; una sesión sin avance no produce
+observación; y `learned.json` conserva los canjes bajo sus claves de proveedor, con la
+calibración por cuenta bajo la clave reservada `points_per_window`. El test de dos cuentas de
+Claude con cifras distintas (13 heredada frente a 6 propia) está.
+
+**Dos hallazgos de la revisión**, ninguno bloqueante, los dos recogidos como tareas:
+
+- **`C-9`**: la cifra se imprime con hasta seis dígitos significativos y, cuando todas las
+  ventanas observadas son completas, sin la etiqueta de estimación. Los porcentajes de entrada
+  vienen redondeados a enteros por el proveedor, así que la precisión mostrada no existe.
+- **`C-10`**: una ventana cuyo incremento semanal acumulado es 0 se descarta. Por el redondeo a
+  enteros, eso puede descartar ventanas reales de consumo semanal bajo, y sesga el ratio **hacia
+  arriba** justo en el caso que `F2-5` existe para arreglar.
+
+**Pregunta abierta, no resuelta en esta tarea**: `learned.json` indexa `Restarted` —los
+reinicios por semana aprendidos de los canjes reales— por proveedor, así que lo observado en
+`personal-claude` se aplica también a `cliente-1`. Bajo el modelo multicuenta eso es
+probablemente incorrecto, pero cambiarlo altera un comportamiento ya verificado en F2-2 y
+F2-4. Necesita decisión del usuario y tarea propia.
+
 ---
 
-## Fases 3 a 7
+## Correcciones de la revisión del 2026-12-05
 
-Objetivos, entregables y criterios por fase en [`ROADMAP.md`](ROADMAP.md). **No se
-detallan hasta cerrar la fase anterior**, para no planificar sobre estimaciones sin
-calibrar.
+Vienen de [`REVISION.md`](REVISION.md), que las detalla con evidencia y corrección
+propuesta. Aquí van con identificador, orden y criterios para delegarlas. **Van antes de
+abrir la Fase 6**: son la base sobre la que se apoya todo lo que exponga el contrato.
 
-Dependencia crítica de todo lo posterior: la calibración de los puntos semanales por
-ventana completa. Las semillas de 16 (Codex) y 13 (Claude) vienen de los valores por
-omisión de `quota-burn-for-t3`, que las declara estimaciones ajustables y no ratios del
-proveedor. Mientras no haya observaciones propias, el motor planifica sobre una cifra
-heredada.
+### C-1 · Claves de notificación estables · prioridad alta · hecha · Codex
+
+Ver `REVISION.md` §2.1. `notified.json` tiene 19 claves `remind192/…` para el **mismo**
+reinicio de Claude y 12 claves `start/…` para el mismo aviso. La clave de cada aviso incluye
+`c.RedeemAt` con resolución de minuto, el plan se recalcula cada pocos minutos y la fecha de
+canje se mueve con el consumo, así que cada recálculo crea una clave nueva.
+
+La clave de un reinicio pasa a ser `cuenta/ID/caducidad declarada/ordinal del uso`, sin fecha
+de canje. El aviso `redeem` se manda una vez por uso. Si la fecha de canje se adelanta más de
+12 h respecto a la ya avisada, se manda un aviso nuevo y explícito, con su propia clave.
+
+**Aceptación**: diez recálculos con `RedeemAt` desplazándose de minuto en minuto producen un
+solo aviso de cada tipo; un adelanto de más de 12 h produce exactamente un aviso adicional;
+un `notified.json` previo sigue siendo legible tras el cambio de esquema de claves.
+
+**Revisado por Claude el 2026-12-07.** Cumple los tres criterios. La clave pasa a ser
+`cuenta/ID/caducidad declarada/ordinal`, sin fecha de canje, y la caducidad declarada viene de
+`model.ResetCredit.ExpiresAt`, que es una fecha absoluta del proveedor y no un valor derivado
+del momento de captura: por eso la clave es estable entre recálculos. El adelanto se deduplica
+contra la última fecha **comunicada**, guardada en el mapa `announced` del propio
+`notified.json`, no contra la fecha prevista del momento.
+
+**Consecuencia conocida y aceptada**: las claves antiguas se conservan tal cual, así que cada
+aviso que siga pendiente se emite **una vez más** con la clave nueva. Es un duplicado único por
+aviso pendiente, no un retorno del bucle. Si aparece un aviso repetido justo después de este
+cambio, es esto y no una regresión.
+
+### C-2 · Validación de la cabecera `Host` en el servidor · prioridad alta (seguridad) · hecha · Codex
+
+Ver `REVISION.md` §2.3. `serve.go` escucha solo en loopback, pero no valida `Host`. Una
+página web cualquiera podría usar *DNS rebinding* —un dominio propio que resuelve a
+`127.0.0.1`— y leer `GET /api/plan`, que contiene consumo, reinicios, sus IDs y los
+identificadores de cuenta, **incluido el del cliente**. No expone tokens.
+
+Middleware que rechaza con 403 cualquier petición cuyo `Host` no sea `127.0.0.1:<puerto>`,
+`localhost:<puerto>` o `[::1]:<puerto>`.
+
+**Aceptación**: `Host: ejemplo.test` recibe 403; las tres formas válidas reciben 200; la app
+de Swift, que ya usa `127.0.0.1`, sigue funcionando.
+
+**Revisado por Claude el 2026-12-07.** Cumple. El test cubre trece formas de `Host` sobre las
+dos rutas (`/` y `/api/plan`) y comprueba además que una petición rechazada **no llega a la
+aplicación**, que es la propiedad que de verdad importa: cuenta las llamadas al constructor del
+plan y exige que no aumenten.
+
+**Nit, no bloqueante**: el middleware acepta cualquier puerto numérico, no solo el puerto en el
+que escucha. No es un agujero para el ataque que motivó la tarea —un *DNS rebinding* llega con
+el dominio del atacante en `Host` y se rechaza por el nombre— pero comparar con el puerto real
+sería estrictamente mejor. Segundo nit: `[0:0:0:0:0:0:0:1]:8742` se rechaza aunque sea la
+misma dirección que `::1`; los navegadores la normalizan, así que no tiene efecto práctico.
+
+### C-3 · Resumen mensual con planificado, perdido y heredado · prioridad media · hecha · Codex
+
+Ver `REVISION.md` §2.4 y §2.5. Hoy se muestra "semana 4 100,0/174,0 pts", que se lee como si
+se perdieran 74 puntos. No se pierden: `Available` suma el saldo con el que empieza el lunes,
+que es la parte de la semana anterior y está planificada para lunes, martes y miércoles.
+
+Por cada semana natural se muestran **tres** cifras: planificado, perdido de verdad y saldo
+que pasa a la semana siguiente. La etiqueta "disponibles" se quita. Y se unifica el número de
+semanas: cuatro completas de lunes a domingo en la terminal y en la web, que hoy discrepan.
+
+**Aceptación**: una semana natural repartida sin pérdidas da `perdido = 0` aunque haya saldo
+heredado; terminal y web muestran el mismo número de semanas con los mismos límites.
+
+**Revisado por Claude el 2026-12-07.** Cumple. `MonthTotals` cambia `Available` por `Lost` y
+`Carryover`, así que las tres cifras son explícitas y la etiqueta engañosa desaparece. Las
+semanas se anclan en lunes con `CalendarEndWeeks(now, p, 4)`, el mismo cálculo que ya usaba la
+web, que era la causa de la discrepancia entre cuatro y cinco semanas.
+
+### C-4 · Evento de reinicio anticipado del proveedor · prioridad media · hecha · Claude + Codex
+
+Ver `REVISION.md` §2.2. **Hecho confirmado el 3-dic**: la semana de Codex pasó de 13 % a 0 %
+y quedó sin empezar, con el inventario de reinicios intacto. El proveedor puede reiniciar la
+semana sin canje y sin aviso.
+
+Lo que funcionó: el detector de canjes no lo tomó por un canje, porque exige estar por encima
+del 90 % antes. No se aprendió nada falso.
+
+El hecho está documentado en `RESEARCH.md` §2.6. El monitor emite un evento `early_reset`
+cuando la semana cae casi a cero, el inventario sigue intacto y faltaban más de 2 h
+para el reinicio previsto. Se requieren dos lecturas compatibles. `notify` manda un
+aviso informativo y la web lo muestra durante 24 horas desde la confirmación.
+
+**Aceptación**: fixture con las muestras reales anonimizadas de ese episodio produce un
+`early_reset` y un solo aviso; un reinicio natural a su hora no lo produce; un canje real
+tampoco.
+
+**Revisado por Claude el 2026-12-07.** Cumple. El fixture
+(`cmd/aisched/testdata/codex-early-reset.json`) sale del histórico local real del 3-dic con los
+identificadores sustituidos y la procedencia documentada en un README propio: 13 % a las
+07:36:49 UTC y tres lecturas siguientes a 0 % con la semana sin iniciar y los dos créditos
+intactos. El `resets_at` del fixture (`2026-12-09T17:44:23Z`) coincide con el episodio que
+documenta `RESEARCH.md` §8.5.
+
+Los dos discriminadores están bien elegidos. Contra el **reinicio natural**:
+`!second.CapturedAt.Before(oldReset)` descarta el evento si la confirmación llega ya pasada la
+fecha prevista. Contra el **canje**: `unchangedInventory` compara identidad, estado,
+`resets_left`, caducidad y concesión de cada crédito, y además rechaza cualquier crédito en
+estado `redeeming`, que es un canje en vuelo que de otro modo podría pasar por inventario
+intacto. La confianza se marca `Confirmed` solo al aceptar la segunda lectura compatible, como
+exige la regla de datos 6 de `AGENTS.md`.
+
+**Limitación conocida, no defecto**: `unchangedInventory` exige `InventoryKnown` en las dos
+lecturas. En Claude, cuando la API está en espera por un 429 y el inventario se restaura de
+caché, no se emitirá el evento. Es la elección conservadora correcta —un dato ausente no es un
+cero— pero significa que en Claude un reinicio anticipado puede pasar inadvertido.
+
+**Sobre la cobertura**: `make check` muestra `internal/engine` bajando del 98 % al 84 %. No es
+una regresión. Los tests de esta tarea viven en `cmd/aisched/early_reset_test.go`, así que la
+medición por paquete no los cuenta; con `-coverpkg=./internal/engine/` las tres funciones de
+`early_reset.go` dan **100 %**. Lo que conviene arreglar algún día es la medición, no el código:
+`make check` mide por paquete y ciega los tests que cruzan paquetes. El fixture está en `cmd/aisched/testdata/codex-early-reset.json`.
+
+### C-5 · Antigüedad e inventario coherentes tras un 429 · prioridad baja · hecha · Codex
+
+Ver `REVISION.md` §2.6. `status` muestra `antigüedad=5s · obsoleta=true · disponibles=unknown`
+para Claude: la antigüedad sale de una muestra distinta de la del inventario restaurado de
+caché. Debe mostrar la fecha de captura original del inventario y el motivo ("en espera por
+429 hasta las HH:MM").
+
+**Aceptación**: con una espera activa, la antigüedad corresponde a la captura del inventario y
+el motivo aparece; sin espera, el comportamiento no cambia.
+
+**Revisado por Claude el 2026-12-07.** Cumple. La antigüedad se calcula contra
+`inv.CapturedAt`, la captura original del inventario, y el motivo sale como
+`· en espera por 429 hasta las HH:MM`. De paso, `SourceUnavailable` gana un campo `RetryAt` y
+el caso del 429 se centraliza en un `rateLimited()`, que elimina la duplicación que había entre
+las dos rutas que lo construían a mano.
+
+### C-6 · Advertencia de procedencia en `Restarted` · prioridad media · hecha · Codex
+
+**Resuelto por el usuario el 2026-12-07.** `learned.json` indexa `Restarted` —los reinicios
+por semana aprendidos de los canjes reales— por proveedor, así que lo observado en
+`personal-claude` se aplica también a la cuenta Team. Se **mantiene el indexado por
+proveedor** y se añade una advertencia visible.
+
+Razonamiento del usuario: los dos planes probablemente conceden un número **distinto** de
+reinicios, pero el mecanismo del reinicio es el mismo. Con los pocos canjes observados que
+hay, indexar por cuenta dejaría las dos cuentas sin dato en lugar de con un dato aproximado.
+Se revisa si más adelante aparece señal suficiente para separarlas.
+
+Cambios:
+
+- `aisched plan` y `aisched status` indican, cuando el valor de `Restarted` aplicado a una
+  cuenta se aprendió en **otra** cuenta del mismo proveedor, de qué cuenta viene. No se
+  presenta como propio de la cuenta que se está mostrando.
+- La advertencia distingue tres casos, igual que el resto de las cifras del proyecto: valor
+  aprendido en esta cuenta, valor heredado de otra cuenta del mismo proveedor, y sin dato.
+- No se cambia el indexado ni el esquema de `learned.json`. Esta tarea **no** toca el
+  comportamiento ya verificado en `F2-2` y `F2-4`.
+
+**Aceptación**: una cuenta con canjes propios observados no muestra advertencia; una cuenta
+sin canjes propios cuyo proveedor sí tiene un valor aprendido muestra de qué cuenta viene; una
+cuenta cuyo proveedor no tiene ningún valor aprendido se etiqueta como sin dato y no hereda
+nada; un valor heredado nunca se presenta como medido en la cuenta mostrada; los planes que ya
+producían `F2-2` y `F2-4` no cambian.
+
+**Revisado por Claude el 2026-12-07.** Cumple los tres casos exactos: observado en esta cuenta,
+heredado de otra cuenta **nombrándola**, y sin dato. El indexado por proveedor sigue intacto y
+la precedencia del ajuste explícito del usuario se mantiene.
+
+### C-7 · Mantenimiento del repositorio público · prioridad baja · en curso · Codex
+
+Ver `REVISION.md` §4. Sin CI, sin etiquetas y con 380 líneas en `[Sin publicar]` del
+changelog. Añadir un flujo con `make check` y `gofmt -l` en cada push; etiquetar `v0.1.0` y
+cortar el changelog; actualizar dependencias (`cobra` 1.8.1 → 1.10.2, `golang.org/x/sys`
+0.22 → 0.50) con `make check` en verde.
+
+**Aceptación**: CI en verde sobre el repositorio público; `v0.1.0` etiquetada; `make check`
+pasa tras actualizar. `staticcheck` y `govulncheck` quedan fuera: instalarlos requiere
+autorización (CLAUDE.md, límite 3).
+
+**Estado al 2026-12-07**: hecho el flujo `.github/workflows/check.yml` y preparado el corte del
+changelog. **Pendiente**, y no por fallo de la tarea: actualizar `cobra` a 1.10.2 y
+`golang.org/x/sys` a 0.50 necesita red hacia `proxy.golang.org`, que el entorno de ejecución no
+resuelve; y etiquetar `v0.1.0` y ver el CI en verde requiere empujar al repositorio público, que
+es decisión del usuario. Las dos partes pendientes las tiene que lanzar él.
+
+Flujo y corte del changelog preparados. El entorno de trabajo no pudo resolver
+`proxy.golang.org` para descargar las versiones indicadas. Quedan pendientes la
+actualización de dependencias, la etiqueta del commit de lanzamiento y la
+verificación de CI tras publicar los cambios.
+
+### C-8 · Archivado del histórico · prioridad baja · lista · Codex
+
+Implementa **ADR-006**, decidido el 2026-12-07. La base crece ~1 GB al año y la regla
+append-only impide borrar, así que lo antiguo se **archiva**, no se borra.
+
+Cambios:
+
+- Comando nuevo `aisched archive`, **explícito**: nunca se ejecuta solo al arrancar ni desde
+  `serve`.
+- Las muestras de los últimos 30 días no se tocan. Pasados 30 días se conserva una muestra por
+  hora **más** toda muestra en la que cambie el porcentaje de una ventana, toda transición
+  entre ventana iniciada y no iniciada, todo cambio del inventario de reinicios y los extremos
+  de cada ventana.
+- El resto se **mueve** a `history-archive.db`, con el mismo esquema. La base principal queda
+  con resolución reducida.
+- Los triggers que bloquean `UPDATE` y `DELETE` (`internal/store/store.go`) **no se relajan**.
+  El archivado usa su propia ruta explícita y auditada.
+- Salida con el rango movido y el número de muestras.
+
+**Aceptación**: ejecutar `archive` dos veces seguidas da el mismo resultado la segunda vez y no
+mueve nada (idempotente); ninguna muestra de los últimos 30 días se mueve; ninguna muestra con
+cambio de porcentaje, de estado de ventana o de inventario se mueve, verificado con el
+histórico real; la suma de muestras de las dos bases es igual a la de antes de archivar;
+`plan` y `status` dan el mismo resultado antes y después sobre los últimos 30 días; los
+triggers del histórico siguen rechazando `UPDATE` y `DELETE` tras el archivado.
+**Seguridad**: el archivo hereda los permisos de la base principal; ninguna credencial en la
+salida ni en los logs.
+
+### C-9 · Precisión honesta en los puntos por ventana · prioridad media · hecha · Codex
+
+Sale de la revisión de `F2-5`. `windowPoints.description()` (`cmd/aisched/window_points.go`)
+formatea la cifra con `%.6g`, hasta seis dígitos significativos, y omite la etiqueta
+", estimado" cuando `Confidence` es `Confirmed`, que es el caso en el que todas las ventanas
+observadas son completas.
+
+**El problema**: los porcentajes de los que sale el ratio llegan **redondeados a enteros** por
+el proveedor. `RESEARCH.md` §8.5 lo documenta con la primera observación real: un ratio de
+"14,3" tenía un intervalo verdadero de **11,6 a 17,1**. Así que una salida como
+`14,2857 pts por ventana (observación de 3 ventanas desde 2026-12-04)` presenta como exacto y
+medido un número con varios puntos de incertidumbre. Choca con la regla de datos del proyecto:
+"un número estimado que se presenta como medido es un error, no un detalle de presentación".
+
+Cambios:
+
+- La cifra se muestra con **un decimal**, no con seis dígitos significativos.
+- Se propaga el intervalo que impone el redondeo del proveedor: para cada ventana observada, el
+  porcentaje semanal y el de sesión tienen ±0,5 puntos, y el ratio hereda el intervalo
+  resultante. La salida lo muestra, por ejemplo `14,3 pts por ventana (observación de 3
+  ventanas desde 2026-12-04, entre 11,6 y 17,1)`.
+- Mientras el intervalo sea más ancho que ±1 punto, la cifra **nunca** se presenta sin marca de
+  estimación, aunque todas las ventanas sean completas. `Confirmed` queda reservado para un
+  intervalo estrecho.
+- El intervalo viaja también en el JSON de `/api/plan`, dentro de `window_points`.
+
+**Aceptación**: una calibración de una sola ventana completa muestra intervalo y marca de
+estimación; el intervalo calculado para el caso de `RESEARCH.md` §8.5 (semanal 3, sesión 21)
+cae en 11,6–17,1; ninguna salida muestra más de un decimal; una cifra de configuración y una
+semilla heredada siguen etiquetadas como hasta ahora; el intervalo aparece en el JSON.
+
+**Revisado por Claude el 2026-12-07.** Cumple. `TestCalibrationIntervalFromResearch` reproduce
+el caso documentado y comprueba el intervalo exacto: con semanal 3 y sesión 21,
+`100 × 2,5 / 21,5 = 11,63` y `100 × 3,5 / 20,5 = 17,07`, que redondean a 11,6 y 17,1. El
+intervalo de cada ventana se pondera por su fracción de sesión observada, igual que el ratio,
+así que el intervalo agregado y la cifra son coherentes entre sí. Y la puerta de `Confirmed`
+pasa a exigir **más de una ventana**, lo que cierra el caso de §8.5: una sola observación nunca
+se presenta como medida.
+
+### C-10 · Las ventanas con incremento semanal cero no se descartan · prioridad media · hecha · Codex
+
+Sale de la revisión de `F2-5`. En `CalibratePointsPerWindow`
+(`internal/engine/plan/calibration.go`) el filtro `!(ratio > 0 && ratio < math.Inf(1))`
+descarta toda ventana cuyo incremento semanal **acumulado** sea 0.
+
+**Por qué importa**: el porcentaje semanal llega redondeado a enteros, así que una ventana que
+de verdad consumió una fracción semanal pequeña puede registrar 0. Descartarla sesga el ratio
+**hacia arriba**, porque se tiran precisamente las observaciones que lo bajarían. Y la cuenta
+Team es justo la que se espera que consuma una fracción semanal **menor** por ventana. O sea,
+el sesgo actúa contra el caso que `F2-5` existe para arreglar.
+
+Cambios:
+
+- Una ventana con sesión avanzada y semanal a 0 **no se descarta**: aporta una cota superior.
+  Con el redondeo, un 0 observado significa "menos de 0,5 puntos", así que el ratio de esa
+  ventana está en el intervalo (0, 0,5/fracción de sesión].
+- Esas ventanas se cuentan aparte en `WindowCalibration`, como
+  `ZeroWeeklyWindows`, y se reflejan en la procedencia: una calibración donde dominan las
+  ventanas de semanal cero se declara de **baja confianza**, no se presenta como un ratio
+  medido.
+- No se inventa un valor: si **todas** las ventanas observadas tienen semanal 0, el estado
+  sigue sin ser `ObservedSignal` y se usa la semilla, pero la salida dice que hay señal
+  insuficiente por redondeo, no que no haya datos.
+
+**Aceptación**: un histórico con una ventana completa de semanal 0 produce una cota superior y
+no se descarta en silencio; un histórico de solo ventanas de semanal 0 no produce
+`ObservedSignal` y la salida distingue "sin datos" de "señal por debajo de la resolución del
+proveedor"; el ratio resultante de un histórico mixto es **menor o igual** que el que da el
+código actual, nunca mayor; los casos del test de tabla de `F2-5` que ya pasaban siguen dando
+el mismo resultado.
+
+**Revisado por Claude el 2026-12-07.** Cumple. El filtro pasa de `ratio > 0` a `ratio >= 0`, así
+que las ventanas de semanal cero entran en la suma: suben el denominador sin subir el numerador,
+con lo que el ratio resultante es **estrictamente menor** que el del código anterior, que es el
+criterio que pedía la tarea. Con todas las ventanas a cero el estado es `BelowResolution`,
+`Points` queda nulo y se usa la semilla, pero la salida dice "señal insuficiente por redondeo
+del proveedor" en vez de "sin datos", que era la distinción que importaba.
+
+**Nit, no bloqueante**: en la rama de semanal cero la cota superior suma un `0,5` fijo en lugar
+de aplicar la misma fórmula ponderada que la otra rama (`sesión × 0,5 / (sesión − 0,5)`), y no
+comprueba el caso `sesión ≤ 0,5` que la otra rama resuelve con infinito. Con una ventana
+completa la diferencia es de 0,0025 puntos, así que no afecta a la puerta de `Confirmed`, que
+además exige que todas las ventanas sean completas. Donde se nota es en el intervalo **impreso**
+de ventanas parciales con semanal cero: sale más estrecho de lo que debería. Conviene unificar
+las dos ramas cuando se toque este cálculo.
+
+---
+
+## Fase 6 — Contrato con la factoría
+
+Objetivo y criterios en [`ROADMAP.md`](ROADMAP.md). El contrato completo, con formas de
+petición y respuesta, está en `docs/INTEGRATION.md` del repositorio
+`~/Dev/software-factory`.
+
+**Orden**: `F2-5` (calibración por cuenta) va antes que `S-3`. Un `fit` construido sobre una
+semilla sin calibrar responde con un número inventado, y es el endpoint que decide si la
+factoría lanza una tarea.
+
+**Regla transversal de todas estas tareas**: ningún endpoint devuelve credenciales, tokens ni
+nombres de servicio del Llavero; toda cifra lleva `source`, `observed_at` y `confidence`; una
+ventana no iniciada llega con `reset_at` nulo, nunca con la fecha provisional; y `aisched`
+sigue funcionando solo, sin la factoría.
+
+| Id | Tarea | Depende de | Estado |
+|---|---|---|---|
+| `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | lista |
+| `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | lista |
+| `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | bloqueada |
+| `S-4` | Reservas de capacidad: `POST` y `DELETE /v1/reservations`, con caducidad y persistencia | `S-2` | lista |
+| `S-5` | `POST /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol | `S-2` | lista |
+| `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
+| `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
+
+### S-4 es el único que toca el diseño interno
+
+El store es append-only con triggers que bloquean `UPDATE` y `DELETE`
+(`internal/store/store.go`), y una reserva **cambia de estado**: `held` → `consumed` |
+`released` | `expired`. La forma correcta es una tabla aparte con su propio régimen, sin
+relajar los triggers del histórico.
+
+**Por qué las reservas viven aquí y no en la factoría**, que es quien las pide: una reserva
+descuenta de una observación, y quien tiene la observación tiene que llevar la cuenta del
+descuento. Si viviesen allí, dos procesos restarían de la misma cifra sin verse y dos
+ejecuciones concurrentes arrancarían creyendo que les cabe la misma capacidad.
+
+**Aceptación de `S-4`**: dos reservas concurrentes sobre la misma cuenta no conceden la misma
+capacidad dos veces; dos cuentas que comparten límite comparten el descuento; una reserva
+huérfana caduca sola y la capacidad vuelve; matar el proceso de la factoría no bloquea
+capacidad de forma permanente; el histórico append-only conserva sus triggers intactos.
+
+---
+
+## Fases 3, 5 y 7
+
+Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta
+cerrar la fase anterior**, para no planificar sobre estimaciones sin calibrar. La Fase 4 se
+disolvió el 2026-12-07: ver el replanteo del roadmap.
+
+Dependencia crítica de todo lo posterior: la calibración de los puntos semanales por ventana
+completa. Las semillas de 16 (Codex) y 13 (Claude) vienen de los valores por omisión de
+`quota-burn-for-t3`, que las declara estimaciones ajustables y no ratios del proveedor.
+Mientras no haya observaciones propias, el motor planifica sobre una cifra heredada. `F2-5`
+aborda la parte accionable: resolver el ratio por cuenta en lugar de por proveedor, con
+override y calibración observada. La calibración de las semillas en sí sigue dependiendo de
+acumular observaciones reales.
