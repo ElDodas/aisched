@@ -24,3 +24,7 @@ build/
 
 # Binario compilado en la raíz
 /aisched
+
+# Documentos de la Software Factory: viven en su propio repositorio
+/Software-Factory.md
+/Software-Factory-Adenda-v0.3.md
