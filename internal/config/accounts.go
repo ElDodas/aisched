@@ -30,12 +30,17 @@ func setAccount(account *model.Account, key, value string) error {
 			return bad
 		}
 		account.Projects = projects
-	case "reserved_points":
+	case "reserved_points", "points_per_window":
 		points, err := strconv.ParseFloat(value, 64)
-		if err != nil || math.IsNaN(points) || points < 0 || points > 100 {
+		if err != nil || math.IsNaN(points) || points < 0 || points > 100 ||
+			(key == "points_per_window" && points == 0) {
 			return bad
 		}
-		account.ReservedPoints = &points
+		if key == "points_per_window" {
+			account.PointsPerWindow = &points
+		} else {
+			account.ReservedPoints = &points
+		}
 	case "id", "provider", "plan", "owner", "policy", "config_dir", "snapshot":
 		v, err := strconv.Unquote(value)
 		if err != nil {

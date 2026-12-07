@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,6 +33,10 @@ func TestGetBacksOffAfter429(t *testing.T) {
 		t.Fatalf("second call must not reach the server during the cool-down: calls=%d err=%v", calls, err)
 	}
 	until := cooldownUntil("claude-api", h["Authorization"])
+	var unavailable *SourceUnavailable
+	if !errors.As(err, &unavailable) || !unavailable.RetryAt.Equal(until) {
+		t.Fatalf("expected typed retry time %s, got %v", until, err)
+	}
 	if d := time.Until(until); d < 4*time.Minute || d > 6*time.Minute {
 		t.Fatalf("Retry-After 300 s must set ~5 min, got %v", d)
 	}

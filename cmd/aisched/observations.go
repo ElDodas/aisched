@@ -23,7 +23,7 @@ func identity(s model.Sample) sampleKey {
 	return sampleKey{s.Source, s.CapturedAt.UTC()}
 }
 
-func observeAccount(result *collect.Result, history, incoming []model.Sample, now func() time.Time) []model.Sample {
+func observeAccount(result *collect.Result, history, incoming []model.Sample, now func() time.Time) ([]model.Sample, []engine.QuotaEvent) {
 	type observation struct {
 		sample model.Sample
 		new    bool
@@ -75,15 +75,16 @@ func observeAccount(result *collect.Result, history, incoming []model.Sample, no
 			pendingWrites = append(pendingWrites, s)
 		}
 	}
+	events := monitor.RecentEvents(now())
 	if result.Sample == nil {
-		return pendingWrites
+		return pendingWrites, events
 	}
 	if (result.Sample.Source == "claude-api" || result.Sample.Source == "codex-api") && !result.FromCache && !selected.CapturedAt.IsZero() {
 		published = selected
 	}
 	if published.CapturedAt.IsZero() {
 		result.Sample = nil
-		return pendingWrites
+		return pendingWrites, events
 	}
 	published.Stale = published.Stale || result.FromCache || identity(published) != identity(*result.Sample)
 	if result.FromCache && published.Provider == model.Claude {
@@ -114,5 +115,5 @@ func observeAccount(result *collect.Result, history, incoming []model.Sample, no
 		result.Warnings = append(result.Warnings, "weekly reset awaiting a second compatible reading; previous weekly value retained with its original capture time")
 	}
 	result.Sample = &published
-	return pendingWrites
+	return pendingWrites, events
 }

@@ -17,9 +17,10 @@ import (
 )
 
 type SourceUnavailable struct {
-	Source string
-	Reason string
-	Remedy string
+	Source  string
+	Reason  string
+	Remedy  string
+	RetryAt time.Time
 }
 
 func (e *SourceUnavailable) Error() string {
@@ -27,7 +28,15 @@ func (e *SourceUnavailable) Error() string {
 }
 
 func unavailable(source, reason, remedy string) error {
-	return &SourceUnavailable{source, reason, remedy}
+	return &SourceUnavailable{Source: source, Reason: reason, Remedy: remedy}
+}
+
+func rateLimited(source string, until time.Time) *SourceUnavailable {
+	return &SourceUnavailable{
+		Source: source, Reason: "HTTP 429: rate limited by the provider",
+		Remedy:  "waiting until " + until.Local().Format("15:04") + " before asking again",
+		RetryAt: until,
+	}
 }
 
 type AuthError struct {
@@ -115,8 +124,7 @@ func get(ctx context.Context, client *http.Client, timeout time.Duration, url st
 		return http.ErrUseLastResponse
 	}
 	if until := cooldownUntil(source, headers["Authorization"]); !until.IsZero() {
-		return nil, unavailable(source, "HTTP 429: rate limited by the provider",
-			"waiting until "+until.Local().Format("15:04")+" before asking again")
+		return nil, rateLimited(source, until)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -156,9 +164,7 @@ func get(ctx context.Context, client *http.Client, timeout time.Duration, url st
 		return nil, unavailable(source, "access denied", "verify user:profile scope and account permissions")
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		until := startCooldown(source, headers["Authorization"], resp.Header)
-		return nil, unavailable(source, "HTTP 429: rate limited by the provider",
-			"waiting until "+until.Local().Format("15:04")+" before asking again")
+		return nil, rateLimited(source, startCooldown(source, headers["Authorization"], resp.Header))
 	}
 	if resp.StatusCode != 200 {
 		return nil, unavailable(source, fmt.Sprintf("HTTP %d", resp.StatusCode), "check provider availability and sign-in")

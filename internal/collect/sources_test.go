@@ -358,6 +358,52 @@ func TestLocalFiles(t *testing.T) {
 
 type cacheFunc func(context.Context, string) (model.Sample, error)
 
+type inventoryCacheFixture struct {
+	cacheFunc
+	inventory model.Sample
+}
+
+func (c inventoryCacheFixture) LatestInventory(context.Context, string) (model.Sample, error) {
+	return c.inventory, nil
+}
+
+func TestResolverInventoryCaptureDuringCooldown(t *testing.T) {
+	now := time.Date(2026, 12, 7, 18, 30, 0, 0, time.UTC)
+	until := now.Add(5 * time.Minute)
+	count := 2
+	account := model.Account{ID: model.PersonalClaude, Provider: model.Claude}
+	usage := model.Sample{
+		AccountID: account.ID, Provider: account.Provider, Source: "claude-api",
+		CapturedAt: now.Add(-3 * time.Hour), Confidence: model.Confirmed, InventoryKnown: true,
+	}
+	inventory := usage
+	inventory.CapturedAt = now.Add(-2 * time.Hour)
+	inventory.AvailableCount = &count
+	r := Resolver{
+		Now: func() time.Time { return now },
+		Cache: inventoryCacheFixture{inventory: inventory, cacheFunc: func(context.Context, string) (model.Sample, error) {
+			return usage, nil
+		}},
+		ClaudeAPI: SourceFunc(func(context.Context) (model.Sample, error) {
+			return model.Sample{}, rateLimited("claude-api", until)
+		}),
+	}
+	got := r.Resolve(context.Background(), account)
+	if got.InventoryRetryAt == nil || !got.InventoryRetryAt.Equal(until) ||
+		got.Inventory == nil || !got.Inventory.CapturedAt.Equal(inventory.CapturedAt) ||
+		!got.Inventory.Stale || got.Inventory.AvailableCount != nil ||
+		!got.Sample.CapturedAt.Equal(usage.CapturedAt) {
+		t.Fatalf("unexpected cooldown result: %+v", got)
+	}
+	r.ClaudeAPI = SourceFunc(func(context.Context) (model.Sample, error) {
+		return model.Sample{}, unavailable("claude-api", "disabled", "enable the API")
+	})
+	got = r.Resolve(context.Background(), account)
+	if got.InventoryRetryAt != nil || got.Inventory == nil || !got.Inventory.CapturedAt.Equal(usage.CapturedAt) {
+		t.Fatalf("unexpected result without cooldown: %+v", got)
+	}
+}
+
 func (f cacheFunc) Latest(c context.Context, id string) (model.Sample, error) {
 	return f(c, id)
 }

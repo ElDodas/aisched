@@ -10,10 +10,38 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
 )
+
+func TestStatusInventoryCooldownText(t *testing.T) {
+	now := time.Date(2026, 12, 7, 18, 30, 0, 0, time.UTC)
+	retry, captured := now.Add(5*time.Minute), now.Add(-2*time.Hour)
+	p := providerReport{Result: collect.Result{
+		Provider: model.Claude, InventoryRetryAt: &retry,
+		Sample:    &model.Sample{CapturedAt: now.Add(-5 * time.Second)},
+		Inventory: &model.Sample{Source: "claude-api", CapturedAt: captured, Stale: true},
+	}}
+	report := statusReport{CapturedAt: now, Providers: []providerReport{p}}
+	var out bytes.Buffer
+	writeText(&out, report)
+	for _, want := range []string{
+		"antigüedad 5s", "antigüedad=2h0m0s", "captura=" + captured.Local().Format(time.RFC3339),
+		"en espera por 429 hasta las " + retry.Local().Format("15:04"),
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing %q in %s", want, out.String())
+		}
+	}
+	out.Reset()
+	report.Providers[0].InventoryRetryAt = nil
+	writeText(&out, report)
+	if strings.Contains(out.String(), "captura=") || strings.Contains(out.String(), "429") {
+		t.Fatalf("unexpected cooldown details in %s", out.String())
+	}
+}
 
 func TestHelpAndValidation(t *testing.T) {
 	for _, args := range [][]string{{"--help"}, {"status", "--format", "invalid"}, {"collect", "--since", "invalid"}} {
@@ -55,7 +83,7 @@ func TestLocalCLIIdempotencyAndFallback(t *testing.T) {
 	_ = os.WriteFile(c.Snapshot, b, 0600)
 	for i := 0; i < 2; i++ {
 		out := &bytes.Buffer{}
-		if e = run(context.Background(), out, c, clock, "json", nil, ""); e != nil {
+		if e = run(context.Background(), out, c, clock, "json", nil, "", true); e != nil {
 			t.Fatal(e)
 		}
 		var report statusReport
@@ -71,13 +99,13 @@ func TestLocalCLIIdempotencyAndFallback(t *testing.T) {
 		}
 	}
 	out := &bytes.Buffer{}
-	if e = run(context.Background(), out, c, clock, "text", nil, ""); e != nil || !strings.Contains(out.String(), "iniciada=true") || !strings.Contains(out.String(), "UTC") || !strings.Contains(out.String(), "obsoleta=true") {
+	if e = run(context.Background(), out, c, clock, "text", nil, "", true); e != nil || !strings.Contains(out.String(), "iniciada=true") || !strings.Contains(out.String(), "UTC") || !strings.Contains(out.String(), "obsoleta=true") {
 		t.Fatal(out.String(), e)
 	}
 	_ = os.Remove(c.Snapshot)
 	_ = os.RemoveAll(c.Sessions)
 	out.Reset()
-	if e = run(context.Background(), out, c, clock, "json", nil, ""); e == nil {
+	if e = run(context.Background(), out, c, clock, "json", nil, "", true); e == nil {
 		t.Fatal("all sources down must fail")
 	}
 	var report statusReport
@@ -113,7 +141,7 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 		out := &bytes.Buffer{}
 		_ = run(context.Background(), out, c, func() time.Time {
 			return capture
-		}, "json", nil, "")
+		}, "json", nil, "", true)
 		var report statusReport
 		if e = json.Unmarshal(out.Bytes(), &report); e != nil {
 			t.Fatal(e)

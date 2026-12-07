@@ -25,15 +25,16 @@ const (
 )
 
 type Account struct {
-	ID             string        `json:"id"`
-	Provider       Provider      `json:"provider"`
-	Plan           string        `json:"plan"`
-	Owner          string        `json:"owner"`
-	Policy         AccountPolicy `json:"policy"`
-	ConfigDir      string        `json:"-"`
-	Snapshot       string        `json:"-"`
-	Projects       []string      `json:"-"`
-	ReservedPoints *float64      `json:"-"`
+	ID              string        `json:"id"`
+	Provider        Provider      `json:"provider"`
+	Plan            string        `json:"plan"`
+	Owner           string        `json:"owner"`
+	Policy          AccountPolicy `json:"policy"`
+	ConfigDir       string        `json:"-"`
+	Snapshot        string        `json:"-"`
+	Projects        []string      `json:"-"`
+	ReservedPoints  *float64      `json:"-"`
+	PointsPerWindow *float64      `json:"-"`
 }
 
 func DefaultAccountID(provider Provider) string {

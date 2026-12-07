@@ -15,6 +15,8 @@ type Monitor struct {
 	pending  map[windowKey]model.Window
 	known    map[windowKey]model.Window
 	anchored map[anchoredWindow]windowUsage
+	weekly   map[string]weeklyEvidence
+	events   []QuotaEvent
 }
 type anchoredWindow struct {
 	windowKey
@@ -33,7 +35,7 @@ type windowKey struct {
 }
 
 func NewMonitor(now func() time.Time) *Monitor {
-	return &Monitor{Now: now, state: map[string]model.Sample{}, pending: map[windowKey]model.Window{}, known: map[windowKey]model.Window{}, anchored: map[anchoredWindow]windowUsage{}}
+	return &Monitor{Now: now, state: map[string]model.Sample{}, pending: map[windowKey]model.Window{}, known: map[windowKey]model.Window{}, anchored: map[anchoredWindow]windowUsage{}, weekly: map[string]weeklyEvidence{}}
 }
 
 // Referencia conceptual: salvaguarda documentada en CodexBar (MIT), RESEARCH.md §3.
@@ -77,19 +79,31 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 		newReset, newReal := w.ResetsAt()
 		natural := oldReal && !s.CapturedAt.Before(oldReset) && newReal && newReset.After(oldReset)
 		suspicious := ok && w.Kind != model.Session && w.UsedPercent <= 1 && p.UsedPercent > w.UsedPercent+1 && !natural
+		track := w.Kind == model.Weekly && w.Scope == "all"
+		evidence := m.weekly[s.AccountID]
 		if suspicious {
 			candidate, found := m.pending[pendingKey]
 			ct, cr := candidate.ResetsAt()
 			compatible := found && w.CapturedAt.After(candidate.CapturedAt) && cr == newReal && (!cr || math.Abs(ct.Sub(newReset).Seconds()) <= 60) && w.Started == candidate.Started && w.UsedPercent >= candidate.UsedPercent
 			if !compatible {
 				m.pending[pendingKey] = w
+				if track {
+					evidence.pending = s
+					m.weekly[s.AccountID] = evidence
+				}
 				s.Windows[i] = p
 				s.PendingWeeklyReset = true
 				continue
 			}
+			if track && oldReal {
+				m.recordEarlyReset(evidence.known, evidence.pending, s, oldReset, newReset)
+			}
 		}
 		delete(m.pending, pendingKey)
 		m.known[pendingKey] = w
+		if track {
+			m.weekly[s.AccountID] = weeklyEvidence{known: s}
+		}
 		if newReal {
 			key := anchoredWindow{pendingKey, anchorOf(newReset)}
 			plan := s.Plan

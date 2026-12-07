@@ -55,7 +55,7 @@ func TestClaudeFallbackPreservesAPIWindows(t *testing.T) {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		if err := run(ctx, &out, c, func() time.Time { return step.at }, "json", nil, model.PersonalClaude); err != nil {
+		if err := run(ctx, &out, c, func() time.Time { return step.at }, "json", nil, model.PersonalClaude, true); err != nil {
 			t.Fatal(err)
 		}
 		var report statusReport
@@ -104,7 +104,8 @@ func TestCodexRegressionIsPersistedAcrossStatusRuns(t *testing.T) {
 		s.StampWindows()
 		result := collect.Result{Provider: model.Codex, Sample: &s}
 		inserted, err := db.AppendObserved(ctx, s.AccountID, func(history []model.Sample) []model.Sample {
-			return observeAccount(&result, history, []model.Sample{s}, func() time.Time { return captured })
+			writes, _ := observeAccount(&result, history, []model.Sample{s}, func() time.Time { return captured })
+			return writes
 		})
 		if err != nil || inserted != wantInsert {
 			t.Fatalf("inserted=%d, err=%v", inserted, err)

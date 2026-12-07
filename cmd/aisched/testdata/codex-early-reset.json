@@ -1,0 +1,266 @@
+[
+  {
+    "provider": "codex",
+    "captured_at": "2026-12-03T07:36:49.087127Z",
+    "source": "codex-api",
+    "confidence": "confirmed",
+    "plan": "plus",
+    "windows": [
+      {
+        "account_id": "fixture-codex",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 13,
+        "duration": 604800000000000,
+        "started": true,
+        "source": "codex-api",
+        "captured_at": "2026-12-03T07:36:49.087127Z",
+        "resets_at": "2026-12-09T17:44:23Z"
+      }
+    ],
+    "reset_credits": [
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-1",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-12T20:10:09.388651Z",
+        "expires_at": "2026-12-12T20:10:09.388651Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      },
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-2",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-26T04:53:50.616741Z",
+        "expires_at": "2026-12-26T04:53:50.616741Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 2,
+    "applicable_available_count": 0,
+    "account_id": "fixture-codex"
+  },
+  {
+    "provider": "codex",
+    "captured_at": "2026-12-03T07:41:24.56563Z",
+    "source": "codex-api",
+    "confidence": "confirmed",
+    "plan": "plus",
+    "windows": [
+      {
+        "account_id": "fixture-codex",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 0,
+        "duration": 604800000000000,
+        "started": false,
+        "source": "codex-api",
+        "captured_at": "2026-12-03T07:41:24.56563Z",
+        "resets_at": null
+      }
+    ],
+    "reset_credits": [
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-1",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-12T20:10:09.388651Z",
+        "expires_at": "2026-12-12T20:10:09.388651Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      },
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-2",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-26T04:53:50.616741Z",
+        "expires_at": "2026-12-26T04:53:50.616741Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 2,
+    "applicable_available_count": 0,
+    "account_id": "fixture-codex"
+  },
+  {
+    "provider": "codex",
+    "captured_at": "2026-12-03T07:42:49.087395Z",
+    "source": "codex-api",
+    "confidence": "confirmed",
+    "plan": "plus",
+    "windows": [
+      {
+        "account_id": "fixture-codex",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 0,
+        "duration": 604800000000000,
+        "started": false,
+        "source": "codex-api",
+        "captured_at": "2026-12-03T07:42:49.087395Z",
+        "resets_at": null
+      }
+    ],
+    "reset_credits": [
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-1",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-12T20:10:09.388651Z",
+        "expires_at": "2026-12-12T20:10:09.388651Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      },
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-2",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-26T04:53:50.616741Z",
+        "expires_at": "2026-12-26T04:53:50.616741Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 2,
+    "applicable_available_count": 0,
+    "account_id": "fixture-codex"
+  },
+  {
+    "provider": "codex",
+    "captured_at": "2026-12-03T07:47:49.085861Z",
+    "source": "codex-api",
+    "confidence": "confirmed",
+    "plan": "plus",
+    "windows": [
+      {
+        "account_id": "fixture-codex",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 0,
+        "duration": 604800000000000,
+        "started": false,
+        "source": "codex-api",
+        "captured_at": "2026-12-03T07:47:49.085861Z",
+        "resets_at": null
+      }
+    ],
+    "reset_credits": [
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-1",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-12T20:10:09.388651Z",
+        "expires_at": "2026-12-12T20:10:09.388651Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      },
+      {
+        "account_id": "fixture-codex",
+        "id": "fixture-credit-2",
+        "provider": "codex",
+        "title": "Full reset (Weekly + 5 hr)",
+        "scope": [
+          "session",
+          "weekly"
+        ],
+        "status": "available",
+        "granted_at": "2026-11-26T04:53:50.616741Z",
+        "expires_at": "2026-12-26T04:53:50.616741Z",
+        "applicable_now": false,
+        "supported_by_plan": true,
+        "usable_now": null,
+        "use_requires_limit": null,
+        "resets_total": 0,
+        "resets_left": 0,
+        "paused": false
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 2,
+    "applicable_available_count": 0,
+    "account_id": "fixture-codex"
+  }
+]

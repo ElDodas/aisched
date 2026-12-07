@@ -17,7 +17,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eldodas/aisched/internal/config"
+	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/engine/plan"
+	"github.com/eldodas/aisched/internal/model"
 )
 
 // Avisos: los cuatro tipos de ARCHITECTURE.md §11 más el de capacidad perdiéndose.
@@ -30,12 +32,31 @@ type note struct {
 	Body  string `json:"body"`
 	// Rank: menor es más importante. Si hay varios pendientes, sale solo el primero.
 	Rank int `json:"rank"`
+
+	creditKey string
+	redeemAt  time.Time
+}
+
+type announcedRedemption struct {
+	RedeemAt time.Time `json:"redeem_at"`
+	SentAt   time.Time `json:"sent_at"`
 }
 
 // sentLog recuerda qué avisos ya se mandaron, para no repetirlos.
 type sentLog struct {
-	Sent map[string]time.Time `json:"sent"`
-	Last time.Time            `json:"last"`
+	Sent      map[string]time.Time           `json:"sent"`
+	Last      time.Time                      `json:"last"`
+	Announced map[string]announcedRedemption `json:"announced,omitempty"`
+}
+
+func (log *sentLog) record(n *note, now time.Time) {
+	log.Sent[n.Key], log.Last = now, now
+	if !n.redeemAt.IsZero() {
+		if log.Announced == nil {
+			log.Announced = make(map[string]announcedRedemption)
+		}
+		log.Announced[n.creditKey] = announcedRedemption{RedeemAt: n.redeemAt, SentAt: now}
+	}
 }
 
 func notifyCommand(now func() time.Time) *cobra.Command {
@@ -54,8 +75,9 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 				return err
 			}
 			path := filepath.Join(filepath.Dir(c.DB), "notified.json")
-			log := loadSent(path)
-			n := decideNote(now(), plans, log)
+			at := now()
+			log := loadSent(path, at)
+			n := decideNote(at, plans, log)
 			if n == nil {
 				fmt.Fprintln(cmd.OutOrStdout(), "sin avisos pendientes")
 				return nil
@@ -67,7 +89,7 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 			if err := sendNotification(cmd.Context(), n.Title, n.Body); err != nil {
 				return err
 			}
-			log.Sent[n.Key], log.Last = now(), now()
+			log.record(n, now())
 			return saveSent(path, log)
 		},
 	}
@@ -86,11 +108,26 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 		return [...]string{"domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"}[l.Weekday()] + " " + l.Format("2 a las 15:04")
 	}
 	for _, ap := range plans {
+		name := ap.Account.ID
+		for _, event := range ap.Events {
+			if age := now.Sub(event.ConfirmedAt); event.Type != engine.EarlyReset || age < 0 || age >= 24*time.Hour {
+				continue
+			}
+			provider := "Claude"
+			if event.Provider == model.Codex {
+				provider = "Codex"
+			}
+			cands = append(cands, note{
+				Key:   fmt.Sprintf("%s/%s/%s", event.Type, name, event.CapturedAt.UTC().Format(time.RFC3339Nano)),
+				Title: name + ": reinicio semanal anticipado",
+				Body:  provider + " ha reiniciado la semana antes de tiempo. El plan cambia.",
+				Rank:  2,
+			})
+		}
 		r := ap.Report
 		if r == nil {
 			continue
 		}
-		name := ap.Account.ID
 		// Capacidad perdiéndose: una vez por semana, en las últimas 12 h, si es relevante.
 		if r.Week.Started && r.Week.Lost >= 10 && r.Week.ResetsAt.Sub(now) <= 12*time.Hour && r.Week.ResetsAt.After(now) {
 			cands = append(cands, note{
@@ -102,26 +139,41 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 				Rank:  1,
 			})
 		}
+		// El ordinal cuenta desde el último uso. Al consumirse el primero, los
+		// restantes conservan su clave aunque baje resets_left.
+		ordinals := make(map[string]int)
 		for _, c := range r.Credits {
-			// Con varios usos de un mismo reinicio (Claude: resets_left > 1) comparten ID y
-			// caducidad declarada; la fecha de canje planificada distingue cada uso.
-			id := name + "/" + c.ID + "/" + c.DeclaredExpiry.UTC().Format("20060102") +
-				"/" + c.RedeemAt.UTC().Format("200601021504")
+			ordinals[creditExpiryKey(c)]++
+		}
+		for _, c := range r.Credits {
+			credit := creditExpiryKey(c)
+			id := fmt.Sprintf("%s/%s/%d", name, credit, ordinals[credit])
+			ordinals[credit]--
 			if c.Status == plan.Unsalvable {
 				cands = append(cands, note{Key: "closed/" + id, Title: name + ": reinicio sin salvar",
 					Body: "Ya no da tiempo a aprovechar «" + c.Title + "». Deja de recordarse.", Rank: 5})
 				continue
 			}
+			if previous := log.Announced[id].RedeemAt; !previous.IsZero() && !c.RedeemAt.IsZero() &&
+				previous.Sub(c.RedeemAt) > 12*time.Hour && now.Before(c.UsefulExpiry) {
+				cands = append(cands, note{Key: "advance/" + id, Title: name + ": se adelanta el canje",
+					Body: fmt.Sprintf("El plan cambia: canjea el %s (antes estaba previsto para el %s).", day(c.RedeemAt), day(previous)),
+					Rank: -1, creditKey: id, redeemAt: c.RedeemAt})
+			}
 			// Aviso principal: el día en que toca empezar a gastar.
 			if !c.LatestStart.IsZero() && !now.Before(c.LatestStart.Add(-24*time.Hour)) && now.Before(c.UsefulExpiry) {
+				body := fmt.Sprintf("Para aprovechar el reinicio, llega al 100 %% y canjéalo antes del %s. Último arranque: %s.", day(c.UsefulExpiry), day(c.LatestStart))
+				if !c.RedeemAt.IsZero() {
+					body += fmt.Sprintf(" Plan: canjear el %s.", day(c.RedeemAt))
+				}
 				cands = append(cands, note{Key: "start/" + id, Title: name + ": empieza a gastar hoy",
-					Body: fmt.Sprintf("Para aprovechar el reinicio, llega al 100 %% y canjéalo antes del %s. Último arranque: %s.", day(c.UsefulExpiry), day(c.LatestStart)),
-					Rank: 2})
+					Body: body, Rank: 2, creditKey: id, redeemAt: c.RedeemAt})
 			}
 			// Momento de canjear.
 			if !c.RedeemAt.IsZero() && !now.Before(c.RedeemAt) && now.Before(c.UsefulExpiry) {
 				cands = append(cands, note{Key: "redeem/" + id, Title: name + ": canjea el reinicio",
-					Body: fmt.Sprintf("Toca canjearlo ya; sirve hasta el %s.", day(c.UsefulExpiry)), Rank: 0})
+					Body: fmt.Sprintf("Toca canjearlo ya; sirve hasta el %s.", day(c.UsefulExpiry)),
+					Rank: 0, creditKey: id, redeemAt: c.RedeemAt})
 			}
 			// Recordatorios de red de seguridad. Solo el de plazo más corto que ya toque: si el
 			// reinicio aparece tarde, no se manda «en 8 días» cuando quedan dos. El título
@@ -134,7 +186,7 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 					cands = append(cands, note{Key: fmt.Sprintf("remind%d/%s", int(lead.Hours()), id),
 						Title: name + ": reinicio en " + leadText(left),
 						Body:  fmt.Sprintf("«%s» sirve hasta el %s. Plan: canjear el %s.", c.Title, day(c.UsefulExpiry), day(c.RedeemAt)),
-						Rank:  3 + int(math.Min(1, lead.Hours()/100))})
+						Rank:  3 + int(math.Min(1, lead.Hours()/100)), creditKey: id, redeemAt: c.RedeemAt})
 					break
 				}
 			}
@@ -142,12 +194,17 @@ func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
 	}
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].Rank < cands[j].Rank })
 	for _, c := range cands {
-		if _, done := log.Sent[c.Key]; !done {
+		// Un nuevo adelanto se deduplica contra la última fecha comunicada.
+		if _, done := log.Sent[c.Key]; !done || strings.HasPrefix(c.Key, "advance/") {
 			n := c
 			return &n
 		}
 	}
 	return nil
+}
+
+func creditExpiryKey(c plan.Credit) string {
+	return c.ID + "/" + c.DeclaredExpiry.UTC().Format(time.RFC3339Nano)
 }
 
 func leadText(d time.Duration) string {
@@ -157,7 +214,7 @@ func leadText(d time.Duration) string {
 	return fmt.Sprintf("%d días", int(d.Hours()/24))
 }
 
-func loadSent(path string) sentLog {
+func loadSent(path string, now time.Time) sentLog {
 	log := sentLog{Sent: map[string]time.Time{}}
 	b, err := os.ReadFile(path)
 	if err == nil {
@@ -167,9 +224,15 @@ func loadSent(path string) sentLog {
 		log.Sent = map[string]time.Time{}
 	}
 	// Olvidar avisos de hace más de 60 días.
+	cutoff := now.Add(-60 * 24 * time.Hour)
 	for k, t := range log.Sent {
-		if time.Since(t) > 60*24*time.Hour {
+		if t.Before(cutoff) {
 			delete(log.Sent, k)
+		}
+	}
+	for k, notice := range log.Announced {
+		if notice.SentAt.Before(cutoff) {
+			delete(log.Announced, k)
 		}
 	}
 	return log

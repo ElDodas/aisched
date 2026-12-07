@@ -44,6 +44,11 @@ func TestBuildPlansLearnsAndRespectsExplicitFalse(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
+	// El estado aprende del histórico incluso antes de ejecutar el plan.
+	_ = run(ctx, &out, c, now, "text", nil, model.PersonalCodex, true)
+	if !strings.Contains(out.String(), "reinicia el reloj semanal (observado en esta cuenta)") {
+		t.Fatalf("status did not report own redemption evidence: %s", out.String())
+	}
 	run := func(format string, o options) {
 		t.Helper()
 		out.Reset()
@@ -81,8 +86,12 @@ func TestBuildPlansLearnsAndRespectsExplicitFalse(t *testing.T) {
 		t.Fatalf("expected learned value and monthly report: %+v", r)
 	}
 	run("json", options{restarts: false, restartsExplicit: true})
-	r = read().Report
+	explicit := read()
+	r = explicit.Report
 	if r.Params.RedeemRestartsWeek || !r.RedeemRestartsWeekVerified.IsZero() {
 		t.Fatalf("explicit false did not override the learned value: %+v", r)
+	}
+	if explicit.Redemption != nil {
+		t.Fatalf("explicit setting should take precedence over provenance: %+v", explicit.Redemption)
 	}
 }

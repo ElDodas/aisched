@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eldodas/aisched/internal/config"
+	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
@@ -60,15 +61,18 @@ func validMode(m string) error {
 }
 
 type accountPlan struct {
-	Account    model.Account  `json:"account"`
-	Windows    []model.Window `json:"windows"`
-	Source     string         `json:"source,omitempty"`
-	CapturedAt *time.Time     `json:"captured_at,omitempty"`
-	Fallback   bool           `json:"fallback,omitempty"`
-	Warnings   []string       `json:"warnings"`
-	Report     *plan.Report   `json:"report,omitempty"`
-	Rate       plan.Rate      `json:"session_rate"`
-	Skipped    string         `json:"skipped,omitempty"`
+	Account      model.Account         `json:"account"`
+	WindowPoints windowPoints          `json:"window_points"`
+	Redemption   *redemptionProvenance `json:"redeem_restarts_week,omitempty"`
+	Windows      []model.Window        `json:"windows"`
+	Source       string                `json:"source,omitempty"`
+	CapturedAt   *time.Time            `json:"captured_at,omitempty"`
+	Fallback     bool                  `json:"fallback,omitempty"`
+	Warnings     []string              `json:"warnings"`
+	Events       []engine.QuotaEvent   `json:"events,omitempty"`
+	Report       *plan.Report          `json:"report,omitempty"`
+	Rate         plan.Rate             `json:"session_rate"`
+	Skipped      string                `json:"skipped,omitempty"`
 }
 
 func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, o options) error {
@@ -100,13 +104,18 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 	if e != nil {
 		return nil, e
 	}
-	learned, e := learnRedemptions(ctx, db, c)
+	learned, e := learnFromHistory(ctx, db, c, c.EffectiveAccounts())
 	if e != nil {
 		return nil, e
 	}
 	plans := []accountPlan{}
 	for _, pr := range status.Providers {
-		ap := accountPlan{Account: pr.Account, Warnings: pr.Warnings, Fallback: pr.Fallback}
+		p, points := accountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID])
+		ap := accountPlan{Account: pr.Account, WindowPoints: points, Warnings: pr.Warnings, Fallback: pr.Fallback, Events: pr.Events}
+		if !o.restartsExplicit {
+			redemption := learned.redemptionFor(pr.Account)
+			ap.Redemption = &redemption
+		}
 		if pr.Sample != nil {
 			ap.Windows, ap.Source, ap.CapturedAt = pr.Sample.Windows, pr.Sample.Source, &pr.Sample.CapturedAt
 		}
@@ -121,11 +130,12 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 				return nil, err
 			}
 			st := stateFor(now(), pr.Sample, pr.Inventory, history)
-			p := plan.Defaults(pr.Account.Provider, time.Local)
 			p.RedeemRestartsWeek = o.restarts
-			if evidence := learned[pr.Account.Provider]; !o.restartsExplicit && evidence.Restarted != nil {
+			if evidence := ap.Redemption; evidence != nil && evidence.Restarted != nil {
 				p.RedeemRestartsWeek = *evidence.Restarted
-				p.RedeemRestartsWeekVerified = evidence.At
+				if evidence.Confidence == model.Confirmed {
+					p.RedeemRestartsWeekVerified = evidence.ObservedAt
+				}
 			}
 			if o.mode != "" {
 				p.Mode = o.mode
@@ -278,6 +288,10 @@ func writePlan(out io.Writer, plans []accountPlan) {
 			fmt.Fprintln(out)
 		}
 		fmt.Fprintf(out, "%s (%s · %s)\n", ap.Account.ID, ap.Account.Provider, unknown(ap.Account.Plan))
+		fmt.Fprintf(out, "  %s\n", ap.WindowPoints.description())
+		if ap.Redemption != nil {
+			fmt.Fprintln(out, " ", ap.Redemption.description())
+		}
 		if ap.Report == nil {
 			fmt.Fprintf(out, "  %s\n", ap.Skipped)
 			continue
@@ -329,8 +343,9 @@ func writePlan(out io.Writer, plans []accountPlan) {
 		} else {
 			weeks := make([]string, 0, len(r.Month.Weeks))
 			for i, week := range r.Month.Weeks {
-				weeks = append(weeks, fmt.Sprintf("semana %d %s/%s pts, %d días muertos",
-					i+1, num(week.Planned), num(week.Available), week.DeadDays))
+				weeks = append(weeks, fmt.Sprintf("semana %d %s–%s, %s pts planificados, %s perdidos, %s heredados a la siguiente, %d días muertos",
+					i+1, week.From.Format("02/01"), week.To.AddDate(0, 0, -1).Format("02/01"),
+					num(week.Planned), num(week.Lost), num(week.Carryover), week.DeadDays))
 			}
 			fmt.Fprintf(out, "  Mes: %s (estimado)\n", strings.Join(weeks, " · "))
 		}
@@ -339,8 +354,8 @@ func writePlan(out io.Writer, plans []accountPlan) {
 		if r.Params.Weekends {
 			findes = "findes incluidos"
 		}
-		fmt.Fprintf(out, "  Semillas: %s pts por ventana (estimado) · %d ventanas al día entre %s, hasta %d si hay cuota en juego · %s\n",
-			num(r.Params.PointsPerWindow), r.Params.WindowsPerDay, franja, r.Params.MaxWindowsPerDay, findes)
+		fmt.Fprintf(out, "  Ritmo: %d ventanas al día entre %s, hasta %d si hay cuota en juego · %s\n",
+			r.Params.WindowsPerDay, franja, r.Params.MaxWindowsPerDay, findes)
 	}
 }
 

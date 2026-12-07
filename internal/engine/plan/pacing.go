@@ -79,7 +79,7 @@ func paceCredits(st State, credits []Credit, p Params) {
 
 func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (creditWeek, bool) {
 	work := math.Max(0, 100-st.WeeklyUsed) + 100*float64(len(credits))
-	needed := int(math.Ceil(work / p.PointsPerWindow))
+	needed := math.Ceil(work / p.PointsPerWindow)
 	ceiling := p.Stretch().WindowsPerDay
 	for limit := min(p.WindowsPerDay, ceiling); limit <= ceiling; limit++ {
 		for _, weekends := range []bool{false, true} {
@@ -89,12 +89,12 @@ func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (c
 			pace := p
 			pace.WindowsPerDay, pace.Weekends, pace.DailyCap = limit, weekends, 0
 			days, capacity := openingDays(st, deadline, pace)
-			if len(days)*limit < needed {
+			if float64(len(days)*limit) < needed {
 				continue
 			}
 			// Una ventana parcial al canjear o al cerrar el plazo puede requerir
 			// una apertura más que la división de puntos entre días.
-			for count := needed; count <= len(days)*limit; count++ {
+			for count := int(needed); count <= len(days)*limit; count++ {
 				limits := spreadWindows(days, capacity, count)
 				schedule := projectCreditWeek(st, credits, deadline, pace, limits)
 				if Total(schedule.slots) >= work-1e-9 {

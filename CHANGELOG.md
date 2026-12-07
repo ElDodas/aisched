@@ -6,12 +6,46 @@ Todos los cambios relevantes del proyecto. Formato basado en
 ---
 
 ## [Sin publicar]
+
+## [0.1.0] — 2026-12-07
+
+### Monitorización e integración continua
+
+- Dos lecturas compatibles con inventario intacto confirman un reinicio semanal
+  anticipado. La web muestra el evento durante 24 horas y `notify` lo avisa una vez.
+- Durante la espera por un HTTP 429, `aisched status` muestra cuándo se capturó el
+  inventario, su antigüedad y hasta qué hora dura la espera.
+- El flujo de GitHub Actions comprueba el formato de Go y ejecuta `make check`
+  en cada push.
+
+### Puntos por ventana por cuenta
+
+- `aisched plan` y `aisched status` muestran el valor configurado, la calibración a partir
+  del histórico de la cuenta o la semilla heredada. La calibración pondera las ventanas
+  parciales por su fracción observada y se guarda por cuenta en `learned.json`.
+- Los valores observados se muestran con un decimal y con el intervalo de redondeo,
+  también disponible en `/api/plan`. Las ventanas con incremento semanal cero aportan
+  una cota superior. Si todas quedan por debajo de la resolución del proveedor, se
+  usa la semilla y se indica el motivo.
+
+### Avisos de canje y servidor local
+
+- `aisched plan` y `aisched status` indican si el efecto semanal del canje se observó en
+  la cuenta, si se estima a partir de otra cuenta del mismo proveedor o si falta el dato.
+
+- Los avisos de reinicio se deduplican por cuenta, crédito, caducidad declarada y uso. Un
+  adelanto de más de 12 h respecto al canje comunicado genera un aviso de cambio de plan.
+- La web y la API responden con 403 cuando la cabecera `Host` queda fuera de las tres
+  direcciones locales admitidas con puerto explícito.
+
 ### Calendario mensual compartido — 2026-12-03
 - Una cuadrícula de cuatro semanas reúne las sesiones de todas las cuentas con puntos de
   color y una leyenda. Cada día muestra los canjes, los reinicios semanales, las caducidades
   útiles y la cuota agotada por cuenta.
 - Debajo de cada semana se resumen en una sola línea los puntos y días muertos estimados
   de todas las cuentas.
+- La terminal y la web resumen las mismas cuatro semanas de lunes a domingo desde
+  la semana actual, con puntos planificados, perdidos y heredados a la semana siguiente.
 
 ### Reparto de las semanas naturales — 2026-12-03
 

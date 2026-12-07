@@ -92,14 +92,14 @@ still works, on slightly older data.
 ### What leaves your machine
 
 Nothing, beyond the quota queries to the providers themselves. The database is a local
-SQLite file, the web interface only listens on `127.0.0.1` and refuses to listen anywhere
-else, and there is no telemetry. Credentials are not copied: they are read where they
-already were, and never written to disk or to logs.
+SQLite file. The web server listens on loopback and accepts requests addressed to
+`127.0.0.1`, `localhost` or `[::1]` with an explicit port. There is no telemetry. The
+application reads credentials in place and keeps them out of its files and logs.
 
 ### What is not finished yet
 
-This is work in progress. The points per window (16 for Codex, 13 for Claude) are
-inherited estimates that have not been calibrated, whether redeeming a reset restarts the
+This is work in progress. Accounts without usable history fall back to inherited estimates
+(16 points per window for Codex and 13 for Claude). Whether redeeming a reset restarts the
 weekly clock is still unverified, and the shared-account policy (`mixed`) is not in the
 engine yet. The real state of each phase is in [`ROADMAP.md`](ROADMAP.md).
 
@@ -136,19 +136,29 @@ local files are read.
 |---|---|---|
 | Normal pace | Up to 2 windows a day, 09:00–00:00, weekdays | Each natural week without a redemption spreads its remaining quota until its next reset. Extra windows go on the last eligible days. |
 | Ceiling | 3 windows a day | For a week without a redemption, add a third weekday window where needed, then open weekend windows only if weekday capacity still falls short. |
-| Points per full window | 16 Codex, 13 Claude | Inherited seeds, not provider ratios. To be calibrated |
+| Points per full window | Per account | Configuration, observed calibration, or inherited seed (16 Codex, 13 Claude). |
 | Useful expiry | min(declared expiry, natural reset) | A reset is worth nothing past the weekly reset that refills you anyway |
 | Pacing with a reset credit | Spread the weekly balance and planned credits over open days until the useful expiry | Add weekend windows or a third daily window when needed. If the spread cannot fit, use the ceiling and report the partial value at normal pace. |
 | Redeem assumption | redeeming does **not** restart the week | Conservative default until verified from history. An explicit `--redeem-restarts-week=true` / `--redeem-restarts-week=false` takes precedence. |
 
-The CLI and web summarize estimated planned and available points and days with exhausted
-quota over the next 28 days, grouped by local Monday–Sunday weeks.
+The CLI and web show estimated planned points, points lost at resets, points carried
+into the following week, and days with exhausted quota. Both cover four local
+Monday–Sunday weeks starting with the current one.
 The web calendar switches between two and four Monday–Sunday weeks, with or without
 planned redemptions. It remembers the selected horizon.
 
 The report shows the effective pace. Natural weeks without a redemption always spread
 work through the next reset, including today’s target. A planned redemption can bring
 work forward when it restarts the weekly clock.
+
+Set `points_per_window` in an account's `[[account]]` block to override calibration.
+The value is in weekly percentage points per full session and must be greater than zero
+and at most 100. Both `aisched plan` and `aisched status` show the source of the value.
+Observed calibration includes the window count, the date of the first observation, and
+an interval that reflects provider rounding. When all observed weekly increments round
+to zero, the planner uses the inherited seed and reports the resolution limit.
+Both commands show the account where the effect of redemption on the weekly clock was
+learned when the estimate comes from another account with the same provider.
 
 Everything the engine derives from an uncalibrated estimate is labelled as estimated in the
 output. That is deliberate: a planner that hides its assumptions cannot be corrected.

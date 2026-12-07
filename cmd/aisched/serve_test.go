@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -8,7 +9,44 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eldodas/aisched/internal/engine/plan"
+	"github.com/eldodas/aisched/internal/model"
 )
+
+func TestPlanMonthSharedByTerminalAndWeb(t *testing.T) {
+	now := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
+	st := plan.State{Now: now, WeeklyStarted: true, WeeklyUsed: 20, WeeklyReset: now.Add(72 * time.Hour)}
+	account := model.Account{ID: model.PersonalCodex, Provider: model.Codex}
+	report := plan.Analyze(st, plan.Defaults(account.Provider, time.UTC))
+	plans := []accountPlan{{Account: account, Report: &report}}
+	var cli bytes.Buffer
+	writePlan(&cli, plans)
+	s := &planServer{now: func() time.Time { return now },
+		build: func(context.Context) ([]accountPlan, error) { return plans, nil }}
+	w := httptest.NewRecorder()
+	s.handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:8742/api/plan", nil))
+	var api struct {
+		Accounts []accountPlan `json:"accounts"`
+	}
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &api) != nil ||
+		len(api.Accounts) != 1 || api.Accounts[0].Report == nil || api.Accounts[0].Report.Month == nil {
+		t.Fatalf("unexpected plan response: %d %s", w.Code, w.Body.String())
+	}
+	weeks := api.Accounts[0].Report.Month.Weeks
+	if len(weeks) != 4 || strings.Count(cli.String(), "pts planificados") != 4 ||
+		strings.Contains(w.Body.String(), `"available":`) {
+		t.Fatalf("unexpected monthly summaries: %s / %+v", cli.String(), weeks)
+	}
+	start := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	for i, label := range []string{"07/12–13/12", "14/12–20/12", "21/12–27/12", "28/12–03/01"} {
+		week := weeks[i]
+		if !week.From.Equal(start.AddDate(0, 0, 7*i)) || !week.To.Equal(start.AddDate(0, 0, 7*(i+1))) ||
+			!strings.Contains(cli.String(), label) {
+			t.Fatalf("unexpected dates for week %d: %+v, terminal: %s", i+1, week, cli.String())
+		}
+	}
+}
 
 func TestLoopbackOnly(t *testing.T) {
 	for _, ok := range []string{"127.0.0.1:8742", "localhost:8742", "[::1]:8742"} {
@@ -20,6 +58,56 @@ func TestLoopbackOnly(t *testing.T) {
 		if err := loopbackOnly(bad); err == nil {
 			t.Fatalf("%s accepted: account data would leave the machine", bad)
 		}
+	}
+}
+
+func TestServerRequiresLoopbackHost(t *testing.T) {
+	calls := 0
+	s := &planServer{
+		now:     func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) },
+		refresh: time.Minute,
+		build: func(context.Context) ([]accountPlan, error) {
+			calls++
+			return []accountPlan{}, nil
+		},
+	}
+	handler := s.handler()
+	for _, tt := range []struct {
+		host string
+		want int
+	}{
+		{"ejemplo.test", http.StatusForbidden},
+		{"ejemplo.test:8742", http.StatusForbidden},
+		{"", http.StatusForbidden},
+		{"127.0.0.1", http.StatusForbidden},
+		{"127.0.0.2:8742", http.StatusForbidden},
+		{"localhost:", http.StatusForbidden},
+		{"localhost:http", http.StatusForbidden},
+		{"localhost:65536", http.StatusForbidden},
+		{"[localhost]:8742", http.StatusForbidden},
+		{"[0:0:0:0:0:0:0:1]:8742", http.StatusForbidden},
+		{"127.0.0.1:8742", http.StatusOK},
+		{"localhost:8742", http.StatusOK},
+		{"[::1]:8742", http.StatusOK},
+	} {
+		for _, path := range []string{"/", "/api/plan"} {
+			t.Run(tt.host+path, func(t *testing.T) {
+				before := calls
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Host = tt.host
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, r)
+				if w.Code != tt.want {
+					t.Fatalf("status = %d, want %d", w.Code, tt.want)
+				}
+				if tt.want == http.StatusForbidden && (calls != before || w.Body.String() != "Forbidden\n") {
+					t.Fatalf("invalid host reached application: calls=%d, body=%q", calls, w.Body)
+				}
+			})
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("expected one build for the valid requests, got %d", calls)
 	}
 }
 

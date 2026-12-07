@@ -129,8 +129,7 @@ code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);p
 .week-summary span{flex:none;color:var(--month-color)}
 .week-summary .month-dot{margin-right:4px;width:7px;height:7px}
 .month{min-width:540px}
-.month td small{display:block;color:var(--muted)}
-.month td div + div{margin-top:5px}
+.month small{display:block;color:var(--muted)}
 .cell{position:relative;display:flex;flex-direction:column;gap:4px}
 .cell.past{opacity:.38}
 .cell.today{background-color:color-mix(in srgb,var(--mark) 45%,transparent)}
@@ -212,9 +211,9 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
   </div>
 
   <h2>Próximas 4 semanas</h2>
-<p class="note">Puntos planificados/disponibles y días muertos estimados con los canjes del plan.</p>
+<p class="note">Puntos y días muertos estimados con los canjes del plan. El saldo heredado pasa a la semana siguiente.</p>
 <div class="tbl"><table class="month">
-<thead><tr><th>Cuenta</th><th>Semana 1</th><th>Semana 2</th><th>Semana 3</th><th>Semana 4</th></tr></thead>
+<thead><tr id="monthHead"><th>Cuenta</th><th>Semana 1</th><th>Semana 2</th><th>Semana 3</th><th>Semana 4</th></tr></thead>
 <tbody id="month"></tbody>
 </table></div>
 <h2>Reinicios extraordinarios</h2>
@@ -274,7 +273,11 @@ function win(ap, kind) { return (ap.windows || []).find(w => w.kind === kind && 
 function card(ap, lead = false) {
   const a = ap.account, cls = esc(rowClass(a)) + (lead ? ' lead' : '');
   const head = `<div class="who"><b>${esc(NAMES[a.id] || a.id)}</b><span class="pill">${esc(a.plan || '—')}</span><span class="pill">${esc(POLICY[a.policy] || a.policy)}</span>${lead ? '<span class="pill lead-tag">atiende esto primero</span>' : ''}</div>`;
-  if (!ap.report) return `<section class="card ${cls}">${head}<p class="skip">${esc(ap.skipped)}</p></section>`;
+  const resetNotes = (ap.events || []).filter(event => {
+    const age = Date.now() - Date.parse(event.confirmed_at);
+    return event.type === 'early_reset' && age >= 0 && age < 86400000;
+  }).map(event => `<p class="why">Reinicio semanal anticipado confirmado el ${day(D(event.captured_at))}. El plan cambia.</p>`).join('');
+  if (!ap.report) return `<section class="card ${cls}">${head}${resetNotes}<p class="skip">${esc(ap.skipped)}</p></section>`;
   const r = ap.report, adv = r.advice;
   const s = win(ap, 'session'), w = win(ap, 'weekly');
   const done = r.today.done != null ? ` · llevas ${num(r.today.done)} desde las ${hm(D(r.today.done_since))}` : '';
@@ -293,7 +296,7 @@ function card(ap, lead = false) {
   }
   const age = ap.captured_at ? Math.round((Date.now() - D(ap.captured_at)) / 60000) : null;
   const src = `Fuente: ${esc(ap.source || '—')}${ap.fallback ? ' (respaldo)' : ''} · ${age === null ? '—' : 'hace ' + age + ' min'}`;
-  return `<section class="card ${cls}">${head}
+  return `<section class="card ${cls}">${head}${resetNotes}
     <p class="instr ${esc(adv.severity)}">${esc(adv.text)}</p><p class="why">${esc(adv.why)}</p>
     <div class="target"><span>Objetivo de hoy</span><span class="big">${num(r.today.target, 0)} pts</span><span>${done}</span><span class="dots">${dots}</span></div>
     ${meters}<div class="src">${src} · modo ${esc(r.mode)}: ${esc(r.mode_reason)}</div></section>`;
@@ -329,6 +332,12 @@ function calendarCells(days, today, tl, credits, cls) {
 
 const MONTH_PALETTE = ['green', 'purple', 'teal', 'pink'];
 const monthPoints = new Intl.NumberFormat('es-ES', {maximumFractionDigits: 1});
+const monthWeekPoints = w => `${monthPoints.format(w.planned)} pts planificados · ${monthPoints.format(w.lost)} perdidos · ${monthPoints.format(w.carryover)} heredados`;
+const monthWeeks = plans => plans.find(ap => ap.report?.month?.weeks?.length)?.report.month.weeks || [];
+function civilDate(iso) {
+  const [year, month, day] = iso.slice(0, 10).split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
 const MONTH_MARKERS = {
   redeem: ['◆', 'Canjear reinicio'],
   reset: ['↻', 'Reinicio semanal'],
@@ -408,7 +417,7 @@ function monthCalendar(days, today, plans, withRedeems) {
     const summary = accounts.map(({name, color, weeks}) => {
       const w = weeks[week];
       const totals = w
-        ? `${esc(monthPoints.format(w.planned))}/${esc(monthPoints.format(w.available))} pts · ${esc(w.dead_days)} ${w.dead_days === 1 ? 'muerto' : 'muertos'}`
+        ? `${esc(monthWeekPoints(w))} · ${esc(w.dead_days)} ${w.dead_days === 1 ? 'muerto' : 'muertos'}`
         : 'sin resumen';
       return `<span ${monthColor(color)}><i class="month-dot" aria-hidden="true"></i>${esc(name)} ${totals}</span>`;
     }).join('');
@@ -433,8 +442,10 @@ function calendar() {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   const monday = today.getDate() - ((today.getDay() + 6) % 7);
+  const weeks = isMonth ? monthWeeks(accounts) : [];
+  const start = weeks.length ? civilDate(weeks[0].from) : new Date(today.getFullYear(), today.getMonth(), monday);
   const days = Array.from({length: isMonth ? 28 : 14}, (_, i) =>
-    new Date(today.getFullYear(), today.getMonth(), monday + i));
+    new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
   if (isMonth) {
     cal.innerHTML = monthCalendar(days, today, accounts, withRedeems);
     $('gain').innerHTML = 'Resúmenes semanales estimados con los canjes del plan';
@@ -457,16 +468,23 @@ function calendar() {
 }
 
 function month() {
-  const block = (w, label = '') => '<div>' + (label ? '<small>' + esc(label) + '</small>' : '')
-    + '<b>' + esc(num(w.planned)) + '/' + esc(num(w.available)) + ' pts</b>'
-    + '<small>' + esc(w.dead_days) + ' días muertos</small></div>';
-  $('month').innerHTML = sortedAccounts().map(ap => {
+  const accounts = sortedAccounts();
+  const weeks = monthWeeks(accounts);
+  const dateLabel = d => [d.getDate(), d.getMonth() + 1].map(n => String(n).padStart(2, '0')).join('/');
+  $('monthHead').innerHTML = '<th>Cuenta</th>' + Array.from({length: 4}, (_, i) => {
+    const w = weeks[i];
+    if (!w) return `<th>Semana ${i + 1}</th>`;
+    const sunday = civilDate(w.to);
+    sunday.setDate(sunday.getDate() - 1);
+    return `<th>Semana ${i + 1}<small>${dateLabel(civilDate(w.from))}–${dateLabel(sunday)}</small></th>`;
+  }).join('');
+  $('month').innerHTML = accounts.map(ap => {
     const weeks = ap.report?.month?.weeks || [];
     const name = esc(NAMES[ap.account.id] || ap.account.id);
     const cells = Array.from({length: 4}, (_, i) => {
-      if (!weeks[i]) return '<td>—</td>';
-      const tail = i === 3 && weeks[4] ? block(weeks[4], 'Semana 5 · tramo final') : '';
-      return '<td>' + block(weeks[i]) + tail + '</td>';
+      const w = weeks[i];
+      if (!w) return '<td>—</td>';
+      return `<td><b>${esc(monthWeekPoints(w))}</b><small>${esc(w.dead_days)} días muertos</small></td>`;
     });
     return '<tr><th scope="row">' + name + '</th>' + cells.join('') + '</tr>';
   }).join('');

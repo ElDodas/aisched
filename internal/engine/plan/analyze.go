@@ -166,7 +166,8 @@ func selectCreditsAtPace(st State, normal, p Params) []Credit {
 					// las opciones y el desempate por fecha metía los dos reinicios de Codex
 					// en la misma semana. A igualdad, la primera opción.
 					candidates := append(append([]Credit{}, out...), Credit{RedeemAt: o.redeem})
-					m := projectMonth(st, candidates, normal, p)
+					horizon := st.Now.In(normal.Location).AddDate(0, 0, 28)
+					m := summarizeMonth(projectTimeline(st, candidates, horizon, normal, p), st.WeeklyUsed, normal)
 					dead := m.Totals.DeadDays*100 + m.MaxDeadDays
 					// Dos reinicios en la misma semana obligan a gastar 300 puntos en días y
 					// dejan las semanas siguientes sin ninguno: si hay otra semana válida, se
@@ -334,7 +335,7 @@ func Analyze(st State, p Params) Report {
 	r.CalendarNoRedeem = ProjectTimeline(st, nil, horizon, p)
 	r.CalendarMonth = projectTimeline(st, r.Credits, monthHorizon, p, creditPace)
 	r.CalendarMonthNoRedeem = ProjectTimeline(st, nil, monthHorizon, p)
-	month := projectMonth(st, r.Credits, p, creditPace)
+	month := summarizeMonth(r.CalendarMonth, st.WeeklyUsed, p)
 	r.Month = &month
 	r.RedeemRestartsWeekVerified = p.RedeemRestartsWeekVerified
 

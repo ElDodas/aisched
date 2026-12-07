@@ -37,4 +37,5 @@ freshness = "5m"
 # config_dir = "~/.claude-cliente"
 # snapshot = "~/.local/share/aisched/claude-cliente-usage.json"
 # reserved_points = 35
+# points_per_window = 10.5  # Opcional. Puntos semanales por ventana completa.
 # projects = ["~/ruta/al/proyecto"]

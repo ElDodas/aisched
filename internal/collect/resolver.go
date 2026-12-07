@@ -2,6 +2,7 @@ package collect
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -26,14 +27,15 @@ type Resolver struct {
 }
 
 type Result struct {
-	Provider     model.Provider `json:"provider"`
-	Sample       *model.Sample  `json:"sample"`
-	Inventory    *model.Sample  `json:"inventory,omitempty"`
-	Observations []model.Sample `json:"-"`
-	Warnings     []string       `json:"warnings"`
-	FromCache    bool           `json:"from_cache"`
-	Fallback     bool           `json:"fallback,omitempty"`
-	Failed       bool           `json:"failed"`
+	Provider         model.Provider `json:"provider"`
+	Sample           *model.Sample  `json:"sample"`
+	Inventory        *model.Sample  `json:"inventory,omitempty"`
+	InventoryRetryAt *time.Time     `json:"inventory_retry_at,omitempty"`
+	Observations     []model.Sample `json:"-"`
+	Warnings         []string       `json:"warnings"`
+	FromCache        bool           `json:"from_cache"`
+	Fallback         bool           `json:"fallback,omitempty"`
+	Failed           bool           `json:"failed"`
 }
 
 func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
@@ -45,6 +47,10 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 		}
 		s, e := source.Collect(ctx)
 		if e != nil {
+			var unavailable *SourceUnavailable
+			if errors.As(e, &unavailable) && !unavailable.RetryAt.IsZero() {
+				out.InventoryRetryAt = &unavailable.RetryAt
+			}
 			out.Warnings = append(out.Warnings, e.Error())
 			return nil
 		}
@@ -97,7 +103,7 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 					out.Sample.AvailableCount = nil
 					out.Sample.ApplicableAvailableCount = nil
 				}
-				if s.InventoryKnown && out.Inventory == nil {
+				if s.InventoryKnown && out.Inventory == nil && out.InventoryRetryAt == nil {
 					copy := cachedInventory(s)
 					out.Inventory = &copy
 				}
@@ -115,6 +121,10 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 				out.Inventory = &copy
 			}
 		}
+	}
+	if out.Inventory == nil && out.InventoryRetryAt != nil && out.FromCache && out.Sample.InventoryKnown {
+		copy := cachedInventory(*out.Sample)
+		out.Inventory = &copy
 	}
 	if out.Inventory == nil {
 		out.Warnings = append(out.Warnings, "reset inventory unknown; explicitly enable provider API to refresh it")

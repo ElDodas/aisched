@@ -43,19 +43,19 @@ func TestReviewNotifySecondUnitOfSameCreditIsSilenced(t *testing.T) {
 	declared := time.Date(2026, 12, 20, 12, 0, 0, 0, time.Local)
 	unit1 := plan.Credit{ID: "c1", Title: "Reset", Status: plan.Salvable, DeclaredExpiry: declared,
 		RedeemAt: first.Add(-time.Minute), UsefulExpiry: first.Add(5 * 24 * time.Hour)}
-	log := sentLog{Sent: map[string]time.Time{}}
-	n := decideNote(first, planWith(first, plan.Week{}, unit1), log)
-	if n == nil || !strings.Contains(n.Title, "canjea") {
-		t.Fatalf("setup: expected first redeem note, got %+v", n)
-	}
-	log.Sent[n.Key], log.Last = first, first
-
-	// Una semana después: la primera unidad ya se canjeó y la segunda llega a su canje.
 	now := first.Add(7 * 24 * time.Hour)
 	unit2 := unit1
 	unit2.RedeemAt, unit2.UsefulExpiry = now.Add(-time.Minute), now.Add(5*24*time.Hour)
+	log := sentLog{Sent: map[string]time.Time{}}
+	n := decideNote(first, planWith(first, plan.Week{}, unit1, unit2), log)
+	if n == nil || !strings.Contains(n.Title, "canjea") {
+		t.Fatalf("setup: expected first redeem note, got %+v", n)
+	}
+	log.record(n, first)
+
+	// Una semana después: la primera unidad ya se canjeó y la segunda llega a su canje.
 	n2 := decideNote(now, planWith(now, plan.Week{}, unit2), log)
-	if n2 == nil || !strings.Contains(n2.Title, "canjea") {
+	if n2 == nil || n2.Key == n.Key || !strings.Contains(n2.Title, "canjea") {
 		t.Fatalf("second unit's redeem note suppressed by first unit's key; got %+v", n2)
 	}
 }

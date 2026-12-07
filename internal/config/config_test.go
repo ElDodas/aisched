@@ -3,6 +3,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -69,6 +71,7 @@ config_dir = "~/.claude-client"
 snapshot = "./client.json"
 projects = ["a,b", "c"]
 reserved_points = 0
+points_per_window = 100
 
 [[account]]
 id = "second"
@@ -86,6 +89,7 @@ config_dir = "~/other"
 	}
 	client, second := c.Accounts[0], c.Accounts[1]
 	if client.ReservedPoints == nil || *client.ReservedPoints != 0 || second.ReservedPoints != nil ||
+		client.PointsPerWindow == nil || *client.PointsPerWindow != 100 || second.PointsPerWindow != nil ||
 		!filepath.IsAbs(client.ConfigDir) || !filepath.IsAbs(client.Snapshot) ||
 		len(client.Projects) != 2 || client.Projects[0] != "a,b" || second.Snapshot != "" {
 		t.Fatal(c.Accounts)
@@ -100,5 +104,28 @@ policy = "maximize"`} {
 		if _, err := Load(); err == nil {
 			t.Fatalf("accepted invalid account configuration %q", suffix)
 		}
+	}
+}
+
+func TestInvalidPointsPerWindow(t *testing.T) {
+	dir := isolated(t)
+	path := filepath.Join(dir, "config.toml")
+	write := func(setting string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte("[[account]]\nid = \"cliente-1\"\nprovider = \"claude\"\npolicy = \"mixed\"\n"+setting+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("reserved_points = -1")
+	_, reservationErr := Load()
+	for _, invalid := range []string{"0", "-1", "NaN", "101", "+Inf", "-Inf", "\"private-value\""} {
+		t.Run(invalid, func(t *testing.T) {
+			write("points_per_window = " + invalid)
+			_, err := Load()
+			if err == nil || reflect.TypeOf(err) != reflect.TypeOf(reservationErr) ||
+				!strings.Contains(err.Error(), "points_per_window") || strings.Contains(err.Error(), "private-value") {
+				t.Fatalf("unexpected configuration error: %v", err)
+			}
+		})
 	}
 }

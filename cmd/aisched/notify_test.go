@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +10,99 @@ import (
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 )
+
+func TestNotifyCreditKeysStayStableAcrossRecalculations(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		kind        string
+		untilExpiry time.Duration
+	}{
+		{"start", 12 * 24 * time.Hour},
+		{"redeem", 12 * 24 * time.Hour},
+		{"remind192", 7 * 24 * time.Hour},
+		{"remind96", 3 * 24 * time.Hour},
+		{"remind24", 23 * time.Hour},
+		{"closed", 12 * 24 * time.Hour},
+	}
+	for _, tt := range tests {
+		t.Run(tt.kind, func(t *testing.T) {
+			credit := plan.Credit{ID: "credit", Status: plan.Salvable, DeclaredExpiry: now.Add(14 * 24 * time.Hour),
+				UsefulExpiry: now.Add(tt.untilExpiry), RedeemAt: now.Add(20 * time.Hour)}
+			switch tt.kind {
+			case "start":
+				credit.LatestStart = now.Add(time.Hour)
+			case "redeem":
+				credit.RedeemAt = now.Add(-time.Hour)
+			case "closed":
+				credit.Status = plan.Unsalvable
+			}
+			log := sentLog{Sent: map[string]time.Time{}}
+			for i := range 10 {
+				at := now.Add(time.Duration(i) * time.Hour)
+				n := decideNote(at, planWith(at, plan.Week{}, credit), log)
+				if i == 0 {
+					if n == nil || !strings.HasPrefix(n.Key, tt.kind+"/") {
+						t.Fatalf("first recalculation: want %s, got %+v", tt.kind, n)
+					}
+					log.record(n, at)
+				} else if n != nil {
+					t.Fatalf("recalculation %d repeated notice: %+v", i+1, n)
+				}
+				credit.RedeemAt = credit.RedeemAt.Add(-time.Minute)
+			}
+		})
+	}
+}
+
+func TestNotifyAdvanceUsesLastAnnouncedDate(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	credit := plan.Credit{ID: "credit", Status: plan.Salvable, DeclaredExpiry: now.Add(14 * 24 * time.Hour),
+		UsefulExpiry: now.Add(6 * 24 * time.Hour), RedeemAt: now.Add(4 * 24 * time.Hour)}
+	path := filepath.Join(t.TempDir(), "notified.json")
+	log := loadSent(path, now)
+	n := decideNote(now, planWith(now, plan.Week{}, credit), log)
+	if n == nil || !strings.HasPrefix(n.Key, "remind192/") {
+		t.Fatalf("first notice must announce the planned date: %+v", n)
+	}
+	log.record(n, now)
+	if err := saveSent(path, log); err != nil {
+		t.Fatal(err)
+	}
+
+	original := credit.RedeemAt
+	for i, shift := range []time.Duration{time.Hour, -12 * time.Hour, -12*time.Hour - time.Minute, -12*time.Hour - 2*time.Minute} {
+		at := now.Add(time.Duration(i+1) * time.Hour)
+		credit.RedeemAt = original.Add(shift)
+		log = loadSent(path, at)
+		n := decideNote(at, planWith(at, plan.Week{}, credit), log)
+		if i != 2 {
+			if n != nil {
+				t.Fatalf("shift %s: unexpected notice %+v", shift, n)
+			}
+			continue
+		}
+		if n == nil || !strings.HasPrefix(n.Key, "advance/") || !strings.Contains(n.Body, "El plan cambia: canjea") {
+			t.Fatalf("shift %s: want an explicit advance notice, got %+v", shift, n)
+		}
+		log.record(n, at)
+		if err := saveSent(path, log); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLoadSentAcceptsLegacyKeys(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "notified.json")
+	key := "remind192/personal-claude/credit/20261210/202612090430"
+	if err := os.WriteFile(path, []byte(`{"sent":{"`+key+`":"2026-12-05T12:00:00Z"},"last":"2026-12-05T12:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log := loadSent(path, now)
+	if !log.Last.Equal(now) || !log.Sent[key].Equal(now) {
+		t.Fatalf("legacy log did not load: %+v", log)
+	}
+}
 
 func planWith(now time.Time, week plan.Week, credits ...plan.Credit) []accountPlan {
 	r := plan.Report{Week: week, Credits: credits}

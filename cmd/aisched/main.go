@@ -12,6 +12,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/config"
+	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
 	"github.com/spf13/cobra"
@@ -48,7 +49,7 @@ func newCommand(now func() time.Time) *cobra.Command {
 			if e != nil {
 				return e
 			}
-			return run(cmd.Context(), cmd.OutOrStdout(), c, now, format, start, accountID)
+			return run(cmd.Context(), cmd.OutOrStdout(), c, now, format, start, accountID, name == "status")
 		}
 		if name == "status" {
 			cmd.Flags().StringVar(&accountID, "account", "", "Mostrar solo esta cuenta")
@@ -72,10 +73,13 @@ type statusReport struct {
 
 type providerReport struct {
 	collect.Result
-	Account             model.Account `json:"account"`
-	Budget              *weeklyBudget `json:"weekly_budget,omitempty"`
-	AgeSeconds          *float64      `json:"age_seconds"`
-	InventoryAgeSeconds *float64      `json:"inventory_age_seconds"`
+	Account             model.Account         `json:"account"`
+	WindowPoints        *windowPoints         `json:"window_points,omitempty"`
+	Redemption          *redemptionProvenance `json:"redeem_restarts_week,omitempty"`
+	Budget              *weeklyBudget         `json:"weekly_budget,omitempty"`
+	AgeSeconds          *float64              `json:"age_seconds"`
+	InventoryAgeSeconds *float64              `json:"inventory_age_seconds"`
+	Events              []engine.QuotaEvent   `json:"events,omitempty"`
 }
 
 type weeklyBudget struct {
@@ -106,7 +110,7 @@ func selectAccounts(c config.Config, accountID string) ([]model.Account, error) 
 	return accounts, nil
 }
 
-func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format string, since *time.Time, accountID string) error {
+func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format string, since *time.Time, accountID string, status bool) error {
 	accounts, e := selectAccounts(c, accountID)
 	if e != nil {
 		return e
@@ -119,6 +123,19 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 	report, failed, e := gather(ctx, db, c, now, since, accounts)
 	if e != nil {
 		return e
+	}
+	if status {
+		learned, err := learnFromHistory(ctx, db, c, c.EffectiveAccounts())
+		if err != nil {
+			return err
+		}
+		for i := range report.Providers {
+			pr := &report.Providers[i]
+			_, points := accountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID])
+			pr.WindowPoints = &points
+			redemption := learned.redemptionFor(pr.Account)
+			pr.Redemption = &redemption
+		}
 	}
 	if format == "json" {
 		enc := json.NewEncoder(out)
@@ -166,14 +183,17 @@ func gather(ctx context.Context, db *store.Store, c config.Config, now func() ti
 			result.Warnings = append(result.Warnings, importErr.Error())
 			result.Failed = true
 		}
+		var events []engine.QuotaEvent
 		inserted, err := db.AppendObserved(ctx, account.ID, func(history []model.Sample) []model.Sample {
-			return observeAccount(&result, history, append(historyImport, result.Observations...), now)
+			var observations []model.Sample
+			observations, events = observeAccount(&result, history, append(historyImport, result.Observations...), now)
+			return observations
 		})
 		if err != nil {
 			return report, failed, err
 		}
 		report.Inserted += inserted
-		pr := providerReport{Result: result, Account: account}
+		pr := providerReport{Result: result, Account: account, Events: events}
 		if account.Policy == model.Mixed {
 			pr.Budget = budgetFor(account, result.Sample)
 		}
@@ -195,6 +215,12 @@ func writeText(out io.Writer, report statusReport) {
 	fmt.Fprintf(out, "Muestras nuevas: %d\n", report.Inserted)
 	for _, p := range report.Providers {
 		fmt.Fprintf(out, "\n%s (%s) · política=%s\n", p.Account.ID, p.Provider, p.Account.Policy)
+		if p.WindowPoints != nil {
+			fmt.Fprintf(out, "  %s\n", p.WindowPoints.description())
+		}
+		if p.Redemption != nil {
+			fmt.Fprintln(out, " ", p.Redemption.description())
+		}
 		if p.Sample != nil {
 			s := p.Sample
 			fmt.Fprintf(out, "  %s · %s · antigüedad %s · obsoleta=%t · plan=%s\n", s.Source, s.Confidence, collect.Age(report.CapturedAt, s.CapturedAt).Round(time.Second), s.Stale, unknown(s.Plan))
@@ -225,17 +251,29 @@ func writeText(out io.Writer, report statusReport) {
 		}
 		if p.Inventory != nil {
 			inv := p.Inventory
-			fmt.Fprintf(out, "  Inventario: fuente=%s · %s · antigüedad=%s · obsoleta=%t · disponibles=%s · aplicables=%s\n", inv.Source, inv.Confidence, collect.Age(report.CapturedAt, inv.CapturedAt).Round(time.Second), inv.Stale, number(inv.AvailableCount), number(inv.ApplicableAvailableCount))
+			fmt.Fprintf(out, "  Inventario: fuente=%s · %s · antigüedad=%s · obsoleta=%t · disponibles=%s · aplicables=%s", inv.Source, inv.Confidence, collect.Age(report.CapturedAt, inv.CapturedAt).Round(time.Second), inv.Stale, number(inv.AvailableCount), number(inv.ApplicableAvailableCount))
+			if p.InventoryRetryAt != nil {
+				fmt.Fprintf(out, " · captura=%s", inv.CapturedAt.Local().Format(time.RFC3339))
+			}
+			writeInventoryWait(out, p.InventoryRetryAt)
 			for _, r := range inv.ResetCredits {
 				fmt.Fprintf(out, "    %s · %s · estado=%s · caduca %s (local) / %s (UTC) · usable_now=%s\n", r.ID, r.Title, r.Status, r.ExpiresAt.Local().Format(time.RFC3339), r.ExpiresAt.UTC().Format(time.RFC3339), boolean(r.UsableNow))
 			}
 		} else {
-			fmt.Fprintln(out, "  Inventario desconocido")
+			fmt.Fprint(out, "  Inventario desconocido")
+			writeInventoryWait(out, p.InventoryRetryAt)
 		}
 		for _, warning := range p.Warnings {
 			fmt.Fprintln(out, "  Aviso:", warning)
 		}
 	}
+}
+
+func writeInventoryWait(out io.Writer, retryAt *time.Time) {
+	if retryAt != nil {
+		fmt.Fprintf(out, " · en espera por 429 hasta las %s", retryAt.Local().Format("15:04"))
+	}
+	fmt.Fprintln(out)
 }
 
 func budgetFor(account model.Account, sample *model.Sample) *weeklyBudget {

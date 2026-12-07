@@ -66,7 +66,8 @@ func spreadWeek(capacity []Slot, budget float64, p Params, keepFirst bool) []Slo
 		}
 		openings[day]++
 	}
-	count := min(len(capacity), int(math.Ceil((budget-1e-9)/p.PointsPerWindow)))
+	needed := math.Ceil(math.Max(0, budget-1e-9) / p.PointsPerWindow)
+	count := int(min(float64(len(capacity)), needed))
 	for ; count <= len(capacity); count++ {
 		limits := spreadWindows(days, openings, count)
 		if keepFirst && count > 0 && limits[days[0]] == 0 {

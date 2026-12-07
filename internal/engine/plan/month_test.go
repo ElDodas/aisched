@@ -66,8 +66,8 @@ func TestProjectMonthLocalWeeksAndTotals(t *testing.T) {
 	p := Defaults(model.Codex, madrid).Stretch()
 	st := State{Now: at("2026-03-26 00:00"), WeeklyStarted: true, WeeklyUsed: 100, WeeklyReset: at("2026-03-31 00:00")}
 	m := ProjectMonth(st, nil, p)
-	end := st.Now.AddDate(0, 0, 28)
-	if len(m.Weeks) != 5 || !m.Weeks[0].From.Equal(st.Now) || !m.Weeks[4].To.Equal(end) {
+	end := at("2026-04-20 00:00")
+	if len(m.Weeks) != 4 || !m.Weeks[0].From.Equal(at("2026-03-23 00:00")) || !m.Weeks[3].To.Equal(end) {
 		t.Fatalf("month boundaries: %+v", m.Weeks)
 	}
 	for i, w := range m.Weeks[1:] {
@@ -75,13 +75,28 @@ func TestProjectMonthLocalWeeksAndTotals(t *testing.T) {
 			t.Fatalf("week does not start on local Monday: %+v", w)
 		}
 	}
-	near(t, "available", m.Totals.Available, 400, 0.01)
 	near(t, "planned", m.Totals.Planned, ProjectTimeline(st, nil, end, p).Points, 0.01)
 	if m.Weeks[0].DeadDays != 4 || m.MaxDeadDays != 5 {
 		t.Fatalf("expected a five-day streak across the week boundary: %+v", m)
 	}
 }
 
+func TestMonthSeparatesCarryoverFromExpiredPoints(t *testing.T) {
+	p := Defaults(model.Codex, madrid)
+	st := State{Now: at("2026-12-03 09:00"), WeeklyStarted: true,
+		WeeklyReset: at("2026-12-09 18:44"), WeeklyUsed: 20}
+	m := ProjectMonth(st, nil, p)
+	if w := m.Weeks[0]; w.Lost != 0 || w.Carryover <= 0 || w.Planned+w.Carryover != 80 {
+		t.Fatalf("balance should carry over the first weekend: %+v", w)
+	}
+	near(t, "lost after next reset", m.Weeks[1].Lost, 0, 1e-9)
+	st.Now, st.WeeklyReset = at("2026-12-06 22:00"), at("2026-12-07 02:00")
+	p.DayEnd = 21 * time.Hour
+	m = ProjectMonth(st, nil, p)
+	if m.Weeks[0].Lost != 0 || m.Weeks[0].Carryover != 80 || m.Weeks[1].Lost != 80 {
+		t.Fatalf("balance should expire in the week of the reset: %+v", m.Weeks[:2])
+	}
+}
 func TestProjectMonthDoesNotCountIdleWeekendsWithQuota(t *testing.T) {
 	p := Defaults(model.Codex, madrid)
 	st := State{Now: at("2026-12-03 04:00"), WeeklyStarted: true, WeeklyReset: at("2026-12-10 04:00")}

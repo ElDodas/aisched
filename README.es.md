@@ -78,19 +78,29 @@ El planificador respeta y reserva capacidad para la cadena Claude → Codex → 
 |---|---|---|
 | Ritmo normal | Hasta 2 ventanas al día, 09:00–00:00, de lunes a viernes | Cada semana natural sin canjes reparte el saldo hasta el próximo reinicio. Las ventanas sobrantes van en los últimos días disponibles. |
 | Techo | 3 ventanas al día | En las semanas sin canjes, se añade una tercera ventana laborable donde haga falta y se abre en fin de semana solo si aún no cabe todo entre semana. |
-| Puntos por ventana completa | 16 Codex, 13 Claude | Semillas heredadas, no ratios del proveedor. Sin calibrar |
+| Puntos por ventana completa | Por cuenta | Configuración, calibración observada o semilla heredada (16 Codex, 13 Claude). |
 | Caducidad útil | mín(caducidad declarada, reinicio natural) | Un reinicio no vale nada pasado el reinicio semanal que ya te rellena |
 | Ritmo con un reinicio extraordinario | Repartir el saldo semanal y los reinicios previstos entre los días con aperturas hasta la caducidad útil | Se añaden ventanas en fin de semana o una tercera ventana diaria si hacen falta. Si el reparto no cabe, se usa el techo y se indica el valor parcial a ritmo normal. |
 | Supuesto de canje | canjear **no** reinicia la semana | Valor conservador hasta verificarlo en el histórico. El valor explícito de `--redeem-restarts-week=true` / `--redeem-restarts-week=false` tiene prioridad. |
 
-La CLI y la web resumen los puntos planificados y disponibles estimados y los días con
-la cuota agotada durante los próximos 28 días, agrupados por semanas locales de lunes a domingo.
+La CLI y la web muestran los puntos planificados, los que caducan en un reinicio o
+canje, el saldo que pasa a la semana siguiente y los días con la cuota agotada. Son
+estimaciones para cuatro semanas locales de lunes a domingo, desde la semana actual.
 El calendario web alterna entre dos y cuatro semanas de lunes a domingo, con o sin
 canjes previstos, y recuerda el horizonte elegido.
 
 El informe muestra el ritmo efectivo. En las semanas naturales sin canjes, el plan
 reparte el trabajo hasta el próximo reinicio e incluye el objetivo de hoy en ese reparto.
 Un canje previsto puede adelantar el trabajo si reinicia el reloj semanal.
+
+La clave `points_per_window` de un bloque `[[account]]` tiene prioridad sobre la
+calibración. Expresa puntos porcentuales semanales por sesión completa y admite valores
+mayores que cero y hasta 100. `aisched plan` y `aisched status` muestran la procedencia.
+Si el valor sale del histórico, indican cuántas ventanas se observaron, desde qué fecha
+y qué intervalo resulta del redondeo del proveedor. Si todos los incrementos semanales
+observados se redondean a cero, el planificador usa la semilla e indica el límite de
+resolución. Ambos comandos indican la cuenta de origen cuando aplican un efecto del
+canje aprendido en otra cuenta del mismo proveedor.
 
 Toda cifra derivada de una estimación sin calibrar sale etiquetada como estimada. Es
 deliberado: un planificador que esconde sus supuestos no se puede corregir.
@@ -176,16 +186,16 @@ planificador funciona igual, con datos algo más antiguos.
 ### Qué sale de tu equipo
 
 Nada, salvo las consultas de cuota a los propios proveedores. La base de datos es un
-SQLite local, la web solo escucha en `127.0.0.1` y se niega a escuchar en otra dirección, y
-no hay telemetría. Las credenciales no se copian: se leen de donde ya estaban y nunca se
-escriben en disco ni en los registros.
+SQLite local. El servidor web escucha en loopback y acepta peticiones dirigidas a
+`127.0.0.1`, `localhost` o `[::1]` con puerto explícito. No hay telemetría. La aplicación
+lee las credenciales donde ya están y las mantiene fuera de sus archivos y registros.
 
 ### Lo que todavía no está
 
-Es un proyecto en curso. Los puntos por ventana (16 en Codex, 13 en Claude) son
-estimaciones heredadas y sin calibrar, el supuesto de si canjear un reinicio arranca una
-semana nueva está sin verificar, y la política de cuentas compartidas (`mixed`) aún no
-está en el motor. El estado real de cada fase está en [`ROADMAP.md`](ROADMAP.md).
+Es un proyecto en curso. Las cuentas sin histórico utilizable recurren a estimaciones
+heredadas (16 puntos por ventana en Codex y 13 en Claude). El supuesto de si canjear un
+reinicio arranca una semana nueva está sin verificar, y la política de cuentas compartidas
+(`mixed`) aún no está en el motor. El estado real de cada fase está en [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
