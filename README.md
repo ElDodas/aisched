@@ -146,7 +146,7 @@ tailnet, open the HTTPS URL with that exact hostname and port, for example
 
 ---
 
-## Read API
+## HTTP API
 
 `aisched serve` serves `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` and `/v1/risk`.
 Use `?account=<id>` to filter capacity or reset inventory. The routes use the same
@@ -166,6 +166,25 @@ and null if the interval is inconclusive or the input is unknown. For unknown in
 `margin` is also null. The check is read-only and uses the shared plan cache.
 
 ---
+
+### Capacity reservations
+
+Active reservations reduce the nominal margin and both bounds returned by `POST /v1/fit`.
+`GET /v1/capacity` reports their total points as `held_points` and their count as
+`held_reservations` per account.
+
+`POST /v1/reservations` takes `account_id`, positive `points` in weekly percentage
+points, positive integer `ttl_seconds`, the same provenance fields as `fit`, and
+optional `project` and `task` labels. It returns `201` with the generated `id`,
+`state: "held"`, effective `expires_at` and the remaining margin. Expiry is capped
+at six hours and at the weekly reset if that window has started. A rejected request
+returns `409` with `fits: false` for insufficient capacity or `fits: null` for an
+unknown decision.
+
+`GET /v1/reservations?account=<id>` lists active reservations. The account filter is
+optional. `DELETE /v1/reservations/{id}` releases a hold and returns its terminal
+state, including on retries. An unknown ID returns `404`. Creation and release
+require an explicit loopback `Host`, while the list also honors `serve_allowed_hosts`.
 
 ## Planning model
 

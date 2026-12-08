@@ -238,7 +238,7 @@ y sustituye `<puerto>` por el puerto HTTPS de la entrada configurada. Desde el m
 en la misma red privada de Tailscale, abre la URL HTTPS con ese nombre y puerto
 exactos, por ejemplo `https://mac.example.ts.net:8742`.
 
-## API de lectura
+## API HTTP
 
 `aisched serve` expone `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` y `/v1/risk`.
 Usa `?account=<id>` para filtrar la capacidad o el inventario de reinicios. Las rutas
@@ -257,6 +257,26 @@ dar un excedente nominal incluso cuando la decisión es `fits: null`.
 `fits` vale `true` si el margen inferior es cero o positivo, `false` si el superior es
 negativo y `null` si el intervalo es indeterminado o falta algún dato. Si falta algún
 dato, `margin` también es `null`. La consulta es de solo lectura y comparte el caché del plan.
+
+### Reservas de capacidad
+
+Las reservas activas reducen el margen nominal y ambas cotas de `POST /v1/fit`.
+`GET /v1/capacity` devuelve la suma de sus puntos en `held_points` y su número en
+`held_reservations` por cuenta.
+
+`POST /v1/reservations` recibe `account_id`, `points` positivos en puntos porcentuales
+semanales, `ttl_seconds` entero positivo, los mismos campos de procedencia que `fit`
+y las etiquetas opcionales `project` y `task`. Devuelve `201` con el `id` generado,
+`state: "held"`, el `expires_at` efectivo y el margen restante. La caducidad se
+limita a seis horas y al reinicio semanal si la ventana ha empezado. Una solicitud
+rechazada devuelve `409` con `fits: false` si la capacidad es insuficiente o
+`fits: null` si la decisión es desconocida.
+
+`GET /v1/reservations?account=<id>` lista las reservas activas. El filtro por cuenta
+es opcional. `DELETE /v1/reservations/{id}` libera una reserva y devuelve su estado
+terminal también en los reintentos. Un ID desconocido devuelve `404`. La creación y
+la liberación requieren un `Host` explícito de loopback y el listado también admite
+`serve_allowed_hosts`.
 
 ## Compilación
 

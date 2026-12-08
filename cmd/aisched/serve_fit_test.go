@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ func TestV1FitDecisions(t *testing.T) {
 			tt.change(&ap)
 			input := v1.FitRequest{AccountID: ap.Account.ID, EstimatedPoints: &tt.estimate,
 				Provenance: v1.Provenance{Source: "factory", ObservedAt: now, Confidence: v1.ConfidenceEstimated}}
-			out, err := fitV1(ap, planObservation{at: now}, input, now)
+			out, err := fitV1(ap, planObservation{at: now}, input, now, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,7 +129,7 @@ func TestV1FitUnknownCapacity(t *testing.T) {
 			zero := 0.0
 			input := v1.FitRequest{AccountID: ap.Account.ID, EstimatedPoints: &zero,
 				Provenance: v1.Provenance{Source: "factory", ObservedAt: now, Confidence: v1.ConfidenceEstimated}}
-			out, err := fitV1(ap, observation, input, at)
+			out, err := fitV1(ap, observation, input, at, 0)
 			if err != nil || out.Fits != nil || out.Margin != nil || out.Confidence != v1.ConfidenceUnknown {
 				t.Fatalf("unexpected result %+v, error %v", out, err)
 			}
@@ -140,7 +141,7 @@ func TestV1FitHTTP(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := fitPlan(t, now)
 	calls := 0
-	s := &planServer{now: func() time.Time { return now }, refresh: time.Minute,
+	s := &planServer{dbPath: filepath.Join(t.TempDir(), "sched.db"), now: func() time.Time { return now }, refresh: time.Minute,
 		build: func(context.Context) ([]accountPlan, error) {
 			calls++
 			if calls > 1 {

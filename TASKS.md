@@ -1032,7 +1032,7 @@ sigue funcionando solo, sin la factoría.
 | `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | hecha |
 | `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | hecha |
 | `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | hecha |
-| `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | lista |
+| `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
 | `S-5` | `POST /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol | `S-2` | lista |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
@@ -1255,7 +1255,7 @@ mejora el contrato.
    pero la fecha no significa nada y roza la regla de que una semilla no se presenta como
    medida.
 
-### S-4 · Reservas de capacidad · lista · Codex
+### S-4 · Reservas de capacidad · hecha · Codex
 
 **El único de la Fase 6 que toca el diseño interno.** El store es append-only con triggers que
 bloquean `UPDATE` y `DELETE` (`internal/store/store.go`), y una reserva **cambia de estado**:
@@ -1377,6 +1377,72 @@ No se inventa ahora un modelo de grupos que nadie usa.
 
 Fuera de alcance: `consumed` (es `S-5`), autenticación propia, escuchar fuera de loopback y
 cualquier cambio en los triggers del histórico.
+
+#### Revisión del 2026-12-08 · Claude
+
+Los diez criterios pasan. `make check` en verde, `gofmt` limpio y las pruebas de reservas
+aguantan `-race -count=40`. La prueba de concurrencia **monta dos servidores con dos conexiones
+distintas al mismo fichero**, no una sola, así que ejercita la contención real y no una
+serialización que solo existe dentro de un proceso.
+
+**Integración en vivo contra las tres cuentas reales**, sobre una copia de la base para no
+escribir en el histórico de verdad (el sandbox de Codex no puede abrir sockets, así que la hizo
+Claude):
+
+- Reserva de 2 puntos sobre `personal-codex`: `201`, `state: held`, y el margen de `/v1/fit`
+  baja de 13,308 a 11,308 con `interval_min` de 11,300 a 9,300 e `interval_max` de 15,546 a
+  13,546. **El intervalo se desplaza entero y por la misma cifra**, que es el criterio 2.
+- `ttl_seconds` de 30 días sobre una petición de las 16:30 devolvió `expires_at` a las 22:30:
+  acotado a seis horas.
+- 80 puntos: `409` con `fits: false` y `interval_max` −65,454. Nada escrito.
+- `DELETE` dos veces: `200` y `200`, los dos con `state: released`, y la base queda con
+  exactamente un `held` y un `released`. La segunda llamada **no escribe un segundo evento**.
+- `id` desconocido: `404`. `held_points` vuelve a 0 tras soltar.
+- Asimetría de `Host` con la autoridad de la tailnet configurada: `200` en las cinco lecturas y
+  en `POST /v1/fit`, que es de lectura aunque sea `POST`, y **`403` en `POST /v1/reservations` y
+  en `DELETE /v1/reservations/{id}`**.
+
+**Lo mejor del diseño**: la caducidad no escribe nada. El criterio 3 se cumple porque la
+consulta compara `expires_at` con el reloj, de modo que no hay barrido, no hay proceso de fondo
+y por tanto **no hay ningún fallo de un proceso de fondo capaz de retener cuota**. La ruta donde
+podría colarse un error ni existe.
+
+**Un defecto de diseño, no de comportamiento. Queda como `C-15`**: cada petición a
+`/v1/capacity`, `/v1/fit` y `/v1/reservations` abre su propia conexión a SQLite y **vuelve a
+ejecutar `migrate()`**, que toma un `BEGIN IMMEDIATE` solo para leer `user_version`. Dos
+consecuencias. Primera: una ruta de **lectura** puede devolver `500` por `SQLITE_BUSY` si una
+escritura tarda más que el `busy_timeout`; hoy las reservas duran milisegundos, así que no se
+observa, pero el camino existe. Segunda, y más importante: la garantía de concurrencia descansa
+en dos cosas implícitas, `PRAGMA busy_timeout=5000` puesto **dentro de `migrate()`** y
+`SetMaxOpenConns(1)`. Quien suba el número de conexiones recibirá conexiones sin `busy_timeout`,
+y los `409` se volverán `500` sin que ninguna prueba lo detecte. El `pragma` tiene que ir en el
+DSN, no en una función de arranque.
+
+**Dos detalles menores, también en `C-15`**: el `409` lleva `expires_at` de una reserva que no
+existe —`id` y `state` van nulos, pero un cliente que mire solo la fecha creerá que retiene algo—
+y `GET /v1/reservations?account=<desconocida>` devuelve `200 []` mientras `/v1/capacity` con la
+misma cuenta devuelve `404`.
+
+---
+
+### C-15 · La conexión a SQLite se abre una vez, no por petición · prioridad media · lista · Codex
+
+Detectado al revisar `S-4`. Tres cambios:
+
+1. `PRAGMA busy_timeout=5000` y `foreign_keys=ON` pasan al **DSN** de `sql.Open`, para que los
+   lleve cualquier conexión del pool y no solo la que configuró `migrate()`.
+2. `planServer` abre el store **una vez** y lo reutiliza: `heldCapacity`, `handleReservations`,
+   `handleHoldReservation` y `handleReleaseReservation` dejan de llamar a `store.Open`. Hoy una
+   petición de lectura toma un bloqueo de escritura solo para comprobar la versión del esquema.
+3. En el `409`, `expires_at` va nulo: sin `id` no hay reserva de la que informar la caducidad. Y
+   `GET /v1/reservations?account=<desconocida>` devuelve `404`, igual que `/v1/capacity`.
+
+**Aceptación**: una prueba abre `serve`, lanza una reserva y una lectura concurrentes y la
+lectura **nunca** devuelve `500`; subir `SetMaxOpenConns` por encima de 1 no rompe la prueba de
+concurrencia de `S-4`; el `409` no trae `expires_at`; la cuenta desconocida da `404` en las dos
+rutas; `make check` en verde.
+
+Fuera de alcance: cambiar el régimen de las reservas, tocar los triggers y cualquier ruta nueva.
 
 ---
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -12,11 +13,14 @@ import (
 )
 
 func (s *planServer) registerV1(mux *http.ServeMux) {
-	mux.Handle("GET /v1/accounts", planRead(s, false, accountV1))
-	mux.Handle("GET /v1/capacity", planRead(s, true, capacityV1))
-	mux.Handle("GET /v1/resets", planRead(s, true, resetsV1))
-	mux.Handle("GET /v1/risk", planRead(s, false, riskV1))
+	mux.Handle("GET /v1/accounts", planRead(s, false, accountV1, nil))
+	mux.Handle("GET /v1/capacity", planRead(s, true, capacityV1, s.addHeldCapacity))
+	mux.Handle("GET /v1/resets", planRead(s, true, resetsV1, nil))
+	mux.Handle("GET /v1/risk", planRead(s, false, riskV1, nil))
 	mux.HandleFunc("POST /v1/fit", s.handleFit)
+	mux.HandleFunc("GET /v1/reservations", s.handleReservations)
+	mux.HandleFunc("POST /v1/reservations", requireLoopbackWriteHost(s.handleHoldReservation))
+	mux.HandleFunc("DELETE /v1/reservations/{id}", requireLoopbackWriteHost(s.handleReleaseReservation))
 }
 
 type planObservation struct {
@@ -31,7 +35,9 @@ func (s *planServer) v1Plans(ctx context.Context) ([]accountPlan, planObservatio
 	return s.cachedPlans, planObservation{at: s.cachedAt, failed: s.lastErr != nil}, status
 }
 
-func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan, planObservation) (T, error)) http.HandlerFunc {
+func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan, planObservation) (T, error),
+	enrich func(*http.Request, string, []T) error,
+) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		plans, observation, status := s.v1Plans(r.Context())
 
@@ -60,17 +66,34 @@ func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan
 			writeV1Error(w, http.StatusNotFound)
 			return
 		}
+		if enrich != nil {
+			if err := enrich(r, accountID, result); err != nil {
+				writeV1Error(w, http.StatusInternalServerError)
+				return
+			}
+		}
 		writeV1JSON(w, result)
 	}
 }
 
 func writeV1JSON(w http.ResponseWriter, result any) {
+	writeV1JSONStatus(w, http.StatusOK, result)
+}
+
+func decodeV1Request(w http.ResponseWriter, r *http.Request, request interface{ Validate() error }) bool {
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode(request) == nil && request.Validate() == nil && decoder.Decode(new(json.RawMessage)) == io.EOF
+}
+
+func writeV1JSONStatus(w http.ResponseWriter, status int, result any) {
 	body, err := json.Marshal(result)
 	if err != nil {
 		writeV1Error(w, http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
 	_, _ = w.Write(body)
 }
 

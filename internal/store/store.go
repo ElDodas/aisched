@@ -1,4 +1,4 @@
-// Package store conserva muestras y observaciones de reinicios sin sobrescribirlas.
+// Package store conserva muestras, observaciones de reinicios y reservas sin sobrescribirlas.
 package store
 
 import (
@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const Version = 3
+const Version = 4
 
 const appendOnlyTriggers = `
 CREATE TRIGGER samples_no_update BEFORE UPDATE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
@@ -61,6 +61,20 @@ CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);` + appendOnly
 	ALTER TABLE reset_credits_v3 RENAME TO reset_credits;
 	CREATE INDEX samples_latest ON samples(account_id,captured_at DESC);
 	CREATE INDEX resets_by_id ON reset_credits(account_id,id,sample_id);` + appendOnlyTriggers,
+	`CREATE TABLE reservation_events (
+  id INTEGER PRIMARY KEY,
+  reservation_id TEXT NOT NULL,
+  account_id TEXT NOT NULL CHECK(account_id <> ''),
+  event TEXT NOT NULL CHECK(event IN ('held','released','consumed')),
+  points REAL,
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX reservation_events_by_id ON reservation_events(reservation_id, id);
+CREATE INDEX reservation_events_by_account ON reservation_events(account_id, id);
+CREATE TRIGGER reservations_no_update BEFORE UPDATE ON reservation_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER reservations_no_delete BEFORE DELETE ON reservation_events BEGIN SELECT RAISE(ABORT,'append-only'); END;`,
 }
 
 type Store struct {

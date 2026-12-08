@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `aisched serve` permite crear, listar y liberar reservas de capacidad por cuenta.
+  Las reservas vigentes aparecen en `/v1/capacity` y se descuentan de todo el
+  intervalo de `/v1/fit`. SQLite registra la creación y la liberación en un
+  historial de solo anexado. La caducidad se deriva del reloj y las escrituras HTTP
+  requieren un `Host` de loopback.
+
 - `--log-file` reúne la salida del comando y los errores en un fichero con rotación a
   1 MiB y una copia de respaldo. Los LaunchAgents de `serve` y `notify` usan esa opción.
   `serve` reintenta si el puerto está ocupado, con esperas de 1 a 60 segundos.

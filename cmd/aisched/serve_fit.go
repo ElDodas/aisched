@@ -1,8 +1,6 @@
 package main
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
 	"time"
 
@@ -12,14 +10,8 @@ import (
 
 func (s *planServer) handleFit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	decoder.DisallowUnknownFields()
 	var request v1.FitRequest
-	if err := decoder.Decode(&request); err != nil || request.Validate() != nil {
-		writeV1Error(w, http.StatusBadRequest)
-		return
-	}
-	if err := decoder.Decode(new(json.RawMessage)); err != io.EOF {
+	if !decodeV1Request(w, r, &request) {
 		writeV1Error(w, http.StatusBadRequest)
 		return
 	}
@@ -30,7 +22,13 @@ func (s *planServer) handleFit(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, ap := range plans {
 		if ap.Account.ID == request.AccountID {
-			result, err := fitV1(ap, observation, request, s.now())
+			now := s.now()
+			held, err := s.heldCapacity(r.Context(), request.AccountID, now)
+			if err != nil {
+				writeV1Error(w, http.StatusInternalServerError)
+				return
+			}
+			result, err := fitV1(ap, observation, request, now, held[request.AccountID].Points)
 			if err != nil {
 				writeV1Error(w, http.StatusInternalServerError)
 				return
@@ -42,7 +40,7 @@ func (s *planServer) handleFit(w http.ResponseWriter, r *http.Request) {
 	writeV1Error(w, http.StatusNotFound)
 }
 
-func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, now time.Time) (v1.FitResponse, error) {
+func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, now time.Time, heldPoints float64) (v1.FitResponse, error) {
 	points, err := windowPointsV1(ap.WindowPoints, observation.at)
 	result := v1.FitResponse{AccountID: ap.Account.ID, WindowPoints: points, Provenance: v1.Provenance{
 		Source: "fit", ObservedAt: observation.at.UTC(), Confidence: v1.ConfidenceUnknown,
@@ -50,19 +48,7 @@ func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, n
 	if err != nil {
 		return result, err
 	}
-	var weekly, session *model.Window
-	for i := range ap.Windows {
-		window := &ap.Windows[i]
-		if window.Scope != "all" {
-			continue
-		}
-		switch window.Kind {
-		case model.Weekly:
-			weekly = window
-		case model.Session:
-			session = window
-		}
-	}
+	weekly, session := fitWindows(ap.Windows)
 	known := !observation.failed && ap.quotaReadOK && request.Confidence != v1.ConfidenceUnknown && points.Confidence != v1.ConfidenceUnknown
 	for _, window := range []*model.Window{weekly, session} {
 		if window == nil {
@@ -107,8 +93,10 @@ func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, n
 	estimate := *request.EstimatedPoints
 	result.ObservedAt = earliestFitObservation(result.ObservedAt, request.ObservedAt)
 	result.Margin = &v1.FitMargin{
-		Value: available - estimate, IntervalMin: lower - estimate, IntervalMax: upper - estimate,
-		Provenance: result.Provenance,
+		Value:       available - heldPoints - estimate,
+		IntervalMin: lower - heldPoints - estimate,
+		IntervalMax: upper - heldPoints - estimate,
+		Provenance:  result.Provenance,
 	}
 	result.Margin.Confidence = v1.ConfidenceEstimated
 	if result.Margin.IntervalMin >= 0 || result.Margin.IntervalMax < 0 {
@@ -117,6 +105,22 @@ func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, n
 		result.Confidence = v1.ConfidenceEstimated
 	}
 	return result, nil
+}
+
+func fitWindows(windows []model.Window) (weekly, session *model.Window) {
+	for i := range windows {
+		window := &windows[i]
+		if window.Scope != "all" {
+			continue
+		}
+		switch window.Kind {
+		case model.Weekly:
+			weekly = window
+		case model.Session:
+			session = window
+		}
+	}
+	return weekly, session
 }
 
 func earliestFitObservation(a, b time.Time) time.Time {

@@ -14,7 +14,7 @@ revisada.
 | 3 — Calendario dinámico | **en curso**, reducida | web local con calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales. App de barra de menús (ADR-005) hecha. Falta la disponibilidad por franjas como dato de entrada |
 | 4 — Gestión de tareas | **disuelta** | la cola de tareas pasa a la factoría; la estimación, a la Fase 5; "¿cabe esta tarea?", a la Fase 6 |
 | 5 — Aprendizaje del consumo | partida en **5a** y **5b** | 5a calibración del ratio por cuenta (`F2-5`) implementada. 5b predicción por tipo de tarea: necesita datos que solo produce la factoría |
-| 6 — Contrato con la factoría | **en curso** | `S-1` a `S-3` en revisión: paquete Go público, cuatro rutas GET y consulta de ajuste `POST /v1/fit`. `S-4` a `S-7` pendientes |
+| 6 — Contrato con la factoría | **en curso** | `S-1` a `S-3` hechas. `S-4` implementada y en revisión. `S-5` a `S-7` pendientes |
 | 7 — Disponibilidad y calendario | no iniciada, reducida | el segundo cerebro pasa a la factoría; aquí queda exponer disponibilidad y sincronizar el calendario |
 
 ---
@@ -238,9 +238,9 @@ y un cliente HTTP; `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` y `/v1/risk`
 `POST /v1/fit`; reservas de capacidad; ingesta de consumo observado; `auth_status` por cuenta
 como estado persistido; y pruebas de integración del contrato.
 
-**El único que toca el diseño interno es `S-4`**, las reservas: el store es append-only con
-triggers que bloquean `UPDATE` y `DELETE`, y una reserva cambia de estado. La forma correcta
-es una tabla aparte con su propio régimen, sin relajar los triggers del histórico.
+**`S-4`** registra la creación y la liberación de cada reserva en
+`reservation_events`, con los mismos bloqueos de `UPDATE` y `DELETE` que el histórico.
+Las consultas derivan la caducidad del reloj.
 
 **Por qué las reservas viven aquí y no en la factoría**, que es quien las pide: una reserva
 descuenta de una observación, y quien tiene la observación tiene que llevar la cuenta del

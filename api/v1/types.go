@@ -1,4 +1,4 @@
-// Package v1 define el contrato de lectura de aisched y su cliente HTTP.
+// Package v1 define el contrato de aisched y su cliente HTTP.
 package v1
 
 import (
@@ -121,9 +121,11 @@ type WindowPoints struct {
 }
 
 type Capacity struct {
-	AccountID    string       `json:"account_id"`
-	Windows      []Window     `json:"windows"`
-	WindowPoints WindowPoints `json:"window_points"`
+	AccountID        string       `json:"account_id"`
+	Windows          []Window     `json:"windows"`
+	WindowPoints     WindowPoints `json:"window_points"`
+	HeldPoints       float64      `json:"held_points"`
+	HeldReservations int          `json:"held_reservations"`
 }
 
 // FitRequest expresa el consumo previsto en puntos porcentuales de cuota semanal.

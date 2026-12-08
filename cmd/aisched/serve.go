@@ -103,14 +103,9 @@ func loopbackOnly(addr string) error {
 // requireLoopbackHost comprueba la autoridad HTTP antes de servir datos locales.
 func requireLoopbackHost(next http.Handler, allowedHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, port, err := net.SplitHostPort(r.Host)
-		number, portErr := strconv.ParseUint(port, 10, 16)
-		if err != nil || portErr != nil || number == 0 || net.JoinHostPort(host, port) != r.Host {
-			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-			return
-		}
-		if host != "127.0.0.1" && host != "localhost" && host != "::1" &&
-			!slices.ContainsFunc(allowedHosts, func(authority string) bool { return strings.EqualFold(authority, r.Host) }) {
+		host, valid := authorityHost(r.Host)
+		if !valid || (!isLoopbackAuthorityHost(host) &&
+			!slices.ContainsFunc(allowedHosts, func(authority string) bool { return strings.EqualFold(authority, r.Host) })) {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
@@ -118,8 +113,31 @@ func requireLoopbackHost(next http.Handler, allowedHosts []string) http.Handler 
 	})
 }
 
+func authorityHost(authority string) (string, bool) {
+	host, port, err := net.SplitHostPort(authority)
+	number, portErr := strconv.ParseUint(port, 10, 16)
+	return host, err == nil && portErr == nil && number != 0 && net.JoinHostPort(host, port) == authority
+}
+
+func isLoopbackAuthorityHost(host string) bool {
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
+
+// requireLoopbackWriteHost limita las escrituras locales a las autoridades de loopback.
+func requireLoopbackWriteHost(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		host, valid := authorityHost(r.Host)
+		if !valid || !isLoopbackAuthorityHost(host) {
+			writeV1Error(w, http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
 type planServer struct {
 	allowedHosts []string
+	dbPath       string
 	mu           sync.Mutex
 	build        func(ctx context.Context) ([]accountPlan, error)
 	now          func() time.Time
@@ -134,7 +152,7 @@ type planServer struct {
 }
 
 func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) http.Handler {
-	s := &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, build: func(ctx context.Context) ([]accountPlan, error) {
+	s := &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, dbPath: c.DB, build: func(ctx context.Context) ([]accountPlan, error) {
 		return buildPlans(ctx, c, now, "", o)
 	}}
 	return s.handler()

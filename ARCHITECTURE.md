@@ -258,6 +258,12 @@ Tablas SQLite: `samples`, `windows`, `reset_credits`, `tasks`, `task_observation
 **Invariante 1 — el histórico es *append-only*.** Una muestra nunca se sobreescribe; las
 correcciones se modelan como muestras posteriores.
 
+Las reservas de capacidad de [S-4](TASKS.md#s-4--reservas-de-capacidad--hecha--codex)
+siguen ese invariante en `reservation_events` desde la versión 4 de SQLite. La
+decisión de ajuste y el evento `held` comparten una transacción `BEGIN IMMEDIATE`.
+Un evento posterior cierra la reserva, y su caducidad se deriva del reloj. Las
+consultas descuentan los puntos vigentes por `account_id`.
+
 **Invariante 2 — una ventana con `UsedPercent == 0` y `reset_after == duración completa`
 no ha empezado, y su `ResetsAt` no es una fecha real.** Confirmado en vivo: con todo a cero,
 Codex devuelve `reset_after_seconds` igual a la duración íntegra de la ventana, es decir

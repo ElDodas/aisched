@@ -66,7 +66,7 @@ func TestV1ReadContract(t *testing.T) {
 	other := accountPlan{Account: model.Account{ID: "other", Provider: model.Claude, Policy: model.Mixed}, WindowPoints: points}
 	plans := []accountPlan{codex, other}
 	calls := 0
-	s := &planServer{now: func() time.Time { return now }, refresh: time.Minute,
+	s := &planServer{dbPath: filepath.Join(t.TempDir(), "sched.db"), now: func() time.Time { return now }, refresh: time.Minute,
 		build: func(context.Context) ([]accountPlan, error) {
 			calls++
 			return plans, nil
@@ -272,7 +272,7 @@ func TestV1ObservedPointsAndKnownEmptyInventory(t *testing.T) {
 	ap := accountPlan{Account: account, WindowPoints: points, inventory: &model.Sample{
 		InventoryKnown: true, Source: "claude-api", CapturedAt: captured, Confidence: model.Confirmed,
 	}}
-	s := &planServer{now: func() time.Time { return now }, refresh: time.Minute,
+	s := &planServer{dbPath: filepath.Join(t.TempDir(), "sched.db"), now: func() time.Time { return now }, refresh: time.Minute,
 		build: func(context.Context) ([]accountPlan, error) { return []accountPlan{ap}, nil }}
 	handler := s.handler()
 	capacity := v1Decode[[]v1.Capacity](t, v1Request(handler, http.MethodGet, "/v1/capacity", "127.0.0.1:8742"))
