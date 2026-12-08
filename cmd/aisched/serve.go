@@ -4,13 +4,17 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -42,12 +46,21 @@ func serveCommand(now func() time.Time) *cobra.Command {
 				return err
 			}
 			h := newServer(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
+			listener, err := listenWithBackoff(func() (net.Listener, error) {
+				return net.Listen("tcp", addr)
+			}, cmd.ErrOrStderr(), time.Sleep)
+			if err != nil {
+				return err
+			}
 			fmt.Fprintf(cmd.OutOrStdout(), "aisched en http://%s\n", addr)
 			if len(c.ServeAllowedHosts) > 0 {
 				fmt.Fprintf(cmd.OutOrStdout(), "aisched admite autoridades Host adicionales: %q\n", c.ServeAllowedHosts)
 			}
 			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
-			return srv.ListenAndServe()
+			if cmd.Flags().Changed("log-file") {
+				srv.ErrorLog = log.New(cmd.ErrOrStderr(), "", log.LstdFlags)
+			}
+			return srv.Serve(listener)
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8742", "Dirección de escucha; solo se admite loopback")
@@ -56,6 +69,19 @@ func serveCommand(now func() time.Time) *cobra.Command {
 	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Suponer que canjear arranca una semana nueva (sin verificar)")
 	cmd.Flags().StringVar(&mode, "mode", "adaptativo", "Ritmo: adaptativo, intensivo o equilibrado")
 	return cmd
+}
+
+func listenWithBackoff(listen func() (net.Listener, error), out io.Writer, wait func(time.Duration)) (net.Listener, error) {
+	delay := time.Second
+	for {
+		listener, err := listen()
+		if !errors.Is(err, syscall.EADDRINUSE) {
+			return listener, err
+		}
+		fmt.Fprintf(out, "%v; reintentando en %s\n", err, delay)
+		wait(delay)
+		delay = min(2*delay, time.Minute)
+	}
 }
 
 // loopbackOnly impide exponer datos de las cuentas fuera de este equipo.

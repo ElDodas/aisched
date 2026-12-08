@@ -66,7 +66,7 @@ func TestPublicContractFields(t *testing.T) {
 			}
 		}
 	}
-	for _, value := range []any{Account{}, Capacity{}, ResetInventory{}, AccountRisk{}, Client{}, APIError{}} {
+	for _, value := range []any{Account{}, Capacity{}, FitRequest{}, FitResponse{}, ResetInventory{}, AccountRisk{}, Client{}, APIError{}} {
 		check(reflect.TypeOf(value))
 	}
 }
@@ -111,6 +111,43 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
+}
+
+func TestClientFit(t *testing.T) {
+	estimate := 5.0
+	input := FitRequest{AccountID: "example", EstimatedPoints: &estimate, Provenance: Provenance{
+		Source: "factory", ObservedAt: time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC), Confidence: ConfidenceEstimated,
+	}}
+	status := http.StatusOK
+	c := Client{BaseURL: "http://127.0.0.1:8742/", HTTPClient: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodPost || r.URL.Path != "/v1/fit" || r.Header.Get("Content-Type") != "application/json" {
+			t.Fatalf("unexpected fit request: %s %s (%s)", r.Method, r.URL, r.Header.Get("Content-Type"))
+		}
+		var got FitRequest
+		if err := json.NewDecoder(r.Body).Decode(&got); err != nil || !reflect.DeepEqual(got, input) {
+			t.Fatalf("unexpected fit body: %+v (%v)", got, err)
+		}
+		w := httptest.NewRecorder()
+		w.WriteHeader(status)
+		if status == http.StatusOK {
+			io.WriteString(w, `{"account_id":"example","fits":false,"confidence":"estimated"}`)
+		}
+		return w.Result(), nil
+	})}}
+	result, err := c.Fit(context.Background(), input)
+	if err != nil || result.AccountID != input.AccountID || result.Fits == nil || *result.Fits {
+		t.Fatalf("unexpected fit response: %+v (%v)", result, err)
+	}
+	status = http.StatusNotFound
+	_, err = c.Fit(context.Background(), input)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != status {
+		t.Fatalf("expected APIError, got %v", err)
+	}
+	c.HTTPClient.Transport = transportFunc(func(*http.Request) (*http.Response, error) { return nil, syscall.ECONNREFUSED })
+	if _, err := c.Fit(context.Background(), input); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("expected ErrUnavailable, got %v", err)
+	}
 }
 
 func exerciseClientHTTP(t *testing.T, c Client) {

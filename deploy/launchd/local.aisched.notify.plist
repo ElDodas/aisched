@@ -5,11 +5,11 @@
 <dict>
   <key>Label</key><string>local.aisched.notify</string>
   <key>ProgramArguments</key>
-  <array><string>__HOME__/.local/bin/aisched</string><string>notify</string></array>
+<array><string>__HOME__/.local/bin/aisched</string><string>notify</string><string>--log-file</string><string>__HOME__/.local/share/aisched/notify.log</string></array>
   <key>StartInterval</key><integer>900</integer>
   <key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>__HOME__/.local/share/aisched/notify.log</string>
-  <key>StandardErrorPath</key><string>__HOME__/.local/share/aisched/notify.log</string>
+<key>StandardOutPath</key><string>__HOME__/.local/share/aisched/notify.launchd.log</string>
+<key>StandardErrorPath</key><string>__HOME__/.local/share/aisched/notify.launchd.log</string>
   <key>EnvironmentVariables</key>
   <dict><key>PATH</key><string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/bin:/bin</string></dict>
 </dict>

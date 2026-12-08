@@ -212,6 +212,8 @@ make uninstall-agents     # desactivarlos
 make install-app          # app de barra de menús en ~/Applications, al iniciar sesión
 ```
 
+Los LaunchAgents usan `--log-file` para `serve.log` y `notify.log` en `~/.local/share/aisched/`, con rotación a 1 MiB y una copia `.1` por log. Launchd recoge la salida que escape del proceso en `*.launchd.log` en ese directorio.
+
 La app de escritorio (`desktop/macos`, ADR-005) se llama **Planificador Cuotas IA** y es un
 `.app` nativo de unos 200 KB: icono en la barra de menús con la instrucción de cada cuenta
 y una ventana con la misma web. `aisched` sigue siendo el nombre del binario y del
@@ -243,6 +245,18 @@ Usa `?account=<id>` para filtrar la capacidad o el inventario de reinicios. Las 
 comparten la comprobación de `Host` y el intervalo de refresco del plan web. Desde Go
 se puede importar `github.com/eldodas/aisched/api/v1` y usar
 `Client{BaseURL: "http://127.0.0.1:8742"}`.
+
+`POST /v1/fit` (`Client.Fit` en Go) recibe `account_id`, `estimated_points` en puntos
+porcentuales semanales y la procedencia de la estimación en `source`, `observed_at` y
+`confidence`. Usa las cuotas de sesión y semana de toda la cuenta, incluida la reserva
+semanal configurada en cuentas mixtas. Devuelve `window_points` con su origen e intervalo,
+y `margin` con el excedente nominal y sus cotas tras el consumo estimado. El intervalo
+usa el ratio configurado como valor fijo o las cotas disponibles de la calibración. Si
+falta una cota del ratio, la propia cuota limita el rango. Una semilla heredada puede
+dar un excedente nominal incluso cuando la decisión es `fits: null`.
+`fits` vale `true` si el margen inferior es cero o positivo, `false` si el superior es
+negativo y `null` si el intervalo es indeterminado o falta algún dato. Si falta algún
+dato, `margin` también es `null`. La consulta es de solo lectura y comparte el caché del plan.
 
 ## Compilación
 

@@ -118,6 +118,8 @@ make uninstall-agents     # turn them off
 make install-app          # menu bar app in ~/Applications, at login
 ```
 
+The LaunchAgents use `--log-file` for `serve.log` and `notify.log` in `~/.local/share/aisched/`, with rotation at 1 MiB and one `.1` backup each. Launchd captures uncaught output in `*.launchd.log` in the same directory.
+
 The desktop app (`desktop/macos`, ADR-005) is called **Planificador Cuotas IA** and is a
 native `.app` of about 200 KB: a menu bar icon carrying each account's instruction, and a
 window with the same web interface. `aisched` remains the name of the binary and of the
@@ -150,6 +152,18 @@ tailnet, open the HTTPS URL with that exact hostname and port, for example
 Use `?account=<id>` to filter capacity or reset inventory. The routes use the same
 host check and refresh interval as the web plan. Go consumers can import
 `github.com/eldodas/aisched/api/v1` and use `Client{BaseURL: "http://127.0.0.1:8742"}`.
+
+`POST /v1/fit` (`Client.Fit` in Go) takes `account_id`, `estimated_points` in weekly
+percentage points, and the estimate's `source`, `observed_at` and `confidence`.
+It uses the account-wide session and weekly quota, including the configured weekly
+reserve for mixed accounts. It reports `window_points` with its origin and interval,
+and `margin` with the nominal surplus and its bounds after the estimated consumption.
+The interval uses the configured ratio as a fixed input or the available calibration
+bounds. When the ratio lacks a bound, the quota itself limits the range. An inherited
+seed can give a nominal surplus even when the decision is `fits: null`.
+`fits` is true if the lower margin is nonnegative, false if the upper margin is negative,
+and null if the interval is inconclusive or the input is unknown. For unknown input,
+`margin` is also null. The check is read-only and uses the shared plan cache.
 
 ---
 

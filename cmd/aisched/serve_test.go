@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -179,6 +183,89 @@ func TestServeRejectsUnsafeStartup(t *testing.T) {
 				t.Fatalf("serve error = %v, want %q", err, tt.want)
 			}
 		})
+	}
+}
+
+func TestServeRetriesBusyPort(t *testing.T) {
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
+		t.Skipf("loopback bind unavailable: %v", err)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	addr := busy.Addr().String()
+	want := []time.Duration{1, 2, 4}
+	var messages bytes.Buffer
+	attempts := 0
+	listener, err := listenWithBackoff(func() (net.Listener, error) {
+		return net.Listen("tcp", addr)
+	}, &messages, func(delay time.Duration) {
+		if attempts >= len(want) || delay != want[attempts]*time.Second {
+			t.Fatalf("unexpected retry %d after %s", attempts+1, delay)
+		}
+		attempts++
+		if attempts == len(want) {
+			if err := busy.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	if attempts != len(want) || strings.Count(messages.String(), "\n") != len(want) {
+		t.Fatalf("got %d waits and these logs: %s", attempts, messages.String())
+	}
+
+	server := &http.Server{Handler: (&planServer{}).handler()}
+	defer server.Close()
+	go server.Serve(listener)
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Get("http://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("server after releasing port: status = %d", response.StatusCode)
+	}
+}
+
+func TestServeBackoffCapsAtOneMinute(t *testing.T) {
+	want := []time.Duration{1, 2, 4, 8, 16, 32, 60, 60}
+	var messages bytes.Buffer
+	attempts, waits := 0, 0
+	fatal := errors.New("other listen failure")
+	_, err := listenWithBackoff(func() (net.Listener, error) {
+		attempts++
+		if attempts > len(want) {
+			return nil, fatal
+		}
+		return nil, fmt.Errorf("listen: %w", syscall.EADDRINUSE)
+	}, &messages, func(delay time.Duration) {
+		if waits >= len(want) || delay != want[waits]*time.Second {
+			t.Fatalf("unexpected wait %d of %s", waits+1, delay)
+		}
+		waits++
+	})
+	if !errors.Is(err, fatal) || attempts != len(want)+1 || waits != len(want) ||
+		strings.Count(messages.String(), "\n") != len(want) {
+		t.Fatalf("err = %v, attempts = %d, waits = %d, log = %q", err, attempts, waits, messages.String())
+	}
+}
+
+func TestServeDoesNotRetryOtherListenErrors(t *testing.T) {
+	var messages bytes.Buffer
+	_, err := listenWithBackoff(func() (net.Listener, error) {
+		return net.Listen("tcp", "127.0.0.1:65536")
+	}, &messages, func(delay time.Duration) {
+		t.Fatalf("unexpected retry after %s", delay)
+	})
+	if err == nil || messages.Len() != 0 {
+		t.Fatalf("listen error = %v, retry log = %q", err, messages.String())
 	}
 }
 

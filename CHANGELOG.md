@@ -7,6 +7,14 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `--log-file` reúne la salida del comando y los errores en un fichero con rotación a
+  1 MiB y una copia de respaldo. Los LaunchAgents de `serve` y `notify` usan esa opción.
+  `serve` reintenta si el puerto está ocupado, con esperas de 1 a 60 segundos.
+
+- `POST /v1/fit` comprueba si el consumo estimado cabe en la cuenta con las cuotas de
+  sesión y semana del plan en caché. Devuelve un margen con intervalo y el origen del ratio
+  por cuenta. El cliente Go incorpora `Client.Fit`.
+
 - `aisched serve` publica cuentas, capacidad, inventario de reinicios y riesgo en cuatro
   rutas de lectura `/v1` con el mismo caché que usa el plan web. El paquete público
   `api/v1` incorpora los tipos del contrato y un cliente Go.

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -15,6 +16,7 @@ func (s *planServer) registerV1(mux *http.ServeMux) {
 	mux.Handle("GET /v1/capacity", planRead(s, true, capacityV1))
 	mux.Handle("GET /v1/resets", planRead(s, true, resetsV1))
 	mux.Handle("GET /v1/risk", planRead(s, false, riskV1))
+	mux.HandleFunc("POST /v1/fit", s.handleFit)
 }
 
 type planObservation struct {
@@ -22,13 +24,16 @@ type planObservation struct {
 	failed bool
 }
 
+func (s *planServer) v1Plans(ctx context.Context) ([]accountPlan, planObservation, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	status := s.refreshPlan(ctx)
+	return s.cachedPlans, planObservation{at: s.cachedAt, failed: s.lastErr != nil}, status
+}
+
 func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan, planObservation) (T, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.mu.Lock()
-		status := s.refreshPlan(r.Context())
-		plans := s.cachedPlans
-		observation := planObservation{at: s.cachedAt, failed: s.lastErr != nil}
-		s.mu.Unlock()
+		plans, observation, status := s.v1Plans(r.Context())
 
 		w.Header().Set("Cache-Control", "no-store")
 		if status != http.StatusOK {
@@ -55,14 +60,18 @@ func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan
 			writeV1Error(w, http.StatusNotFound)
 			return
 		}
-		body, err := json.Marshal(result)
-		if err != nil {
-			writeV1Error(w, http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
+		writeV1JSON(w, result)
 	}
+}
+
+func writeV1JSON(w http.ResponseWriter, result any) {
+	body, err := json.Marshal(result)
+	if err != nil {
+		writeV1Error(w, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }
 
 func writeV1Error(w http.ResponseWriter, status int) {
@@ -104,30 +113,34 @@ func capacityV1(ap accountPlan, observation planObservation) (v1.Capacity, error
 		}
 		out.Windows = append(out.Windows, window)
 	}
-	points := ap.WindowPoints
-	out.WindowPoints = v1.WindowPoints{Value: points.Value, Provenance: v1.Provenance{
-		Source: points.Source, ObservedAt: observation.at, Confidence: v1.Confidence(points.Confidence),
+	points, err := windowPointsV1(ap.WindowPoints, observation.at)
+	out.WindowPoints = points
+	return out, err
+}
+
+func windowPointsV1(points windowPoints, at time.Time) (v1.WindowPoints, error) {
+	out := v1.WindowPoints{Value: points.Value, Provenance: v1.Provenance{
+		Source: points.Source, ObservedAt: at, Confidence: v1.Confidence(points.Confidence),
 	}}
 	switch points.Source {
 	case "observation":
 		if points.Observation == nil {
 			return out, errors.New("window points observation missing")
 		}
-		out.WindowPoints.ObservedAt = points.Observation.CapturedAt
 	case "configuration", "inherited_seed":
 	default:
 		return out, errors.New("invalid window points source")
 	}
 	if o := points.Observation; o != nil {
 		// La semilla con señal insuficiente también conserva la procedencia de su cota.
-		out.WindowPoints.ObservedAt = o.CapturedAt
-		out.WindowPoints.Windows = o.Windows
+		out.ObservedAt = o.CapturedAt
+		out.Windows = o.Windows
 		if o.Interval != nil {
-			out.WindowPoints.IntervalMin = &o.Interval.Min
-			out.WindowPoints.IntervalMax = o.Interval.Max
+			out.IntervalMin = &o.Interval.Min
+			out.IntervalMax = o.Interval.Max
 		}
 	}
-	return out, out.WindowPoints.Validate()
+	return out, out.Validate()
 }
 
 func resetsV1(ap accountPlan, observation planObservation) (v1.ResetInventory, error) {

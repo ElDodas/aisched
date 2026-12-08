@@ -4,6 +4,7 @@ package v1
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"time"
 )
@@ -123,6 +124,50 @@ type Capacity struct {
 	AccountID    string       `json:"account_id"`
 	Windows      []Window     `json:"windows"`
 	WindowPoints WindowPoints `json:"window_points"`
+}
+
+// FitRequest expresa el consumo previsto en puntos porcentuales de cuota semanal.
+type FitRequest struct {
+	AccountID       string   `json:"account_id"`
+	EstimatedPoints *float64 `json:"estimated_points"`
+	Provenance
+}
+
+func (r FitRequest) Validate() error {
+	if err := r.Provenance.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(r.AccountID) == "" {
+		return errors.New("account_id is required")
+	}
+	if r.EstimatedPoints == nil {
+		if r.Confidence == ConfidenceUnknown {
+			return nil
+		}
+		return errors.New("estimated_points is required for known consumption")
+	}
+	if !(*r.EstimatedPoints >= 0 && *r.EstimatedPoints < math.Inf(1)) {
+		return errors.New("estimated_points must be finite and nonnegative")
+	}
+	return nil
+}
+
+// FitResponse deja Fits nulo cuando la capacidad o la decisión son desconocidas.
+type FitResponse struct {
+	AccountID    string       `json:"account_id"`
+	Fits         *bool        `json:"fits"`
+	Margin       *FitMargin   `json:"margin"`
+	WindowPoints WindowPoints `json:"window_points"`
+	Provenance
+}
+
+// FitMargin expresa la capacidad restante tras el consumo estimado, en puntos
+// semanales. Un margen negativo indica déficit.
+type FitMargin struct {
+	Value       float64 `json:"value"`
+	IntervalMin float64 `json:"interval_min"`
+	IntervalMax float64 `json:"interval_max"`
+	Provenance
 }
 
 type ResetCredit struct {

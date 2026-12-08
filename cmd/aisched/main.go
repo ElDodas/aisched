@@ -20,16 +20,27 @@ import (
 
 func main() {
 	ensureToolPath()
-	if err := newCommand(time.Now).Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	if runCommand(newCommand(time.Now)) != nil {
 		os.Exit(1)
 	}
+}
+
+func runCommand(cmd *cobra.Command) error {
+	err := cmd.Execute()
+	if err != nil {
+		if _, writeErr := fmt.Fprintln(cmd.ErrOrStderr(), err); writeErr != nil {
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, writeErr)
+		}
+	}
+	return err
 }
 
 func newCommand(now func() time.Time) *cobra.Command {
 	root := &cobra.Command{Use: "aisched", Short: "Monitor de cuotas de Codex y Claude", SilenceUsage: true, SilenceErrors: true}
 	var format string
 	root.PersistentFlags().StringVar(&format, "format", "text", "Formato: text o json")
+	root.PersistentFlags().Var(&logFileFlag{root: root}, "log-file", "Ruta para stdout y stderr, con rotación a 1 MiB")
 	for _, name := range []string{"status", "collect"} {
 		var since, accountID string
 		cmd := &cobra.Command{Use: name, Short: map[string]string{"status": "Mostrar cuotas e inventario con procedencia", "collect": "Acumular muestras de forma idempotente (cron)"}[name], Args: cobra.NoArgs}

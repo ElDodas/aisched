@@ -1,6 +1,7 @@
 package v1
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,23 @@ func (c Client) Risk(ctx context.Context) ([]AccountRisk, error) {
 	return get[AccountRisk](ctx, c, "/v1/risk", "")
 }
 
+func (c Client) Fit(ctx context.Context, input FitRequest) (FitResponse, error) {
+	if err := input.Validate(); err != nil {
+		return FitResponse{}, err
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return FitResponse{}, err
+	}
+	endpoint := strings.TrimRight(c.BaseURL, "/") + "/v1/fit"
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return FitResponse{}, err
+	}
+	request.Header.Set("Content-Type", "application/json")
+	return do[FitResponse](c, request)
+}
+
 func get[T any](ctx context.Context, c Client, path, account string) ([]T, error) {
 	endpoint := strings.TrimRight(c.BaseURL, "/") + path
 	if account != "" {
@@ -56,6 +74,11 @@ func get[T any](ctx context.Context, c Client, path, account string) ([]T, error
 	if err != nil {
 		return nil, err
 	}
+	return do[[]T](c, request)
+}
+
+func do[T any](c Client, request *http.Request) (T, error) {
+	var result T
 	request.Header.Set("Accept", "application/json")
 
 	var client http.Client
@@ -68,19 +91,19 @@ func get[T any](ctx context.Context, c Client, path, account string) ([]T, error
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, ErrUnavailable
+		return result, ErrUnavailable
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, &APIError{Code: response.StatusCode, Body: string(body)}
+		return result, &APIError{Code: response.StatusCode, Body: string(body)}
 	}
 	if err != nil {
-		return nil, ErrUnavailable
+		return result, ErrUnavailable
 	}
-	var result []T
 	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("invalid aisched API response: %w", err)
+		var zero T
+		return zero, fmt.Errorf("invalid aisched API response: %w", err)
 	}
 	return result, nil
 }

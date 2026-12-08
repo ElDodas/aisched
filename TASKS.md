@@ -948,7 +948,29 @@ texto que se le muestra al usuario:
 con 2 o más, en plural; test de tabla sobre las dos cifras con 0, 1 y 2.
 
 
-### C-12 · Logs acotados y reinicio sin bucle en los LaunchAgents · prioridad media · lista · Codex
+### C-12 · Logs acotados y reinicio sin bucle en los LaunchAgents · prioridad media · hecha · Codex
+
+**Revisado por Claude el 2026-12-08.** Cumple, y las dos mitades se protegen entre sí, que es
+lo mejor del diseño: `listenWithBackoff` reintenta **solo** ante `EADDRINUSE`, con espera
+exponencial de 1 s hasta un tope de 1 minuto y sin rendirse nunca, y eso es seguro
+**precisamente porque** `rotatingLog` acota el fichero. Si el puerto se quedase ocupado para
+siempre, el proceso escribiría una línea por minuto en un log que no puede pasar de 2 MiB
+(el activo más un `.1`, que se sobreescribe en cada rotación). Sin la rotación, ese mismo
+reintento sería una fuga de disco.
+
+Detalles verificados: cualquier otro error de `listen` se devuelve sin reintentar; una sola
+escritura mayor que el límite se parte en trozos en vez de saltarse la rotación; el fichero se
+abre con modo `0600`, que importa porque el log lleva identificadores de cuenta; los dos plist
+pasan `plutil -lint` y llevan `KeepAlive SuccessfulExit=false` y `ThrottleInterval 30`.
+
+**Sobre el `make check` que le falló a Codex**: era su sandbox, no el código. Lo lanzó con
+`GOPROXY=off`, `GOSUMDB=off` y una `GOCACHE` temporal, y falló con `EPERM`. Con `make check`
+normal pasan los nueve paquetes.
+
+**Las cinco rutas `/v1` y `requireLoopbackHost` siguen intactas**, comprobado tras el cambio.
+
+**Los LaunchAgents no se han cargado.** Los plist están cambiados en el árbol y aplicarlos es
+decisión del usuario.
 
 Sale de `F0-8` de la factoría, que exige servicios de usuario con logs rotados y reinicio con
 espera creciente. Hoy los dos agentes (`serve` y `notify`) escriben en ficheros que crecen
@@ -1009,7 +1031,7 @@ sigue funcionando solo, sin la factoría.
 |---|---|---|---|
 | `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | en revisión |
 | `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | en revisión |
-| `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | bloqueada |
+| `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | en revisión |
 | `S-4` | Reservas de capacidad: `POST` y `DELETE /v1/reservations`, con caducidad y persistencia | `S-2` | lista |
 | `S-5` | `POST /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol | `S-2` | lista |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
@@ -1143,7 +1165,22 @@ va a **persistir** ese valor en su propia base y puede acabar en sus registros o
 algún día eso se comparte, el nombre viaja. Cambiarlo en tu configuración es decisión tuya;
 `aisched` hace lo correcto al devolver lo que declaraste.
 
-**Pregunta abierta para `S-4`, y ahora más urgente**: los endpoints de escritura irán sobre el
+**Resuelto el 2026-12-08.** Decisión del usuario, **comunicada a través de la sesión de la
+factoría y no directamente aquí**, así que queda anotada con esa procedencia y conviene que la
+confirme antes de implementar `S-4`: las rutas de **escritura** aceptan **solo loopback** e
+**ignoran `serve_allowed_hosts`**. El móvil es solo para consultar. Es la opción que yo
+recomendaba: más simple, sin gestión de secretos, y la factoría corre en la misma máquina que el
+scheduler por diseño.
+
+Implica, para `S-4` y `S-5`: el middleware de escritura no consulta la lista de autoridades
+permitidas; `POST /v1/reservations`, `DELETE /v1/reservations/{id}` y `POST /v1/consumption`
+devuelven **403** ante cualquier `Host` que no sea una de las tres formas de loopback, aunque
+esté configurado para la web. Hace falta un test que lo fije: una autoridad de la tailnet
+configurada da 200 en las cinco rutas de lectura y **403 en las tres de escritura**. Sin ese
+test, una refactorización futura puede unificar los dos middlewares y abrir las escrituras sin
+que nadie lo note.
+
+**Contexto que dio la decisión** (lo que había antes de resolverla): los endpoints de escritura irán sobre el
 mismo puerto sin autenticación, así que cualquier proceso local podrá reservar capacidad y
 registrar consumo.
 
@@ -1171,9 +1208,52 @@ En una misma respuesta de `/v1/risk`, un `latest_start` sale con desplazamiento 
 UTC, porque se construyen en rutas distintas. Ambos son válidos y el instante es correcto, pero
 un contrato versionado no debería variar la representación entre elementos de la misma lista.
 
-**Aceptación**: toda fecha de las cuatro rutas de `/v1` se serializa en UTC con `Z`; un test
-recorre el JSON de las cuatro rutas y falla si encuentra un desplazamiento distinto de `Z`; los
+Confirmado también en `/v1/fit` el 2026-12-08: `window_points.observed_at` sale con
+desplazamiento local mientras el resto de la respuesta va en UTC. Y un segundo defecto del
+mismo sitio: cuando la cifra es una **semilla heredada**, `observed_at` lleva la hora actual,
+como si se hubiera medido ahora. Una semilla no se observó nunca; ese campo debe ir nulo.
+
+**Aceptación**: toda fecha de las **cinco** rutas de `/v1` se serializa en UTC con `Z`; un test
+recorre el JSON de las cinco rutas y falla si encuentra un desplazamiento distinto de `Z`; una
+cifra con `source: inherited_seed` sale con `observed_at` nulo y no con la hora actual; los
 instantes no cambian, verificado comparando antes y después sobre el mismo fixture.
+
+### S-3 · `POST /v1/fit` · hecha · Codex
+
+**Revisado por Claude el 2026-12-08, contra el sistema real.** Compilé, arranqué en
+`127.0.0.1:8798` y consulté el endpoint con las cuentas reales.
+
+| Comprobación | Resultado |
+|---|---|
+| `Host: ejemplo.test` | **403** |
+| `GET /v1/fit` | **405**, solo acepta POST |
+| Cuenta inexistente | **404** |
+| No reserva ni descuenta | la ventana semanal marca 14 % antes y después de un `fit` de 50 puntos |
+| 100 consultas | una sola recogida, caché compartido con `S-2` |
+
+**La respuesta sobre una cuenta con observación propia** (`personal-codex`, 5 ventanas):
+`fits: false`, margen −13,5 con intervalo [−14,3, −12,5]. El intervalo entero es negativo, así
+que la negativa es firme.
+
+**La respuesta sobre una cuenta con semilla heredada** (la Team): `fits: null`, intervalo
+[−20, +67,3] y `confidence: unknown` en el nivel superior. El intervalo cruza el cero, así que
+la pregunta es genuinamente indecidible y **el endpoint se niega a contestar en lugar de
+adivinar**. Es lo más valioso de todo el contrato: la factoría no puede despachar contra una
+cuenta sin calibrar creyendo que le cabe.
+
+**Decisión de diseño que tomó Codex y confirmo**: `FitRequest` incrusta `Provenance`, así que
+**quien pregunta tiene que declarar la confianza de su propia estimación**. La incertidumbre se
+propaga por los dos lados, no solo por el del scheduler. No estaba en mi especificación y
+mejora el contrato.
+
+**Dos defectos menores, los dos del mismo tipo que `C-14`**, cuyo alcance se amplía:
+
+1. En la misma respuesta, `window_points.observed_at` sale con desplazamiento local mientras el
+   resto va en UTC con `Z`. Confirma que el problema no es solo de `/v1/risk`.
+2. Para una semilla heredada, `observed_at` lleva la hora actual. Una semilla no se observó en
+   ningún momento: debería ir nula. `source: inherited_seed` dice la verdad, así que no engaña,
+   pero la fecha no significa nada y roza la regla de que una semilla no se presenta como
+   medida.
 
 ### S-4 es el único que toca el diseño interno
 
