@@ -1029,10 +1029,10 @@ sigue funcionando solo, sin la factoría.
 
 | Id | Tarea | Depende de | Estado |
 |---|---|---|---|
-| `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | en revisión |
-| `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | en revisión |
-| `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | en revisión |
-| `S-4` | Reservas de capacidad: `POST` y `DELETE /v1/reservations`, con caducidad y persistencia | `S-2` | lista |
+| `S-1` | Paquete público con los tipos de la API y un cliente HTTP. Solo contrato, sin lógica: hoy todo vive en `internal/` y ningún módulo externo puede importarlo | — | hecha |
+| `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | hecha |
+| `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | hecha |
+| `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | lista |
 | `S-5` | `POST /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol | `S-2` | lista |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
@@ -1255,22 +1255,128 @@ mejora el contrato.
    pero la fecha no significa nada y roza la regla de que una semilla no se presenta como
    medida.
 
-### S-4 es el único que toca el diseño interno
+### S-4 · Reservas de capacidad · lista · Codex
 
-El store es append-only con triggers que bloquean `UPDATE` y `DELETE`
-(`internal/store/store.go`), y una reserva **cambia de estado**: `held` → `consumed` |
-`released` | `expired`. La forma correcta es una tabla aparte con su propio régimen, sin
-relajar los triggers del histórico.
+**El único de la Fase 6 que toca el diseño interno.** El store es append-only con triggers que
+bloquean `UPDATE` y `DELETE` (`internal/store/store.go`), y una reserva **cambia de estado**:
+`held` → `consumed` | `released` | `expired`.
 
 **Por qué las reservas viven aquí y no en la factoría**, que es quien las pide: una reserva
 descuenta de una observación, y quien tiene la observación tiene que llevar la cuenta del
 descuento. Si viviesen allí, dos procesos restarían de la misma cifra sin verse y dos
 ejecuciones concurrentes arrancarían creyendo que les cabe la misma capacidad.
 
-**Aceptación de `S-4`**: dos reservas concurrentes sobre la misma cuenta no conceden la misma
-capacidad dos veces; dos cuentas que comparten límite comparten el descuento; una reserva
-huérfana caduca sola y la capacidad vuelve; matar el proceso de la factoría no bloquea
-capacidad de forma permanente; el histórico append-only conserva sus triggers intactos.
+#### Diseño: registro de eventos, no estado mutable
+
+**No se añade una tabla mutable con su propio régimen.** Se añade un registro de eventos
+append-only, con los mismos triggers que el resto, y el estado de cada reserva se **deriva**
+plegando sus eventos. Así el store conserva una sola regla —nada se sobrescribe— en lugar de
+dos regímenes que un `UPDATE` descuidado puede confundir.
+
+Esquema, migración a `Version = 4`:
+
+```sql
+CREATE TABLE reservation_events (
+  id INTEGER PRIMARY KEY,
+  reservation_id TEXT NOT NULL,
+  account_id TEXT NOT NULL CHECK(account_id <> ''),
+  event TEXT NOT NULL CHECK(event IN ('held','released','consumed')),
+  points REAL,
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  payload TEXT NOT NULL
+);
+CREATE INDEX reservation_events_by_id ON reservation_events(reservation_id, id);
+CREATE INDEX reservation_events_by_account ON reservation_events(account_id, id);
+CREATE TRIGGER reservations_no_update BEFORE UPDATE ON reservation_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER reservations_no_delete BEFORE DELETE ON reservation_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+```
+
+`consumed` entra en el `CHECK` ahora para que `S-5` no necesite otra migración, pero **`S-4` no
+escribe ningún `consumed`**: solo `held` y `released`.
+
+Estado derivado de una reserva, sin ninguna escritura:
+
+- **activa** si tiene un `held` y ningún `released` ni `consumed` posterior, y `expires_at > ahora`.
+- **caducada** si tiene un `held` sin cierre y `expires_at <= ahora`.
+- **cerrada** si tiene un `released` o un `consumed`.
+
+**La caducidad no necesita barrido.** Nadie tiene que pasar borrando: una reserva huérfana deja
+de contar porque la consulta la compara con el reloj. Esto satisface dos criterios de golpe —la
+reserva caduca sola y matar el proceso de la factoría no bloquea capacidad de forma permanente—
+y hace que ningún fallo de un proceso en segundo plano pueda retener cuota.
+
+#### Rutas
+
+`POST /v1/reservations`. Cuerpo: `account_id`, `points` (puntos porcentuales de cuota semanal,
+la misma unidad que `estimated_points` de `S-3`), `ttl_seconds`, `Provenance` y, opcionales,
+`project` y `task` como etiquetas. Respuesta `201` con `id` (generado por `aisched`, no por el
+cliente), `expires_at` efectivo, el estado, y el **margen restante tras la reserva** reutilizando
+`v1.FitMargin` y `v1.WindowPoints`, para que la factoría no tenga que llamar a `fit` después.
+
+- Si la reserva **no cabe**, `409` con el mismo cuerpo y `fits: false`: nada se escribe.
+- Si la capacidad es **desconocida**, `409` con `fits: null`. Un dato ausente no es cuota libre.
+- `ttl_seconds` se **acota** a `min(solicitado, 6 h, reinicio semanal si la ventana ha empezado)`.
+  Más allá del reinicio, el descuento ya no significa nada: la cuota que se reservaba no existe.
+  La respuesta lleva el `expires_at` efectivo, no el pedido.
+
+`DELETE /v1/reservations/{id}`. Añade un `released`. **Idempotente**: sobre una reserva ya
+cerrada o caducada devuelve `200` con su estado terminal y no escribe nada nuevo; sobre un `id`
+desconocido, `404`. Que soltar dos veces no sea un error importa porque la factoría puede
+reintentar tras un timeout sin saber si la primera llamada llegó.
+
+`GET /v1/reservations?account=<id>`. Lista las reservas activas con sus puntos y su caducidad.
+**Es la recuperación tras un reinicio de la factoría**: sin esta ruta, un proceso que se cae
+pierde la pista de lo que tiene retenido y no puede soltarlo.
+
+#### El descuento tiene que verse en lo que ya existe
+
+Sin esto las reservas serían decorativas: dos `fit` consecutivos dirían sí a la misma capacidad.
+
+- `v1.Capacity` gana `held_points` y `held_reservations` (añadir campos, no cambiar los que hay).
+- El margen de `POST /v1/fit` sale **neto de las reservas activas** de esa cuenta.
+- El intervalo de incertidumbre se desplaza entero: los puntos reservados son una cifra exacta,
+  no una estimación, así que se restan igual de `interval_min` y de `interval_max`.
+
+#### Seguridad: las escrituras son solo loopback
+
+Decidido el 2026-12-08, ver la nota de `S-2`. `POST /v1/reservations` y
+`DELETE /v1/reservations/{id}` **no consultan `serve_allowed_hosts`** y devuelven `403` ante
+cualquier `Host` que no sea una de las tres formas de loopback, aunque haya una autoridad de la
+tailnet configurada. `GET /v1/reservations` es de lectura y sigue la regla de las otras cinco.
+
+El middleware de escritura es **una función aparte**, no un parámetro del actual, para que
+unificarlos requiera borrar código y no solo pasar una lista vacía.
+
+#### Nota de alcance: cuentas que comparten límite
+
+El modelo de hoy no tiene cuentas que compartan cupo: cada `Account` lleva el suyo
+(`internal/model/model.go`). El descuento se lleva **por `account_id`**, y queda escrito aquí
+que si algún día dos cuentas comparten límite, el descuento pasa a ser por grupo, no por cuenta.
+No se inventa ahora un modelo de grupos que nadie usa.
+
+#### Aceptación
+
+1. **Concurrencia**: dos `POST` simultáneos con puntos que solo caben una vez dan exactamente un
+   `201` y un `409`. Test con goroutines en paralelo y `-race`.
+2. Una reserva activa reduce el margen de `POST /v1/fit` y aparece en `held_points` de
+   `/v1/capacity` por la misma cifra.
+3. Con el reloj inyectado por delante de `expires_at`, el margen vuelve **sin que se haya
+   escrito nada**: cero filas nuevas en `reservation_events`.
+4. `DELETE` suelta; repetido devuelve `200` y no añade un segundo `released`; un `id`
+   desconocido devuelve `404`.
+5. `GET /v1/reservations` lista lo activo y no lo cerrado ni lo caducado.
+6. Append-only intacto: un `UPDATE` o un `DELETE` directos sobre `reservation_events` abortan;
+   los triggers de `samples`, `windows` y `reset_credits` siguen ahí; abrir una base `v3`
+   existente migra a `v4` sin perder filas.
+7. `ttl_seconds` de 30 días se acota, y la respuesta trae el `expires_at` recortado.
+8. Capacidad desconocida: nunca concede. `409` con `fits: null` y ninguna fila escrita.
+9. **Asimetría de `Host`**: con `serve_allowed_hosts = ["mac.example.ts.net:8742"]` y ese `Host`,
+   las cinco rutas de lectura dan `200` y las dos de escritura `403`.
+10. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: `consumed` (es `S-5`), autenticación propia, escuchar fuera de loopback y
+cualquier cambio en los triggers del histórico.
 
 ---
 
