@@ -14,7 +14,7 @@ revisada.
 | 3 — Calendario dinámico | **en curso**, reducida | web local con calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales. App de barra de menús (ADR-005) hecha. Falta la disponibilidad por franjas como dato de entrada |
 | 4 — Gestión de tareas | **disuelta** | la cola de tareas pasa a la factoría; la estimación, a la Fase 5; "¿cabe esta tarea?", a la Fase 6 |
 | 5 — Aprendizaje del consumo | partida en **5a** y **5b** | 5a calibración del ratio por cuenta (`F2-5`) implementada. 5b predicción por tipo de tarea: necesita datos que solo produce la factoría |
-| 6 — Contrato con la factoría | **en curso** | `S-1` a `S-6` hechas y revisadas. `S-7` especificada y partida en `S-7a`, `S-7b` (listas) y `S-7c` |
+| 6 — Contrato con la factoría | **implementada, pendiente de tu revisión** | `S-1` a `S-7` hechas y revisadas por Claude. Falta tu revisión para cerrarla |
 | 7 — Disponibilidad y calendario | no iniciada, reducida | el segundo cerebro pasa a la factoría; aquí queda exponer disponibilidad y sincronizar el calendario |
 
 ---

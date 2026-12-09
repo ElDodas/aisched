@@ -1067,7 +1067,7 @@ sigue funcionando solo, sin la factoría.
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
 | `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | hecha |
 | `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | hecha |
-| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | en revisión |
+| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | hecha |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
 
@@ -1812,7 +1812,7 @@ disponibilidad por franjas de la Fase 3, no un defecto de este lote.
 
 ---
 
-### S-7 · Pruebas de integración del contrato · partida en S-7a, S-7b y S-7c
+### S-7 · Pruebas de integración del contrato · hecha, partida en S-7a, S-7b y S-7c
 
 Especificada el 2026-12-09 a partir de la investigación `R-4` de la factoría
 (`~/Dev/software-factory/docs/research/AISCHED-API.md`), que pide dos cosas para esta tarea:
@@ -1949,7 +1949,7 @@ porque `PathEscape` no lo hace y el enrutador normalizaría la ruta a otro recur
 hay daño, pero el resto del cliente valida antes de enviar. Se puede recoger en `S-7c` si toca
 el cliente.
 
-#### S-7c · `api/v1/v1test` y batería de integración · en revisión · Codex
+#### S-7c · `api/v1/v1test` y batería de integración · hecha · Codex
 
 Paquete público que monta **el servidor real** de `internal/server` sobre un estado declarado
 por la prueba. Es lo que la factoría importa para probar su cliente sin `aisched` en marcha.
@@ -2015,6 +2015,39 @@ destapa un defecto del servidor, se anota como tarea aparte y no se corrige aqu�
 `internal/scheduler/aisched` por `api/v1.Client` probado contra `v1test`; la prueba en vivo, si
 la quiere, solo con lecturas y activada por una variable de entorno; y que la importación sigue
 siendo por `replace` local hasta que haya una versión etiquetada (`P-2`, decisión del usuario).
+
+#### Revisión de `S-7c` del 2026-12-09 · Claude
+
+Los doce criterios pasan. `make check` en verde, `gofmt` limpio, y `-race -count=2` limpio en
+`api/v1/v1test`. Fuera del sandbox, `TestStartLoopback` **se ejecuta y pasa**: el servidor
+también funciona sobre un socket real, no solo con el transporte en memoria.
+
+**Lo que importaba de ADR-007 se cumple.** `v1test` no tiene ningún handler propio: monta
+`server.New(...).Handler()` sobre un `store.Open` en `t.TempDir()` y construye cada plan con
+`server.BuildAccountPlan`, la misma función que llama `aisched serve` tras recoger. Comprobé el
+único sitio donde podía desviarse: `v1test` pasa siempre la hora del reloj, y producción la
+pasa vacía en las cuentas `mixed` o sin muestra. No hay diferencia, porque `BuildAccountPlan`
+solo usa la hora en la rama `maximize` con muestra, que es la misma en los dos.
+`go list -deps` de `v1test` llega a `api/v1`, `model`, `engine`, `engine/plan`, `store` y
+`server`, y a nada más del proyecto: ni colectores, ni configuración.
+
+**Dos cosas que la factoría tiene que saber**, ninguna es un defecto:
+
+- **La autenticación se declara, no se deduce.** La regla de `S-6` de que `required` no se
+  pierde por una lectura ambigua vive en la recogida (`cmd/aisched`), no en el servidor. `v1test`
+  sirve el estado que se le declara, y con `Update` se puede simular la transición. Para probar
+  cómo reacciona la factoría a `required`, basta; para probar la regla de `S-6`, ya están las
+  pruebas de `aisched`.
+- **El margen recupera los puntos al consumir**, como en producción: en el ejemplo, reservar 4
+  deja el margen en 16 y consumir esos 4 lo devuelve a 20, porque el gasto real solo aparece
+  cuando el proveedor refresca. Es el hueco de hasta cinco minutos anotado en la revisión de
+  `S-5`, y `v1test` lo reproduce fielmente.
+
+**Nota menor, no bloqueante**: el `Example` compila pero **no se ejecuta**, porque no tiene
+`// Output:`, y no puede tenerlo: `New` necesita un `testing.TB` y un ejemplo no tiene. Así que
+sus aserciones (margen 16 y luego 20) no las comprueba nadie y podrían quedarse desfasadas. El
+mismo flujo sí lo cubre `TestConsumptionIdempotencyAndReservation`. Se puede resolver más
+adelante con una prueba que ejecute el mismo cuerpo, si el ejemplo llega a cambiar.
 
 ---
 
