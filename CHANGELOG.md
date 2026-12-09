@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `api/v1/v1test` permite probar el contrato con el servidor real, SQLite temporal
+  y un reloj controlado por la prueba. La batería de integración pasa por el cliente
+  Go, que también valida los identificadores vacíos antes de liberar una reserva.
+
 - La capa HTTP pasa a `internal/server` y recibe la web embebida desde el CLI.
   El cálculo del plan por cuenta se puede ejecutar con un estado y un reloj proporcionados.
 

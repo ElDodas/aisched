@@ -304,6 +304,16 @@ fecha de creación. El filtro `account` es opcional, `from` y `to` son límites
 inclusivos en RFC3339 y `limit` vale 100 por omisión y admite hasta 1000.
 Una cuenta desconocida devuelve `404`.
 
+### Pruebas del contrato para clientes Go
+
+Importa `github.com/eldodas/aisched/api/v1/v1test` y llama a `v1test.New(t, state).Client()`
+para probar con los mismos handlers y el mismo motor que usa `aisched serve`. El cliente usa
+un transporte HTTP en memoria y una SQLite temporal aislada de tus cuentas reales. Usa
+`Advance` para probar la caducidad de reservas y `Update` para cambiar la cuota observada
+y refrescar el plan. El ejemplo del paquete reserva capacidad, registra consumo contra la
+reserva y comprueba que el margen se recupera. Ejecuta `go test ./api/v1/v1test` para
+pasar la batería del contrato.
+
 ## Compilación
 
 Requiere Go 1.26+ y acceso al proxy de módulos para resolver las dependencias.

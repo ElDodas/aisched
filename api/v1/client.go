@@ -67,6 +67,9 @@ func (c Client) HoldReservation(ctx context.Context, r ReservationRequest) (Rese
 }
 
 func (c Client) ReleaseReservation(ctx context.Context, id string) (Reservation, error) {
+	if strings.TrimSpace(id) == "" {
+		return Reservation{}, errors.New("reservation id is required")
+	}
 	segment := url.PathEscape(id)
 	// Escapar también los segmentos que el enrutador normaliza.
 	if segment == "." || segment == ".." {

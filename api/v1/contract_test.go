@@ -120,6 +120,9 @@ func TestClientRejectsInvalidRequestsWithoutTransport(t *testing.T) {
 	if _, err := c.HoldReservation(ctx, ReservationRequest{}); err == nil {
 		t.Error("invalid reservation accepted")
 	}
+	if _, err := c.ReleaseReservation(ctx, ""); err == nil {
+		t.Error("empty reservation id accepted")
+	}
 	if _, created, err := c.RecordConsumption(ctx, ConsumptionRequest{}); err == nil || created {
 		t.Errorf("invalid consumption: created = %v, err = %v", created, err)
 	}

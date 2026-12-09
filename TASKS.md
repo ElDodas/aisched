@@ -1067,7 +1067,7 @@ sigue funcionando solo, sin la factoría.
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
 | `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | hecha |
 | `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | hecha |
-| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | lista |
+| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | en revisión |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
 
@@ -1949,7 +1949,7 @@ porque `PathEscape` no lo hace y el enrutador normalizaría la ruta a otro recur
 hay daño, pero el resto del cliente valida antes de enviar. Se puede recoger en `S-7c` si toca
 el cliente.
 
-#### S-7c · `api/v1/v1test` y batería de integración · lista · Codex
+#### S-7c · `api/v1/v1test` y batería de integración · en revisión · Codex
 
 Paquete público que monta **el servidor real** de `internal/server` sobre un estado declarado
 por la prueba. Es lo que la factoría importa para probar su cliente sin `aisched` en marcha.

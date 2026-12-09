@@ -210,6 +210,16 @@ the write. An inactive reservation yields `409`.
 filter is optional, `from` and `to` are inclusive RFC3339 bounds, and `limit`
 defaults to 100 and is capped at 1000. An unknown account returns `404`.
 
+### Contract tests for Go consumers
+
+Import `github.com/eldodas/aisched/api/v1/v1test` and call `v1test.New(t, state).Client()`
+to run tests against the same handlers and planning engine as `aisched serve`. The client
+uses an in-memory HTTP transport and a temporary SQLite database isolated from your live
+accounts. Use `Advance` to test reservation expiry and `Update` to change the observed quota
+and refresh the plan. The package example reserves capacity, records consumption against the
+reservation, and checks the recovered margin. Run `go test ./api/v1/v1test` for the
+contract suite.
+
 ## Planning model
 
 | Concept | Value | Note |

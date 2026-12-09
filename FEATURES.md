@@ -78,6 +78,7 @@ provisional.
 | `GET /v1/consumption` | Consulta por cuenta y rango de fechas, con tope de 1000 filas para que una consulta no cargue la base entera | `curl -s 'localhost:8742/v1/consumption?limit=10'` | hecho |
 | `auth_status` persistido | Saber que una cuenta perdió la sesión. **`required` es pegajoso**: un `429` o un timeout posteriores no lo borran, porque una lectura ambigua no es información nueva. `since` dice desde cuándo | `curl -s localhost:8742/v1/accounts` muestra `auth` con `status`, `since` y `source` | hecho |
 | `unknown` en autenticación | Una cuenta sin ninguna observación responde `unknown` con `since` nulo, **nunca `ok`**. `unknown` no significa "inicia sesión" | Base recién creada: `auth: null` | hecho |
+| Servidor de pruebas del contrato | `api/v1/v1test` monta el servidor real con SQLite temporal, cuota declarada y reloj controlable. `Client()` usa un transporte en memoria | `go test ./api/v1/v1test` recorre el contrato con el cliente Go, incluidos riesgo, reservas y consumo | en revisión |
 
 ### Lo que la API no hace, a propósito
 
@@ -183,7 +184,7 @@ Lo honesto es que esto esté escrito, no escondido.
 | **Predicción por tarea** | No sabe cuánto va a costar una tarea concreta. Ya recibe consumo etiquetado, pero todavía no lo usa para predecir | Fase 5b |
 | **Hueco de 5 minutos al consumir** | Al cerrar una reserva, el margen sube por esos puntos hasta que el proveedor refresca. La factoría debe registrar el consumo **al terminar** la tarea, no al empezarla | Consecuencia de que lo declarado no corrija lo observado |
 | **Lectura del Llavero de Claude** | Pendiente de autorización explícita | `D-1` |
-| **Pruebas del contrato de los dos lados** | Hoy cada repositorio prueba el suyo | `S-7` |
+| **Pruebas del contrato de los dos lados** | `aisched` publica `v1test` para que la factoría pruebe su cliente contra el servidor real | `S-7c` en revisión |
 
 ---
 
