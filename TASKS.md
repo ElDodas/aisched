@@ -1064,7 +1064,7 @@ sigue funcionando solo, sin la factoría.
 | `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | hecha |
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
 | `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
-| `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
+| `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | lista |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
@@ -1647,6 +1647,108 @@ de perder muestras. Hoy tu base está en modo `delete` con `synchronous=FULL`, a
 El riesgo es que alguien active WAL por rendimiento —es la optimización obvia, y la factoría usa
 WAL en su propia base— y el archivado deje de funcionar sin que nadie lo note hasta que la base
 pese 2 GB. Queda anotado en ADR-006 y en `FEATURES.md`.
+
+---
+
+### S-6 · `auth_status` como estado persistido · lista · Codex
+
+Hoy `auth_status` se deduce de **el intento en curso** (`accountV1` en `cmd/aisched/serve_v1.go`):
+`ok` si la lectura de cuota salió bien, `unknown` en cualquier otro caso. Eso tiene dos defectos
+que esta tarea arregla.
+
+**Defecto 1: `required` no se emite nunca.** El valor existe en el contrato (`api/v1/types.go`)
+pero ningún camino del código lo produce, así que la factoría no puede distinguir "no he podido
+leer" de "tienes que volver a iniciar sesión". `internal/collect` **sí** lo sabe: devuelve un
+`*collect.AuthError` con `Expired` o `MissingScope`, y esa señal se pierde por el camino.
+
+**Defecto 2: una lectura ambigua borra una certeza.** Si el token caduca a las 03:00 y a las
+09:00 la API responde `429`, el estado pasa de "caducado" a `unknown`, que es *menos*
+información que la que ya teníamos. Un dato ausente no es un cero, y tampoco borra un dato
+anterior.
+
+#### Decisión 1 · `required` es pegajoso hasta que una lectura buena lo contradiga
+
+Solo dos cosas cambian el estado: **un `AuthError`** lo pone en `required`, y **una lectura de
+cuota correcta** lo pone en `ok`. Todo lo demás —`429`, timeout, red caída, instantánea
+ausente— **no toca el estado guardado**: la respuesta sigue diciendo `required` desde las 03:00.
+
+Esta es la razón de ser de la tarea. Si un `429` pudiera degradar el estado a `unknown`, persistir
+no serviría de nada: bastaría una lectura mala para perder lo que ya sabíamos.
+
+#### Decisión 2 · `unknown` sigue significando "nunca he sabido"
+
+Una cuenta sin ninguna observación guardada responde `unknown` con `since` **nulo**, no `ok`.
+Misma regla que las ventanas no iniciadas: sin observación no hay fecha que dar. Y `unknown`
+nunca se interpreta como "hace falta iniciar sesión": son estados distintos a propósito.
+
+#### Decisión 3 · Solo se guardan las transiciones
+
+Se escribe una fila **únicamente cuando el veredicto difiere del último guardado** de esa cuenta.
+`serve` reconstruye el plan cada 5 minutos y `notify` corre cada 15: guardar cada veredicto
+serían ~400 filas al día de "sigue bien". Guardando transiciones, `since` significa de verdad
+"desde cuándo", que es el dato que la factoría necesita para decidir si avisarte.
+
+#### Esquema, migración a `Version = 6`
+
+```sql
+CREATE TABLE auth_events (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL CHECK(account_id <> ''),
+  status TEXT NOT NULL CHECK(status IN ('ok','required')),
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,
+  observed_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX auth_events_by_account ON auth_events(account_id, id);
+CREATE TRIGGER auth_no_update BEFORE UPDATE ON auth_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER auth_no_delete BEFORE DELETE ON auth_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+```
+
+`unknown` **no se guarda**: es la ausencia de filas, no un estado observado. El `CHECK` lo impide
+a propósito, para que nadie lo escriba por descuido.
+
+`reason` es un código cerrado y **sin texto libre del proveedor**: `expired`, `invalid_token`,
+`missing_scope`. Nada más. Un mensaje del proveedor copiado tal cual puede arrastrar
+identificadores, y esta tabla se sirve por HTTP.
+
+#### Contrato
+
+`v1.Account.AuthStatus` se mantiene como está —no se rompe lo que la factoría ya lee— y se añade
+al lado:
+
+```go
+type AuthState struct {
+	Status AuthStatus `json:"status"`
+	Since  *time.Time `json:"since"`
+	Reason string     `json:"reason,omitempty"`
+	Provenance
+}
+```
+
+`Account` gana `Auth *AuthState`, nulo cuando no hay ninguna observación. `since` es la fecha de
+la **transición**, no la de la última lectura.
+
+#### Aceptación
+
+1. Un `*collect.AuthError` guarda `required` con su `reason`, y `/v1/accounts` lo devuelve con
+   `since` igual al momento de esa observación.
+2. **Un `429` o un timeout posteriores no cambian nada**: el estado sigue `required` y `since`
+   sigue siendo el de la primera detección. Ninguna fila nueva.
+3. Una lectura de cuota correcta guarda `ok` y `since` pasa a ser el momento de la recuperación.
+4. Dos veredictos iguales consecutivos **no** añaden fila: solo las transiciones.
+5. Base sin observaciones: `auth_status: "unknown"`, `auth: null`. **Nunca `ok` por omisión.**
+6. `reason` solo admite `expired`, `invalid_token` o `missing_scope`. Ningún mensaje del
+   proveedor, ningún nombre de servicio del Llavero, ningún token, ni en la respuesta ni en los
+   logs. Test que lo fije.
+7. Append-only: `UPDATE` y `DELETE` sobre `auth_events` abortan; los triggers de las cinco tablas
+   anteriores siguen intactos; una base `v5` poblada migra a `v6` sin perder filas.
+8. Las tres cuentas reales siguen respondiendo `ok` con su `since` tras una lectura buena.
+9. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: avisos del sistema por sesión caducada (si se quieren, es tarea aparte),
+reintentar la autenticación, tocar el Llavero y cualquier escritura hacia un proveedor.
+
 
 ---
 
