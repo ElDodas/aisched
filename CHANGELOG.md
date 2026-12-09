@@ -7,6 +7,9 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El cliente Go de `/v1` gestiona reservas y consumo. Al rechazar una reserva,
+  devuelve la decisión de capacidad junto al error HTTP 409 tipado.
+
 - `aisched plan` usa el singular cuando cabe una ventana o se proyecta un día muerto.
 
 - Las fechas de `/v1` se serializan en UTC con `Z`. Los puntos por ventana de

@@ -109,6 +109,25 @@ func TestContractJSON(t *testing.T) {
 
 type transportFunc func(*http.Request) (*http.Response, error)
 
+func TestClientRejectsInvalidRequestsWithoutTransport(t *testing.T) {
+	c := Client{BaseURL: "http://127.0.0.1:8742", HTTPClient: &http.Client{
+		Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL)
+			return nil, nil
+		}),
+	}}
+	ctx := context.Background()
+	if _, err := c.HoldReservation(ctx, ReservationRequest{}); err == nil {
+		t.Error("invalid reservation accepted")
+	}
+	if _, created, err := c.RecordConsumption(ctx, ConsumptionRequest{}); err == nil || created {
+		t.Errorf("invalid consumption: created = %v, err = %v", created, err)
+	}
+	if _, err := c.Consumption(ctx, ConsumptionQuery{Limit: -1}); err == nil {
+		t.Error("invalid consumption query accepted")
+	}
+}
+
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }

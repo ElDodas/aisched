@@ -47,3 +47,24 @@ type Consumption struct {
 	CreatedAt time.Time `json:"created_at"`
 	ConsumptionRequest
 }
+
+type ConsumptionQuery struct {
+	Account  string
+	From, To *time.Time
+	Limit    int // Cero usa el valor por omisión del servidor.
+}
+
+func (q ConsumptionQuery) Validate() error {
+	if q.Limit < 0 {
+		return errors.New("limit must be non-negative")
+	}
+	for _, at := range []*time.Time{q.From, q.To} {
+		if at != nil && !time.Unix(0, at.UnixNano()).Equal(*at) {
+			return errors.New("from and to must fit in Unix nanoseconds")
+		}
+	}
+	if q.From != nil && q.To != nil && q.From.After(*q.To) {
+		return errors.New("from must not be after to")
+	}
+	return nil
+}

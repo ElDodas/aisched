@@ -1065,7 +1065,7 @@ sigue funcionando solo, sin la factoría.
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
 | `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
-| `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | lista |
+| `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | en revisión |
 | `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | lista |
 | `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | bloqueada |
 
@@ -1832,7 +1832,7 @@ desvíe.
   `v1test`, y opcionalmente contra el servicio vivo **solo con lecturas** (`GET` y `POST
   /v1/fit`). Nunca reservas ni consumo en vivo: quedarían para siempre en una base append-only.
 
-#### S-7a · Cliente Go completo · lista · Codex
+#### S-7a · Cliente Go completo · en revisión · Codex
 
 Hoy `api/v1.Client` tiene las cuatro lecturas y `Fit`. Faltan cinco métodos:
 
