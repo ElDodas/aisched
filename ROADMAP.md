@@ -14,7 +14,7 @@ revisada.
 | 3 — Calendario dinámico | **en curso**, reducida | web local con calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales. App de barra de menús (ADR-005) hecha. Falta la disponibilidad por franjas como dato de entrada |
 | 4 — Gestión de tareas | **disuelta** | la cola de tareas pasa a la factoría; la estimación, a la Fase 5; "¿cabe esta tarea?", a la Fase 6 |
 | 5 — Aprendizaje del consumo | partida en **5a** y **5b** | 5a calibración del ratio por cuenta (`F2-5`) implementada. 5b predicción por tipo de tarea: necesita datos que solo produce la factoría |
-| 6 — Contrato con la factoría | **implementada, pendiente de tu revisión** | `S-1` a `S-7` hechas y revisadas por Claude. Falta tu revisión para cerrarla |
+| 6 — Contrato con la factoría | **cerrada el 2026-12-10** | `S-1` a `S-7` hechas; contrato publicado como `v0.2.0` y en uso por la factoría |
 | 7 — Disponibilidad y calendario | no iniciada, reducida | el segundo cerebro pasa a la factoría; aquí queda exponer disponibilidad y sincronizar el calendario |
 
 ---
@@ -224,7 +224,7 @@ factoría está cuantificado, no ignorado.
 
 ---
 
-## Fase 6 — Contrato con la factoría
+## Fase 6 — Contrato con la factoría · cerrada el 2026-12-10
 
 **Objetivo**: que la factoría pueda preguntar por la capacidad sin duplicar esta lógica y sin
 tocar credenciales.
@@ -256,6 +256,18 @@ solo lectura salvo reservas y consumo; ningún endpoint devuelve credenciales, t
 nombres de servicio del Llavero; toda cifra lleva `source`, `observed_at` y `confidence`; una
 ventana no iniciada llega con `reset_at` nulo; `confidence: unknown` no se puede confundir con
 capacidad ilimitada; una reserva huérfana caduca sola y la capacidad vuelve.
+
+**Cierre, 2026-12-10.** Revisada y cerrada por el usuario. `S-1` a `S-7` hechas y revisadas por
+Claude, con verificación en vivo contra las tres cuentas reales sobre una copia de la base. El
+contrato se publicó como `v0.2.0` el 2026-12-09, el servicio desplegado se reinstaló desde
+`HEAD`, y la factoría ya lo consume: planificó `F2-1b` (su cliente sobre `api/v1.Client`,
+probado contra `v1test`) y tiene `F2-8` desbloqueada.
+
+Decisiones del cierre: el doble del contrato es el servidor real (ADR-007), y el consumo sigue
+en puntos, calculados por la factoría como subida del uso semanal (`P-11`, decidido por el
+usuario el 2026-12-10; se reevalúa en la Fase 5b). Las peticiones `P-5` a `P-10` y `P-12` a
+`P-15` de la investigación `R-4` de la factoría quedan **sin hacer y sin compromiso**: ninguna
+bloquea a la factoría hoy, y se tratarán cuando una lo haga.
 
 ---
 

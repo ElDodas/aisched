@@ -1042,7 +1042,7 @@ Fuera de alcance: la app de Swift y su plist, rotación por tiempo, compresión,
 
 ---
 
-## Fase 6 — Contrato con la factoría
+## Fase 6 — Contrato con la factoría · cerrada el 2026-12-10
 
 Objetivo y criterios en [`ROADMAP.md`](ROADMAP.md). El contrato completo, con formas de
 petición y respuesta, está en `docs/INTEGRATION.md` del repositorio
