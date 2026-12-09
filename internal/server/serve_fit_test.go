@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -18,7 +18,7 @@ import (
 	"github.com/eldodas/aisched/internal/model"
 )
 
-func fitPlan(t *testing.T, now time.Time) accountPlan {
+func fitPlan(t *testing.T, now time.Time) AccountPlan {
 	t.Helper()
 	sample, err := collect.ParseCodexAPI(v1Fixture(t, "codex-usage.json"), v1Fixture(t, "codex-resets.json"), now)
 	if err != nil {
@@ -34,8 +34,8 @@ func fitPlan(t *testing.T, now time.Time) accountPlan {
 	}
 	a := model.Account{ID: sample.AccountID, Provider: sample.Provider, Policy: model.Maximize,
 		ConfigDir: "/private/test-config", Snapshot: "/private/test-snapshot"}
-	_, points := accountParams(a, plan.WindowCalibration{})
-	return accountPlan{Account: a, WindowPoints: points, Windows: sample.Windows,
+	_, points := AccountParams(a, plan.WindowCalibration{}, time.Local)
+	return AccountPlan{Account: a, WindowPoints: points, Windows: sample.Windows,
 		CapturedAt: &sample.CapturedAt, Source: sample.Source, sampleConfidence: sample.Confidence,
 		quotaReadOK: true, Warnings: []string{"test-secret-token Claude Code-credentials-test"}}
 }
@@ -50,29 +50,29 @@ func TestV1FitDecisions(t *testing.T) {
 		name, source, decision string
 		estimate               float64
 		margin                 [3]float64
-		change                 func(*accountPlan)
+		change                 func(*AccountPlan)
 	}{
-		{"configured equality", "configuration", "true", 8, [3]float64{0, 0, 0}, func(ap *accountPlan) {
+		{"configured equality", "configuration", "true", 8, [3]float64{0, 0, 0}, func(ap *AccountPlan) {
 			ap.Account.PointsPerWindow = &value
-			_, ap.WindowPoints = accountParams(ap.Account, plan.WindowCalibration{})
+			_, ap.WindowPoints = AccountParams(ap.Account, plan.WindowCalibration{}, time.Local)
 		}},
-		{"observed fits", "observation", "true", 5, [3]float64{3, 1, 5}, func(ap *accountPlan) {
-			_, ap.WindowPoints = accountParams(ap.Account, calibration)
+		{"observed fits", "observation", "true", 5, [3]float64{3, 1, 5}, func(ap *AccountPlan) {
+			_, ap.WindowPoints = AccountParams(ap.Account, calibration, time.Local)
 		}},
-		{"observed crosses zero", "observation", "null", 8, [3]float64{0, -2, 2}, func(ap *accountPlan) {
-			_, ap.WindowPoints = accountParams(ap.Account, calibration)
+		{"observed crosses zero", "observation", "null", 8, [3]float64{0, -2, 2}, func(ap *AccountPlan) {
+			_, ap.WindowPoints = AccountParams(ap.Account, calibration, time.Local)
 		}},
-		{"observed deficit", "observation", "false", 11, [3]float64{-3, -5, -1}, func(ap *accountPlan) {
-			_, ap.WindowPoints = accountParams(ap.Account, calibration)
+		{"observed deficit", "observation", "false", 11, [3]float64{-3, -5, -1}, func(ap *AccountPlan) {
+			_, ap.WindowPoints = AccountParams(ap.Account, calibration, time.Local)
 		}},
-		{"unbounded observation with weekly reserve", "observation", "false", 4, [3]float64{-1, -1, -1}, func(ap *accountPlan) {
+		{"unbounded observation with weekly reserve", "observation", "false", 4, [3]float64{-1, -1, -1}, func(ap *AccountPlan) {
 			reserve := 97.0
 			ap.Account.Policy, ap.Account.ReservedPoints = model.Mixed, &reserve
 			unbounded := calibration
 			unbounded.Interval = &plan.WindowPointsInterval{Min: 12}
-			_, ap.WindowPoints = accountParams(ap.Account, unbounded)
+			_, ap.WindowPoints = AccountParams(ap.Account, unbounded, time.Local)
 		}},
-		{"seed without evidence", "inherited_seed", "null", 5, [3]float64{3, -5, 95}, func(*accountPlan) {}},
+		{"seed without evidence", "inherited_seed", "null", 5, [3]float64{3, -5, 95}, func(*AccountPlan) {}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			ap := fitPlan(t, now)
@@ -105,21 +105,21 @@ func TestV1FitDecisions(t *testing.T) {
 
 func TestV1FitUnknownCapacity(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
-	for name, change := range map[string]func(*accountPlan, *planObservation, *time.Time){
-		"missing windows": func(ap *accountPlan, _ *planObservation, _ *time.Time) { ap.Windows = nil },
-		"unknown quota confidence": func(ap *accountPlan, _ *planObservation, _ *time.Time) {
+	for name, change := range map[string]func(*AccountPlan, *planObservation, *time.Time){
+		"missing windows": func(ap *AccountPlan, _ *planObservation, _ *time.Time) { ap.Windows = nil },
+		"unknown quota confidence": func(ap *AccountPlan, _ *planObservation, _ *time.Time) {
 			ap.sampleConfidence = model.Unknown
 		},
-		"unknown ratio confidence": func(ap *accountPlan, _ *planObservation, _ *time.Time) {
+		"unknown ratio confidence": func(ap *AccountPlan, _ *planObservation, _ *time.Time) {
 			ap.WindowPoints.Confidence = model.Unknown
 		},
-		"retained window": func(ap *accountPlan, _ *planObservation, _ *time.Time) { ap.Windows[0].Stale = true },
-		"expired windows": func(_ *accountPlan, _ *planObservation, now *time.Time) {
+		"retained window": func(ap *AccountPlan, _ *planObservation, _ *time.Time) { ap.Windows[0].Stale = true },
+		"expired windows": func(_ *AccountPlan, _ *planObservation, now *time.Time) {
 			*now = now.Add(14 * 24 * time.Hour)
 		},
-		"failed refresh":    func(_ *accountPlan, o *planObservation, _ *time.Time) { o.failed = true },
-		"failed quota read": func(ap *accountPlan, _ *planObservation, _ *time.Time) { ap.quotaReadOK = false },
-		"missing configured reserve": func(ap *accountPlan, _ *planObservation, _ *time.Time) {
+		"failed refresh":    func(_ *AccountPlan, o *planObservation, _ *time.Time) { o.failed = true },
+		"failed quota read": func(ap *AccountPlan, _ *planObservation, _ *time.Time) { ap.quotaReadOK = false },
+		"missing configured reserve": func(ap *AccountPlan, _ *planObservation, _ *time.Time) {
 			ap.Account.Policy = model.Mixed
 		},
 	} {
@@ -141,15 +141,15 @@ func TestV1FitHTTP(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := fitPlan(t, now)
 	calls := 0
-	s := &planServer{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) {
+	s := &Server{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
+		build: func(context.Context) ([]AccountPlan, error) {
 			calls++
 			if calls > 1 {
 				return nil, errors.New("test-secret-token")
 			}
-			return []accountPlan{ap}, nil
+			return []AccountPlan{ap}, nil
 		}}
-	handler := s.handler()
+	handler := s.Handler()
 	host := "127.0.0.1:8742"
 	post := func(host string, body []byte) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

@@ -1,0 +1,24 @@
+Muestras nuevas: 2
+
+personal (claude) · política=maximize
+  13,0 pts por ventana (semilla heredada, estimado)
+  Efecto del canje sobre el reloj semanal: sin dato
+  claude-hud · confirmed · antigüedad 26m12s · obsoleta=false · plan=unknown
+  session/all: 21.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-02T21:50:00Z (local) / 2026-12-02T21:50:00Z (UTC)
+  weekly/all: 30.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-03T03:00:00Z (local) / 2026-12-03T03:00:00Z (UTC)
+  Inventario desconocido
+  Aviso: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
+  Aviso: claude-hud fallback: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
+  Aviso: reset inventory unknown; explicitly enable provider API to refresh it
+
+mixed (claude) · política=mixed
+  16,0 pts por ventana (observación de 2 ventanas desde 2026-12-01, entre 12,0 y 20,0)
+  Efecto del canje sobre el reloj semanal: sin dato
+  claude-hud · confirmed · antigüedad 26m12s · obsoleta=false · plan=unknown
+  session/all: 21.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-02T21:50:00Z (local) / 2026-12-02T21:50:00Z (UTC)
+  weekly/all: 30.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-03T03:00:00Z (local) / 2026-12-03T03:00:00Z (UTC)
+ Consumo semanal: 30.00 puntos · reserva: 58.00 puntos · excedente disponible: 12.00 puntos · fuente=claude-hud · confirmed · antigüedad 26m12s · obsoleta=false
+  Inventario desconocido
+  Aviso: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
+  Aviso: claude-hud fallback: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
+  Aviso: reset inventory unknown; explicitly enable provider API to refresh it

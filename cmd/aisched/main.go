@@ -14,6 +14,7 @@ import (
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 	"github.com/eldodas/aisched/internal/store"
 	"github.com/spf13/cobra"
 )
@@ -86,13 +87,13 @@ type statusReport struct {
 type providerReport struct {
 	collect.Result
 	auth                *store.AuthEvent
-	Account             model.Account         `json:"account"`
-	WindowPoints        *windowPoints         `json:"window_points,omitempty"`
-	Redemption          *redemptionProvenance `json:"redeem_restarts_week,omitempty"`
-	Budget              *weeklyBudget         `json:"weekly_budget,omitempty"`
-	AgeSeconds          *float64              `json:"age_seconds"`
-	InventoryAgeSeconds *float64              `json:"inventory_age_seconds"`
-	Events              []engine.QuotaEvent   `json:"events,omitempty"`
+	Account             model.Account                `json:"account"`
+	WindowPoints        *server.WindowPoints         `json:"window_points,omitempty"`
+	Redemption          *server.RedemptionProvenance `json:"redeem_restarts_week,omitempty"`
+	Budget              *weeklyBudget                `json:"weekly_budget,omitempty"`
+	AgeSeconds          *float64                     `json:"age_seconds"`
+	InventoryAgeSeconds *float64                     `json:"inventory_age_seconds"`
+	Events              []engine.QuotaEvent          `json:"events,omitempty"`
 }
 
 type weeklyBudget struct {
@@ -144,7 +145,7 @@ func run(ctx context.Context, out io.Writer, c config.Config, now func() time.Ti
 		}
 		for i := range report.Providers {
 			pr := &report.Providers[i]
-			_, points := accountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID])
+			_, points := server.AccountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID], time.Local)
 			pr.WindowPoints = &points
 			redemption := learned.redemptionFor(pr.Account)
 			pr.Redemption = &redemption
@@ -233,10 +234,10 @@ func writeText(out io.Writer, report statusReport) {
 	for _, p := range report.Providers {
 		fmt.Fprintf(out, "\n%s (%s) · política=%s\n", p.Account.ID, p.Provider, p.Account.Policy)
 		if p.WindowPoints != nil {
-			fmt.Fprintf(out, "  %s\n", p.WindowPoints.description())
+			fmt.Fprintf(out, "  %s\n", p.WindowPoints.Description())
 		}
 		if p.Redemption != nil {
-			fmt.Fprintln(out, " ", p.Redemption.description())
+			fmt.Fprintln(out, " ", p.Redemption.Description())
 		}
 		if p.Sample != nil {
 			s := p.Sample

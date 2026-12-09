@@ -20,6 +20,7 @@ import (
 	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 )
 
 // Avisos: los cuatro tipos de ARCHITECTURE.md §11 más el de capacidad perdiéndose.
@@ -98,7 +99,7 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 }
 
 // decideNote elige el aviso más importante que no se haya mandado ya, respetando el techo.
-func decideNote(now time.Time, plans []accountPlan, log sentLog) *note {
+func decideNote(now time.Time, plans []server.AccountPlan, log sentLog) *note {
 	if !log.Last.IsZero() && now.Sub(log.Last) < notifyGap-time.Minute {
 		return nil
 	}

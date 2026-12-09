@@ -1066,7 +1066,7 @@ sigue funcionando solo, sin la factoría.
 | `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
 | `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | en revisión |
-| `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | lista |
+| `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | en revisión |
 | `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | bloqueada |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
@@ -1875,7 +1875,7 @@ inválida no sale; el `id` va escapado en la ruta; `From` y `To` se serializan e
 
 Fuera de alcance: renovar reservas (`P-12`), `/v1/meta` (`P-5`), cambiar el `DefaultTimeout`.
 
-#### S-7b · La capa `/v1` a `internal/server` · lista · Codex
+#### S-7b · La capa `/v1` a `internal/server` · en revisión · Codex
 
 Refactorización **sin cambio de comportamiento** que prepara `S-7c` (ADR-007). Hoy el servidor
 vive en `package main` y nada fuera de `cmd/aisched` puede montarlo.
@@ -1899,8 +1899,13 @@ Cambios:
 **Aceptación**:
 
 1. **Antes de mover nada**, capturar con un estado fijo y reloj fijo el JSON de `/api/plan` y de
-   las cinco rutas de lectura de `/v1`, y la salida de texto de `plan` y `status`. Tras la
-   refactorización, todas idénticas byte a byte. La captura se queda como prueba de regresión.
+   las seis rutas `GET` de `/v1` (`accounts`, `capacity`, `resets`, `risk`, `reservations` y
+   `consumption`) más `POST /v1/fit`, que es de lectura, y la salida de texto de `plan` y
+   `status`. El estado fijo incluye una reserva viva y un consumo registrado, para que
+   `reservations`, `consumption` y el descuento en `capacity` y `fit` no se capturen vacíos.
+   Tras la refactorización, todas idénticas byte a byte. La captura se queda como prueba de
+   regresión. *(Corregido el 2026-12-09 a pregunta de Codex: decía "cinco rutas de lectura" y
+   el enrutador tiene seis `GET` más `fit`.)*
 2. Todas las pruebas existentes pasan, movidas con el código que prueban y sin debilitar ninguna
    aserción.
 3. La prueba de importaciones del punto 4.

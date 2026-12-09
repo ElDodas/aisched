@@ -9,6 +9,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 )
 
 func TestNotifyCreditKeysStayStableAcrossRecalculations(t *testing.T) {
@@ -104,9 +105,9 @@ func TestLoadSentAcceptsLegacyKeys(t *testing.T) {
 	}
 }
 
-func planWith(now time.Time, week plan.Week, credits ...plan.Credit) []accountPlan {
+func planWith(now time.Time, week plan.Week, credits ...plan.Credit) []server.AccountPlan {
 	r := plan.Report{Week: week, Credits: credits}
-	return []accountPlan{{Account: model.Account{ID: "personal-codex", Provider: model.Codex}, Report: &r}}
+	return []server.AccountPlan{{Account: model.Account{ID: "personal-codex", Provider: model.Codex}, Report: &r}}
 }
 
 func TestNotifyPicksMostImportantAndNeverRepeats(t *testing.T) {

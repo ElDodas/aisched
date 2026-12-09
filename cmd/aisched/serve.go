@@ -2,30 +2,25 @@ package main
 
 import (
 	"context"
-	_ "embed"
-	"encoding/json"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"net/http"
-	"slices"
-	"strconv"
-	"strings"
-	"sync"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/eldodas/aisched/internal/config"
-	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 	"github.com/eldodas/aisched/internal/store"
 )
 
 //go:embed web/index.html
-var indexHTML []byte
+var web embed.FS
 
 func serveCommand(now func() time.Time) *cobra.Command {
 	var addr string
@@ -47,11 +42,11 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			server, err := newServer(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
+			handler, db, err := newServeHandler(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
 			if err != nil {
 				return err
 			}
-			defer server.db.Close()
+			defer db.Close()
 			listener, err := listenWithBackoff(func() (net.Listener, error) {
 				return net.Listen("tcp", addr)
 			}, cmd.ErrOrStderr(), time.Sleep)
@@ -62,7 +57,7 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			if len(c.ServeAllowedHosts) > 0 {
 				fmt.Fprintf(cmd.OutOrStdout(), "aisched admite autoridades Host adicionales: %q\n", c.ServeAllowedHosts)
 			}
-			srv := &http.Server{Addr: addr, Handler: server.handler(), ReadHeaderTimeout: 5 * time.Second}
+			srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 			if cmd.Flags().Changed("log-file") {
 				srv.ErrorLog = log.New(cmd.ErrOrStderr(), "", log.LstdFlags)
 			}
@@ -106,128 +101,14 @@ func loopbackOnly(addr string) error {
 	return nil
 }
 
-// requireLoopbackHost comprueba la autoridad HTTP antes de servir datos locales.
-func requireLoopbackHost(next http.Handler, allowedHosts []string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		host, valid := authorityHost(r.Host)
-		if !valid || (!isLoopbackAuthorityHost(host) &&
-			!slices.ContainsFunc(allowedHosts, func(authority string) bool { return strings.EqualFold(authority, r.Host) })) {
-			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-func authorityHost(authority string) (string, bool) {
-	host, port, err := net.SplitHostPort(authority)
-	number, portErr := strconv.ParseUint(port, 10, 16)
-	return host, err == nil && portErr == nil && number != 0 && net.JoinHostPort(host, port) == authority
-}
-
-func isLoopbackAuthorityHost(host string) bool {
-	return host == "127.0.0.1" || host == "localhost" || host == "::1"
-}
-
-// requireLoopbackWriteHost limita las escrituras locales a las autoridades de loopback.
-func requireLoopbackWriteHost(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		host, valid := authorityHost(r.Host)
-		if !valid || !isLoopbackAuthorityHost(host) {
-			writeV1Error(w, http.StatusForbidden)
-			return
-		}
-		next(w, r)
-	}
-}
-
-type planServer struct {
-	allowedHosts []string
-	db           *store.Store
-	accounts     []model.Account
-	mu           sync.Mutex
-	build        func(ctx context.Context) ([]accountPlan, error)
-	now          func() time.Time
-	refresh      time.Duration
-	cached       []byte
-	cachedPlans  []accountPlan
-	cachedAt     time.Time
-	// tried y lastErr: el último intento, haya salido bien o no. Un fallo también cuenta
-	// para el refresco; si no, cada petición volvía a consultar las API (y a provocar 429).
-	tried   time.Time
-	lastErr error
-}
-
-func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) (*planServer, error) {
+func newServeHandler(c config.Config, now func() time.Time, refresh time.Duration, o options) (http.Handler, *store.Store, error) {
 	db, err := store.Open(c.DB)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	accounts := c.EffectiveAccounts()
-	return &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, db: db, accounts: accounts, build: func(ctx context.Context) ([]accountPlan, error) {
+	s := server.New(db, func(ctx context.Context) ([]server.AccountPlan, error) {
 		return buildPlansWithStore(ctx, db, c, now, accounts, o)
-	}}, nil
-}
-
-func (s *planServer) handler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(indexHTML)
-	})
-	mux.HandleFunc("GET /api/plan", s.handlePlan)
-	s.registerV1(mux)
-	return requireLoopbackHost(mux, s.allowedHosts)
-}
-
-// handlePlan sirve el plan, recalculado como mucho una vez por refresh: cada cálculo
-// consulta las API de los proveedores y guarda una muestra.
-func (s *planServer) handlePlan(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	if status := s.refreshPlan(r.Context()); status != http.StatusOK {
-		w.WriteHeader(status)
-		if status == http.StatusBadGateway {
-			msg := "plan not available yet"
-			if s.lastErr != nil {
-				msg = s.lastErr.Error()
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
-		}
-		return
-	}
-	_, _ = w.Write(s.cached)
-}
-
-// refreshPlan comparte el mismo intento y la misma instantánea entre ambas APIs.
-// Se llama con s.mu adquirido.
-func (s *planServer) refreshPlan(ctx context.Context) int {
-	// Sin ningún plan bueno todavía se reintenta antes: la primera carga no debe quedarse
-	// cinco minutos en error por un fallo pasajero.
-	every := s.refresh
-	if s.cached == nil {
-		every = min(every, 30*time.Second)
-	}
-	if s.tried.IsZero() || s.now().Sub(s.tried) >= every {
-		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-		defer cancel()
-		s.tried = s.now()
-		plans, err := s.build(ctx)
-		s.lastErr = err
-		if err == nil {
-			body, err := json.Marshal(map[string]any{"generated_at": s.now(), "accounts": plans})
-			if err != nil {
-				return http.StatusInternalServerError
-			}
-			s.cached, s.cachedAt, s.cachedPlans = body, s.now(), plans
-		}
-		// Si falla la recogida, se conserva la última instantánea válida.
-	}
-	if s.cached == nil {
-		return http.StatusBadGateway
-	}
-	return http.StatusOK
+	}, server.Options{Web: web, Now: now, Refresh: refresh, AllowedHosts: c.ServeAllowedHosts, Accounts: accounts})
+	return s.Handler(), db, nil
 }

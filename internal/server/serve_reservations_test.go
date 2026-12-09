@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"bytes"
@@ -12,7 +12,6 @@ import (
 	"time"
 
 	v1 "github.com/eldodas/aisched/api/v1"
-	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
@@ -21,7 +20,7 @@ import (
 const reservationPath = "/v1/reservations"
 const reservationHost = "127.0.0.1:8742"
 
-func reservationPlan(t *testing.T, now time.Time) accountPlan {
+func reservationPlan(t *testing.T, now time.Time) AccountPlan {
 	t.Helper()
 	ap := fitPlan(t, now)
 	for i, w := range ap.Windows {
@@ -33,7 +32,7 @@ func reservationPlan(t *testing.T, now time.Time) accountPlan {
 	}
 	value := 16.0
 	ap.Account.PointsPerWindow = &value
-	_, ap.WindowPoints = accountParams(ap.Account, plan.WindowCalibration{})
+	_, ap.WindowPoints = AccountParams(ap.Account, plan.WindowCalibration{}, time.Local)
 	return ap
 }
 
@@ -47,21 +46,19 @@ func openTestStore(t *testing.T, path string) *store.Store {
 	return db
 }
 
-func reservationServer(t *testing.T, path string, now func() time.Time, ap accountPlan) http.Handler {
+func reservationServer(t *testing.T, path string, now func() time.Time, ap AccountPlan) http.Handler {
 	t.Helper()
-	c := config.Config{DB: path, Accounts: []model.Account{ap.Account}, ServeAllowedHosts: []string{"mac.example.ts.net:8742"}}
-	server, err := newServer(c, now, time.Hour, options{})
-	if err != nil {
-		t.Fatal(err)
+	s := &Server{
+		db: openTestStore(t, path), now: now, refresh: time.Hour,
+		accounts: []model.Account{ap.Account}, allowedHosts: []string{"mac.example.ts.net:8742"},
+		build: func(context.Context) ([]AccountPlan, error) {
+			return []AccountPlan{ap}, nil
+		},
 	}
-	t.Cleanup(func() { _ = server.db.Close() })
-	server.build = func(context.Context) ([]accountPlan, error) {
-		return []accountPlan{ap}, nil
-	}
-	return server.handler()
+	return s.Handler()
 }
 
-func reservationInput(ap accountPlan, now time.Time, points float64, ttl int64) v1.ReservationRequest {
+func reservationInput(ap AccountPlan, now time.Time, points float64, ttl int64) v1.ReservationRequest {
 	return v1.ReservationRequest{
 		AccountID: ap.Account.ID, Points: points, TTLSeconds: ttl, Project: "factory", Task: "review",
 		Provenance: v1.Provenance{Source: "factory", ObservedAt: now, Confidence: v1.ConfidenceEstimated},
@@ -158,10 +155,10 @@ func TestV1ReservationLifecycle(t *testing.T) {
 	ap := reservationPlan(t, now)
 	ap.Account.PointsPerWindow = nil
 	value, ceiling := 16.0, 20.0
-	_, ap.WindowPoints = accountParams(ap.Account, plan.WindowCalibration{
+	_, ap.WindowPoints = AccountParams(ap.Account, plan.WindowCalibration{
 		State: plan.ObservedSignal, Points: &value, Confidence: model.Confirmed, CapturedAt: now,
 		Windows: 2, Interval: &plan.WindowPointsInterval{Min: 12, Max: &ceiling},
-	})
+	}, time.Local)
 	path := filepath.Join(t.TempDir(), "sched.db")
 	clock := func() time.Time { return now }
 	handler := reservationServer(t, path, clock, ap)
@@ -277,11 +274,11 @@ func TestV1ReservationTTL(t *testing.T) {
 
 func TestV1ReservationUnknownCapacity(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
-	for name, change := range map[string]func(*accountPlan){
-		"missing windows": func(ap *accountPlan) { ap.Windows = nil },
-		"uncertain fit": func(ap *accountPlan) {
+	for name, change := range map[string]func(*AccountPlan){
+		"missing windows": func(ap *AccountPlan) { ap.Windows = nil },
+		"uncertain fit": func(ap *AccountPlan) {
 			ap.Account.PointsPerWindow = nil
-			_, ap.WindowPoints = accountParams(ap.Account, plan.WindowCalibration{})
+			_, ap.WindowPoints = AccountParams(ap.Account, plan.WindowCalibration{}, time.Local)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

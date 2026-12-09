@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	v1 "github.com/eldodas/aisched/api/v1"
 	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 	"github.com/eldodas/aisched/internal/store"
 )
 
@@ -61,17 +63,20 @@ func TestV1AuthTransitions(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := &planServer{now: func() time.Time { return start }, build: func(context.Context) ([]accountPlan, error) {
-				return []accountPlan{{Account: account, auth: event, Warnings: result.Warnings}}, nil
-			}}
-			h := s.handler()
-			resp := v1Request(h, http.MethodGet, "/v1/accounts", "127.0.0.1:12345")
+			s := server.New(db, func(context.Context) ([]server.AccountPlan, error) {
+				ap := server.BuildAccountPlan(start, time.Local, server.PlanInput{
+					Account: account, Auth: event, Warnings: result.Warnings,
+				})
+				return []server.AccountPlan{ap}, nil
+			}, server.Options{Now: func() time.Time { return start }})
+			resp := httptest.NewRecorder()
+			s.Handler().ServeHTTP(resp, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:12345/v1/accounts", nil))
 			for _, text := range []string{"secret-token", "Claude Code-credentials-example", "raw-provider-error"} {
 				if strings.Contains(resp.Body.String(), text) || strings.Contains(strings.Join(result.Warnings, " "), text) {
 					t.Fatalf("auth diagnostics expose %q", text)
 				}
 			}
-			got := v1Decode[[]v1.Account](t, resp)[0]
+			got := decodeV1Accounts(t, resp)[0]
 			if got.AuthStatus != step.want {
 				t.Fatalf("auth status = %s, want %s", got.AuthStatus, step.want)
 			}

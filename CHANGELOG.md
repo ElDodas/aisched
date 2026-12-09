@@ -7,6 +7,9 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- La capa HTTP pasa a `internal/server` y recibe la web embebida desde el CLI.
+  El cálculo del plan por cuenta se puede ejecutar con un estado y un reloj proporcionados.
+
 - El cliente Go de `/v1` gestiona reservas y consumo. Al rechazar una reserva,
   devuelve la decisión de capacidad junto al error HTTP 409 tipado.
 

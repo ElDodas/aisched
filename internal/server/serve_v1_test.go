@@ -1,10 +1,11 @@
-package main
+package server
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,7 +16,6 @@ import (
 
 	v1 "github.com/eldodas/aisched/api/v1"
 	"github.com/eldodas/aisched/internal/collect"
-	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
@@ -23,7 +23,7 @@ import (
 
 func v1Fixture(t *testing.T, name string) []byte {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "..", "internal", "collect", "testdata", name))
+	data, err := os.ReadFile(filepath.Join("..", "collect", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestV1ReadContract(t *testing.T) {
 	}
 	account := model.Account{ID: sample.AccountID, Provider: sample.Provider, Plan: sample.Plan, Owner: "self",
 		Policy: model.Maximize, ConfigDir: "/private/test-config-dir", Snapshot: "/private/test-snapshot"}
-	params, points := accountParams(account, plan.WindowCalibration{})
+	params, points := AccountParams(account, plan.WindowCalibration{}, time.Local)
 	report := plan.Analyze(stateFor(now, &sample, &sample, nil), params)
 	for i := range report.Credits {
 		report.Credits[i].LatestStart = report.Credits[i].LatestStart.In(zone)
@@ -113,20 +113,25 @@ func TestV1ReadContract(t *testing.T) {
 		report.Month.Weeks[i].From = report.Month.Weeks[i].From.In(zone)
 		report.Month.Weeks[i].To = report.Month.Weeks[i].To.In(zone)
 	}
-	codex := accountPlan{Account: account, Windows: sample.Windows, WindowPoints: points,
+	codex := AccountPlan{Account: account, Windows: sample.Windows, WindowPoints: points,
 		CapturedAt: &sample.CapturedAt, Source: sample.Source, sampleConfidence: sample.Confidence,
 		inventory: &sample, quotaReadOK: true, Report: &report,
 		auth:     &store.AuthEvent{Status: store.AuthOK, Source: sample.Source, ObservedAt: sample.CapturedAt},
 		Warnings: []string{"test-secret-token /private/auth.json Claude Code-credentials-test"}}
-	other := accountPlan{Account: model.Account{ID: "other", Provider: model.Claude, Policy: model.Mixed}, WindowPoints: points}
-	plans := []accountPlan{codex, other}
+	other := AccountPlan{Account: model.Account{ID: "other", Provider: model.Claude, Policy: model.Mixed}, WindowPoints: points}
+	plans := []AccountPlan{codex, other}
 	calls := 0
-	s := &planServer{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) {
+	web := os.DirFS("../../cmd/aisched")
+	indexHTML, err := fs.ReadFile(web, "web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{web: web, db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
+		build: func(context.Context) ([]AccountPlan, error) {
 			calls++
 			return plans, nil
 		}}
-	handler := s.handler()
+	handler := s.Handler()
 	get := func(path string) *httptest.ResponseRecorder {
 		return v1Request(handler, http.MethodGet, path, "127.0.0.1:8742")
 	}
@@ -266,15 +271,15 @@ func TestV1ReadContract(t *testing.T) {
 func TestV1RejectsMissingProvenance(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	account := model.Account{ID: "example", Provider: model.Codex, Policy: model.Maximize}
-	_, points := accountParams(account, plan.WindowCalibration{})
-	ap := accountPlan{Account: account, WindowPoints: points,
+	_, points := AccountParams(account, plan.WindowCalibration{}, time.Local)
+	ap := AccountPlan{Account: account, WindowPoints: points,
 		Windows:   []model.Window{model.NewWindow(model.Weekly, "all", 0, 7*24*time.Hour, time.Time{}, false)},
 		inventory: &model.Sample{InventoryKnown: true, Confidence: model.Confirmed, Source: "codex-api"}}
 	report := plan.Analyze(plan.State{Now: now}, plan.Defaults(model.Codex, time.UTC))
 	ap.Report = &report
-	s := &planServer{now: func() time.Time { return now }, refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) { return []accountPlan{ap}, nil }}
-	handler := s.handler()
+	s := &Server{now: func() time.Time { return now }, refresh: time.Minute,
+		build: func(context.Context) ([]AccountPlan, error) { return []AccountPlan{ap}, nil }}
+	handler := s.Handler()
 	for _, path := range []string{"/v1/capacity", "/v1/resets", "/v1/risk"} {
 		w := v1Request(handler, http.MethodGet, path, "127.0.0.1:8742")
 		if w.Code != http.StatusInternalServerError || w.Body.String() != "{\"error\":\"Internal Server Error\"}\n" {
@@ -286,12 +291,12 @@ func TestV1RejectsMissingProvenance(t *testing.T) {
 func TestV1DoesNotDiscloseBuildErrors(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	calls := 0
-	s := &planServer{now: func() time.Time { return now }, refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) {
+	s := &Server{now: func() time.Time { return now }, refresh: time.Minute,
+		build: func(context.Context) ([]AccountPlan, error) {
 			calls++
 			return nil, errors.New("open /private/auth.json: credential failure")
 		}}
-	handler := s.handler()
+	handler := s.Handler()
 	for _, path := range []string{"/v1/accounts", "/v1/capacity", "/v1/resets", "/v1/risk"} {
 		w := v1Request(handler, http.MethodGet, path, "127.0.0.1:8742")
 		if w.Code != http.StatusBadGateway || w.Body.String() != "{\"error\":\"Bad Gateway\"}\n" {
@@ -303,50 +308,21 @@ func TestV1DoesNotDiscloseBuildErrors(t *testing.T) {
 	}
 }
 
-func TestV1UsesEffectiveAccountsWithoutFactory(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "snapshot.json")
-	data := v1Fixture(t, "claude-snapshot.json")
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	sample, err := collect.ParseClaudeSnapshot(data, time.Time{}, time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := config.Config{DB: filepath.Join(dir, "sched.db"), Snapshot: path, Sessions: filepath.Join(dir, "sessions"), Freshness: time.Hour}
-	now := func() time.Time { return sample.CapturedAt.Add(time.Minute) }
-	server, err := newServer(cfg, now, time.Minute, options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = server.db.Close() })
-	handler := server.handler()
-	accounts := v1Decode[[]v1.Account](t, v1Request(handler, http.MethodGet, "/v1/accounts", "127.0.0.1:8742"))
-	auth := map[string]v1.AuthStatus{}
-	for _, a := range accounts {
-		auth[a.ID] = a.AuthStatus
-	}
-	if len(accounts) != 2 || auth[model.PersonalClaude] != v1.AuthOK || auth[model.PersonalCodex] != v1.AuthUnknown {
-		t.Fatalf("unexpected effective accounts: %+v", accounts)
-	}
-}
-
 func TestV1ObservedPointsAndKnownEmptyInventory(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	account := model.Account{ID: "example", Provider: model.Claude, Policy: model.Maximize}
 	value := 15.0
 	captured := now.Add(-time.Hour).In(time.FixedZone("test", -4*60*60))
-	_, points := accountParams(account, plan.WindowCalibration{
+	_, points := AccountParams(account, plan.WindowCalibration{
 		State: plan.ObservedSignal, Points: &value, Confidence: model.Estimated, Windows: 2,
 		CapturedAt: captured, Interval: &plan.WindowPointsInterval{Min: 12},
-	})
-	ap := accountPlan{Account: account, WindowPoints: points, inventory: &model.Sample{
+	}, time.Local)
+	ap := AccountPlan{Account: account, WindowPoints: points, inventory: &model.Sample{
 		InventoryKnown: true, Source: "claude-api", CapturedAt: captured, Confidence: model.Confirmed,
 	}}
-	s := &planServer{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) { return []accountPlan{ap}, nil }}
-	handler := s.handler()
+	s := &Server{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
+		build: func(context.Context) ([]AccountPlan, error) { return []AccountPlan{ap}, nil }}
+	handler := s.Handler()
 	w := v1Request(handler, http.MethodGet, "/v1/capacity", reservationHost)
 	assertV1UTC(t, w, http.StatusOK)
 	capacity := v1Decode[[]v1.Capacity](t, w)

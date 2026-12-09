@@ -18,6 +18,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 )
 
 func TestPlanMonthSharedByTerminalAndWeb(t *testing.T) {
@@ -25,15 +26,15 @@ func TestPlanMonthSharedByTerminalAndWeb(t *testing.T) {
 	st := plan.State{Now: now, WeeklyStarted: true, WeeklyUsed: 20, WeeklyReset: now.Add(72 * time.Hour)}
 	account := model.Account{ID: model.PersonalCodex, Provider: model.Codex}
 	report := plan.Analyze(st, plan.Defaults(account.Provider, time.UTC))
-	plans := []accountPlan{{Account: account, Report: &report}}
+	plans := []server.AccountPlan{{Account: account, Report: &report}}
 	var cli bytes.Buffer
 	writePlan(&cli, plans)
-	s := &planServer{now: func() time.Time { return now },
-		build: func(context.Context) ([]accountPlan, error) { return plans, nil }}
+	s := server.New(nil, func(context.Context) ([]server.AccountPlan, error) { return plans, nil },
+		server.Options{Now: func() time.Time { return now }})
 	w := httptest.NewRecorder()
-	s.handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:8742/api/plan", nil))
+	s.Handler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://localhost:8742/api/plan", nil))
 	var api struct {
-		Accounts []accountPlan `json:"accounts"`
+		Accounts []server.AccountPlan `json:"accounts"`
 	}
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &api) != nil ||
 		len(api.Accounts) != 1 || api.Accounts[0].Report == nil || api.Accounts[0].Report.Month == nil {
@@ -63,100 +64,6 @@ func TestLoopbackOnly(t *testing.T) {
 	for _, bad := range []string{"0.0.0.0:8742", ":8742", "192.168.1.10:8742", "example.com:8742", "8742"} {
 		if err := loopbackOnly(bad); err == nil {
 			t.Fatalf("%s accepted: account data would leave the machine", bad)
-		}
-	}
-}
-
-func TestServerRequiresLoopbackHost(t *testing.T) {
-	calls := 0
-	s := &planServer{
-		now:     func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) },
-		refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) {
-			calls++
-			return []accountPlan{}, nil
-		},
-	}
-	handler := s.handler()
-	for _, tt := range []struct {
-		host string
-		want int
-	}{
-		{"ejemplo.test", http.StatusForbidden},
-		{"ejemplo.test:8742", http.StatusForbidden},
-		{"", http.StatusForbidden},
-		{"127.0.0.1", http.StatusForbidden},
-		{"127.0.0.2:8742", http.StatusForbidden},
-		{"localhost:", http.StatusForbidden},
-		{"localhost:http", http.StatusForbidden},
-		{"localhost:65536", http.StatusForbidden},
-		{"[localhost]:8742", http.StatusForbidden},
-		{"[0:0:0:0:0:0:0:1]:8742", http.StatusForbidden},
-		{"127.0.0.1:8742", http.StatusOK},
-		{"localhost:8742", http.StatusOK},
-		{"[::1]:8742", http.StatusOK},
-	} {
-		for _, path := range []string{"/", "/api/plan"} {
-			t.Run(tt.host+path, func(t *testing.T) {
-				before := calls
-				r := httptest.NewRequest(http.MethodGet, path, nil)
-				r.Host = tt.host
-				w := httptest.NewRecorder()
-				handler.ServeHTTP(w, r)
-				if w.Code != tt.want {
-					t.Fatalf("status = %d, want %d", w.Code, tt.want)
-				}
-				if tt.want == http.StatusForbidden && (calls != before || w.Body.String() != "Forbidden\n") {
-					t.Fatalf("invalid host reached application: calls=%d, body=%q", calls, w.Body)
-				}
-			})
-		}
-	}
-	if calls != 1 {
-		t.Fatalf("expected one build for the valid requests, got %d", calls)
-	}
-}
-
-func TestServerAllowsConfiguredHosts(t *testing.T) {
-	for _, tt := range []struct {
-		host string
-		want int
-	}{
-		{"mac.example.ts.net:8742", http.StatusOK},
-		{"MAC.example.ts.net:8742", http.StatusOK},
-		{"mac.example.ts.net", http.StatusForbidden},
-		{"mac.example.ts.net:8743", http.StatusForbidden},
-		{"mac.example.ts.net:08742", http.StatusForbidden},
-		{"evil.mac.example.ts.net:8742", http.StatusForbidden},
-		{"mac.example.ts.net.evil.test:8742", http.StatusForbidden},
-		{"ejemplo.test:8742", http.StatusForbidden},
-	} {
-		for _, path := range []string{"/", "/api/plan"} {
-			t.Run(tt.host+path, func(t *testing.T) {
-				calls := 0
-				s := &planServer{
-					allowedHosts: []string{"mac.example.ts.net:8742"},
-					now:          func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) },
-					build: func(context.Context) ([]accountPlan, error) {
-						calls++
-						return []accountPlan{}, nil
-					},
-				}
-				r := httptest.NewRequest(http.MethodGet, path, nil)
-				r.Host = tt.host
-				w := httptest.NewRecorder()
-				s.handler().ServeHTTP(w, r)
-				if w.Code != tt.want {
-					t.Fatalf("status = %d, want %d", w.Code, tt.want)
-				}
-				wantCalls := 0
-				if path == "/api/plan" && tt.want == http.StatusOK {
-					wantCalls = 1
-				}
-				if calls != wantCalls {
-					t.Fatalf("plan builder called %d times, want %d", calls, wantCalls)
-				}
-			})
 		}
 	}
 }
@@ -220,7 +127,7 @@ func TestServeRetriesBusyPort(t *testing.T) {
 		t.Fatalf("got %d waits and these logs: %s", attempts, messages.String())
 	}
 
-	server := &http.Server{Handler: (&planServer{}).handler()}
+	server := &http.Server{Handler: server.New(nil, nil, server.Options{Web: web}).Handler()}
 	defer server.Close()
 	go server.Serve(listener)
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -266,36 +173,5 @@ func TestServeDoesNotRetryOtherListenErrors(t *testing.T) {
 	})
 	if err == nil || messages.Len() != 0 {
 		t.Fatalf("listen error = %v, retry log = %q", err, messages.String())
-	}
-}
-
-func TestPlanEndpointCachesAndKeepsLastGood(t *testing.T) {
-	clock := time.Date(2026, 12, 2, 20, 0, 0, 0, time.UTC)
-	calls, fail := 0, false
-	s := &planServer{now: func() time.Time { return clock }, refresh: time.Minute,
-		build: func(context.Context) ([]accountPlan, error) {
-			calls++
-			if fail {
-				return nil, context.DeadlineExceeded
-			}
-			return []accountPlan{}, nil
-		}}
-	get := func() *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		s.handlePlan(w, httptest.NewRequest(http.MethodGet, "/api/plan", nil))
-		return w
-	}
-	if w := get(); w.Code != 200 || !strings.Contains(w.Body.String(), `"accounts":[]`) {
-		t.Fatalf("first: %d %s", w.Code, w.Body)
-	}
-	get()
-	if calls != 1 {
-		t.Fatalf("within refresh the plan must not be rebuilt: %d builds", calls)
-	}
-	clock, fail = clock.Add(2*time.Minute), true
-	w := get()
-	var body map[string]any
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || calls != 2 {
-		t.Fatalf("a failed refresh must serve the last good plan: %d, %d builds", w.Code, calls)
 	}
 }

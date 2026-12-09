@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/eldodas/aisched/internal/config"
-	"github.com/eldodas/aisched/internal/engine"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 	"github.com/eldodas/aisched/internal/store"
 )
 
@@ -60,26 +59,6 @@ func validMode(m string) error {
 	return fmt.Errorf("mode must be adaptativo, intensivo or equilibrado")
 }
 
-type accountPlan struct {
-	Account      model.Account         `json:"account"`
-	WindowPoints windowPoints          `json:"window_points"`
-	Redemption   *redemptionProvenance `json:"redeem_restarts_week,omitempty"`
-	Windows      []model.Window        `json:"windows"`
-	Source       string                `json:"source,omitempty"`
-	CapturedAt   *time.Time            `json:"captured_at,omitempty"`
-	Fallback     bool                  `json:"fallback,omitempty"`
-	Warnings     []string              `json:"warnings"`
-	Events       []engine.QuotaEvent   `json:"events,omitempty"`
-	Report       *plan.Report          `json:"report,omitempty"`
-	Rate         plan.Rate             `json:"session_rate"`
-	Skipped      string                `json:"skipped,omitempty"`
-
-	sampleConfidence model.Confidence
-	inventory        *model.Sample
-	quotaReadOK      bool
-	auth             *store.AuthEvent
-}
-
 func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, o options) error {
 	plans, e := buildPlans(ctx, c, now, accountID, o)
 	if e != nil {
@@ -95,7 +74,7 @@ func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() tim
 }
 
 // buildPlans recoge el estado de cada cuenta, lo persiste y ejecuta el motor.
-func buildPlans(ctx context.Context, c config.Config, now func() time.Time, accountID string, o options) ([]accountPlan, error) {
+func buildPlans(ctx context.Context, c config.Config, now func() time.Time, accountID string, o options) ([]server.AccountPlan, error) {
 	accounts, e := selectAccounts(c, accountID)
 	if e != nil {
 		return nil, e
@@ -108,7 +87,7 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 	return buildPlansWithStore(ctx, db, c, now, accounts, o)
 }
 
-func buildPlansWithStore(ctx context.Context, db *store.Store, c config.Config, now func() time.Time, accounts []model.Account, o options) ([]accountPlan, error) {
+func buildPlansWithStore(ctx context.Context, db *store.Store, c config.Config, now func() time.Time, accounts []model.Account, o options) ([]server.AccountPlan, error) {
 	status, _, e := gather(ctx, db, c, now, nil, accounts)
 	if e != nil {
 		return nil, e
@@ -117,175 +96,32 @@ func buildPlansWithStore(ctx context.Context, db *store.Store, c config.Config, 
 	if e != nil {
 		return nil, e
 	}
-	plans := []accountPlan{}
+	plans := []server.AccountPlan{}
 	for _, pr := range status.Providers {
-		p, points := accountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID])
-		ap := accountPlan{Account: pr.Account, WindowPoints: points, Warnings: pr.Warnings, Fallback: pr.Fallback, Events: pr.Events, auth: pr.auth}
-		ap.inventory = pr.Inventory
+		input := server.PlanInput{
+			Account: pr.Account, Sample: pr.Sample, Inventory: pr.Inventory,
+			Calibration: learned.pointsPerWindow[pr.Account.ID], Warnings: pr.Warnings, Events: pr.Events,
+			Auth: pr.auth, Fallback: pr.Fallback, Failed: pr.Failed, RedeemRestartsWeek: o.restarts, Mode: o.mode,
+		}
 		if !o.restartsExplicit {
 			redemption := learned.redemptionFor(pr.Account)
-			ap.Redemption = &redemption
+			input.Redemption = &redemption
 		}
-		if pr.Sample != nil {
-			ap.Windows, ap.Source, ap.CapturedAt = pr.Sample.Windows, pr.Sample.Source, &pr.Sample.CapturedAt
-			ap.sampleConfidence = pr.Sample.Confidence
-			ap.quotaReadOK = !pr.Failed && !pr.Sample.Stale
-		}
-		switch {
-		case pr.Account.Policy != model.Maximize:
-			ap.Skipped = "política mixta: el reparto entre reserva y excedente aún no está en el motor"
-		case pr.Sample == nil:
-			ap.Skipped = "sin datos de cuota; revisa `aisched status`"
-		default:
+		var at time.Time
+		if pr.Account.Policy == model.Maximize && pr.Sample != nil {
 			history, err := db.History(ctx, pr.Account.ID, now().Add(-24*time.Hour))
 			if err != nil {
 				return nil, err
 			}
-			st := stateFor(now(), pr.Sample, pr.Inventory, history)
-			p.RedeemRestartsWeek = o.restarts
-			if evidence := ap.Redemption; evidence != nil && evidence.Restarted != nil {
-				p.RedeemRestartsWeek = *evidence.Restarted
-				if evidence.Confidence == model.Confirmed {
-					p.RedeemRestartsWeekVerified = evidence.ObservedAt
-				}
-			}
-			if o.mode != "" {
-				p.Mode = o.mode
-			}
-			r := plan.Analyze(st, p)
-			weeklyKnown := false
-			for _, w := range pr.Sample.Windows {
-				if w.Kind == model.Weekly && w.Scope == "all" {
-					weeklyKnown = true
-					break
-				}
-			}
-			if !weeklyKnown {
-				r.Month = nil
-			}
-			ap.Report = &r
-			ap.Rate = plan.RateOf(history, model.Session, "all")
+			input.History, at = history, now()
 		}
-		plans = append(plans, ap)
+		plans = append(plans, server.BuildAccountPlan(at, time.Local, input))
 	}
-	sortByPriority(plans)
+	server.SortByPriority(plans)
 	return plans, nil
 }
 
-// sortByPriority deja primero la cuenta que antes pierde cuota: por gravedad del aviso y,
-// a igualdad, por lo que antes vence. Es el orden que usan la web, el panel y los avisos.
-func sortByPriority(plans []accountPlan) {
-	rank := map[string]int{"urgente": 0, "accion": 1, "espera": 2, "info": 3, "ok": 4}
-	deadline := func(ap accountPlan) time.Time {
-		if ap.Report == nil {
-			return time.Time{}.AddDate(9999, 0, 0)
-		}
-		best := time.Time{}.AddDate(9999, 0, 0)
-		if w := ap.Report.Week; w.Started && !w.ResetsAt.IsZero() && w.ResetsAt.Before(best) {
-			best = w.ResetsAt
-		}
-		for _, c := range ap.Report.Credits {
-			if !c.LatestStart.IsZero() && c.LatestStart.Before(best) {
-				best = c.LatestStart
-			}
-		}
-		return best
-	}
-	sort.SliceStable(plans, func(i, j int) bool {
-		// Una gravedad desconocida va al final, no al principio (el valor cero es «urgente»).
-		sev := func(ap accountPlan) int {
-			if ap.Report == nil {
-				return 9
-			}
-			if v, ok := rank[ap.Report.Advice.Severity]; ok {
-				return v
-			}
-			return 9
-		}
-		si, sj := sev(plans[i]), sev(plans[j])
-		if si != sj {
-			return si < sj
-		}
-		return deadline(plans[i]).Before(deadline(plans[j]))
-	})
-}
-
-// stateFor traduce la muestra resuelta al estado que necesita el motor.
-func stateFor(now time.Time, sample, inventory *model.Sample, history []model.Sample) plan.State {
-	st := plan.State{Now: now}
-	var weeklyReset time.Time
-	for _, w := range sample.Windows {
-		if w.Scope != "all" {
-			continue
-		}
-		reset, ok := w.ResetsAt()
-		switch w.Kind {
-		case model.Session:
-			st.Session = plan.Session{Started: ok && w.Started, UsedPercent: w.UsedPercent, ResetsAt: reset}
-		case model.Weekly:
-			st.WeeklyStarted, st.WeeklyUsed, st.WeeklyReset = ok && w.Started, w.UsedPercent, reset
-			weeklyReset = reset
-		}
-	}
-	if inventory != nil {
-		st.Credits = inventory.ResetCredits
-	} else {
-		st.Credits = sample.ResetCredits
-	}
-	st.DoneToday, st.DoneSince = doneToday(now, st.WeeklyUsed, weeklyReset, sample.Source, history)
-	return st
-}
-
-// doneToday: puntos semanales consumidos desde la primera lectura de hoy en la misma
-// semana. Solo cuenta lecturas de la misma fuente que la actual: mezclar fuentes mete
-// datos viejos (ver invariante 4). Dos reinicios a menos de diez minutos son la misma
-// semana: cada fuente redondea la hora a su manera. Desconocido sin dos lecturas de hoy.
-func doneToday(now time.Time, current float64, reset time.Time, source string, history []model.Sample) (*float64, time.Time) {
-	y, m, d := now.Date()
-	midnight := time.Date(y, m, d, 0, 0, 0, 0, now.Location())
-	sameWeek := func(r time.Time) bool {
-		diff := r.Sub(reset)
-		return diff > -10*time.Minute && diff < 10*time.Minute
-	}
-	var first *float64
-	var firstAt time.Time
-	count := 0
-	for _, s := range history {
-		if s.CapturedAt.Before(midnight) || s.Source != source {
-			continue
-		}
-		for _, w := range s.Windows {
-			if w.Kind != model.Weekly || w.Scope != "all" || w.Stale {
-				continue
-			}
-			v := w.UsedPercent
-			r, ok := w.ResetsAt()
-			switch {
-			case !ok || !w.Started:
-				// Semana sin empezar esta mañana: todo lo gastado es de hoy.
-				v = 0
-			case !sameWeek(r):
-				// Lectura de la semana anterior: la semana actual empezó hoy.
-				v = 0
-			}
-			count++
-			if first == nil || s.CapturedAt.Before(firstAt) {
-				val := v
-				first, firstAt = &val, s.CapturedAt
-			}
-		}
-	}
-	if first == nil || count < 2 {
-		return nil, time.Time{}
-	}
-	done := current - *first
-	if done < 0 {
-		done = 0
-	}
-	return &done, firstAt
-}
-
-func writePlan(out io.Writer, plans []accountPlan) {
+func writePlan(out io.Writer, plans []server.AccountPlan) {
 	clock := func(t time.Time) string { return t.Local().Format("15:04") }
 	day := func(t time.Time) string {
 		if t.IsZero() {
@@ -300,9 +136,9 @@ func writePlan(out io.Writer, plans []accountPlan) {
 			fmt.Fprintln(out)
 		}
 		fmt.Fprintf(out, "%s (%s · %s)\n", ap.Account.ID, ap.Account.Provider, unknown(ap.Account.Plan))
-		fmt.Fprintf(out, "  %s\n", ap.WindowPoints.description())
+		fmt.Fprintf(out, "  %s\n", ap.WindowPoints.Description())
 		if ap.Redemption != nil {
-			fmt.Fprintln(out, " ", ap.Redemption.description())
+			fmt.Fprintln(out, " ", ap.Redemption.Description())
 		}
 		if ap.Report == nil {
 			fmt.Fprintf(out, "  %s\n", ap.Skipped)

@@ -1,0 +1,16 @@
+personal (claude · max)
+  13,0 pts por ventana (semilla heredada, estimado)
+  Efecto del canje sobre el reloj semanal: sin dato
+  ▶ Exprime hasta las 03:00: se pierden ~47 puntos   [urgente]
+    La semana va al 30,0 % y se reinicia a las 03:00. Caben ~23 puntos más; el resto ya no da tiempo.
+  Modo equilibrado: se reparte el saldo hasta el reinicio natural
+  Hoy: objetivo 23,0 pts · llevas desconocido · ventanas 18:00–21:50, 21:50–02:50
+  Semana: usado 30,0 · rescatable 23,0 · perdido 47,0 · reinicia jue 3 03:00
+  Ritmo de la ventana de 5 h: sin dato (pocas muestras en la ventana vigente)
+  Mes: semana 1 30/11–06/12, 49,0 pts planificados, 47,0 perdidos, 74,0 heredados a la siguiente, 0 días muertos · semana 2 07/12–13/12, 100,0 pts planificados, 0,0 perdidos, 74,0 heredados a la siguiente, 0 días muertos · semana 3 14/12–20/12, 100,0 pts planificados, 0,0 perdidos, 74,0 heredados a la siguiente, 0 días muertos · semana 4 21/12–27/12, 100,0 pts planificados, 0,0 perdidos, 74,0 heredados a la siguiente, 0 días muertos (estimado)
+  Ritmo: 3 ventanas al día entre 09:00–00:00, hasta 3 si hay cuota en juego · findes incluidos
+
+mixed (claude · max)
+  16,0 pts por ventana (observación de 2 ventanas desde 2026-12-01, entre 12,0 y 20,0)
+  Efecto del canje sobre el reloj semanal: sin dato
+  política mixta: el reparto entre reserva y excedente aún no está en el motor

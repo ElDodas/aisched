@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"encoding/json"
@@ -12,7 +12,7 @@ import (
 	"github.com/eldodas/aisched/internal/store"
 )
 
-func (s *planServer) handlePostConsumption(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePostConsumption(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var request v1.ConsumptionRequest
 	if !decodeV1Request(w, r, &request) {
@@ -53,7 +53,7 @@ func (s *planServer) handlePostConsumption(w http.ResponseWriter, r *http.Reques
 	writeV1JSONStatus(w, status, result)
 }
 
-func (s *planServer) handleGetConsumption(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleGetConsumption(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
@@ -108,7 +108,7 @@ func consumptionBound(value string) (*time.Time, error) {
 	return &at, nil
 }
 
-func (s *planServer) hasAccount(id string) bool {
+func (s *Server) hasAccount(id string) bool {
 	for _, account := range s.accounts {
 		if account.ID == id {
 			return true

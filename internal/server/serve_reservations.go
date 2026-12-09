@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 
 const maxReservationTTL = 6 * time.Hour
 
-func (s *planServer) handleHoldReservation(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleHoldReservation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var request v1.ReservationRequest
 	if !decodeV1Request(w, r, &request) {
@@ -44,7 +44,7 @@ func (s *planServer) handleHoldReservation(w http.ResponseWriter, r *http.Reques
 	writeV1Error(w, http.StatusNotFound)
 }
 
-func (s *planServer) holdReservation(ctx context.Context, ap accountPlan, observation planObservation, request v1.ReservationRequest) (v1.ReservationResponse, error) {
+func (s *Server) holdReservation(ctx context.Context, ap AccountPlan, observation planObservation, request v1.ReservationRequest) (v1.ReservationResponse, error) {
 	var result v1.ReservationResponse
 	request.ObservedAt = request.ObservedAt.UTC()
 	payload, err := json.Marshal(request)
@@ -76,7 +76,7 @@ func (s *planServer) holdReservation(ctx context.Context, ap accountPlan, observ
 	return result, err
 }
 
-func (s *planServer) handleReservations(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleReservations(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	account := r.URL.Query().Get("account")
 	if account != "" && !s.hasAccount(account) {
@@ -100,7 +100,7 @@ func (s *planServer) handleReservations(w http.ResponseWriter, r *http.Request) 
 	writeV1JSON(w, result)
 }
 
-func (s *planServer) handleReleaseReservation(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleReleaseReservation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	held, err := s.db.ReleaseReservation(r.Context(), r.PathValue("id"), s.now)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -129,11 +129,11 @@ func reservationV1(held store.Reservation) (v1.Reservation, error) {
 	}, err
 }
 
-func (s *planServer) heldCapacity(ctx context.Context, accountID string, now time.Time) (map[string]store.HeldCapacity, error) {
+func (s *Server) heldCapacity(ctx context.Context, accountID string, now time.Time) (map[string]store.HeldCapacity, error) {
 	return s.db.HeldCapacity(ctx, accountID, now)
 }
 
-func (s *planServer) addHeldCapacity(r *http.Request, accountID string, capacities []v1.Capacity) error {
+func (s *Server) addHeldCapacity(r *http.Request, accountID string, capacities []v1.Capacity) error {
 	held, err := s.heldCapacity(r.Context(), accountID, s.now())
 	if err != nil {
 		return err

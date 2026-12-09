@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -23,21 +23,21 @@ func TestV1ConsumptionLifecycle(t *testing.T) {
 	ap := reservationPlan(t, now)
 	ap.Account.PointsPerWindow = nil
 	value, ceiling := 16.0, 20.0
-	_, ap.WindowPoints = accountParams(ap.Account, plan.WindowCalibration{
+	_, ap.WindowPoints = AccountParams(ap.Account, plan.WindowCalibration{
 		State: plan.ObservedSignal, Points: &value, Confidence: model.Confirmed, CapturedAt: now,
 		Windows: 2, Interval: &plan.WindowPointsInterval{Min: 12, Max: &ceiling},
-	})
+	}, time.Local)
 	other := ap.Account
 	other.ID = "other"
 	path := filepath.Join(t.TempDir(), "sched.db")
-	handler := (&planServer{
+	handler := (&Server{
 		db: openTestStore(t, path), now: func() time.Time { return now }, refresh: time.Hour,
 		accounts:     []model.Account{ap.Account, other},
 		allowedHosts: []string{"mac.example.ts.net:8742"},
-		build: func(context.Context) ([]accountPlan, error) {
-			return []accountPlan{ap}, nil
+		build: func(context.Context) ([]AccountPlan, error) {
+			return []AccountPlan{ap}, nil
 		},
-	}).handler()
+	}).Handler()
 	hold := func(ttl int64) *string {
 		t.Helper()
 		w := reservationPost(handler, reservationPath, reservationHost,
@@ -148,7 +148,7 @@ func TestV1ConsumptionFilters(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := reservationPlan(t, now)
 	path := filepath.Join(t.TempDir(), "sched.db")
-	handler := (&planServer{db: openTestStore(t, path), now: func() time.Time { return now }, accounts: []model.Account{ap.Account}}).handler()
+	handler := (&Server{db: openTestStore(t, path), now: func() time.Time { return now }, accounts: []model.Account{ap.Account}}).Handler()
 	input := v1.ConsumptionRequest{
 		ClientEventID: "seed", AccountID: ap.Account.ID, Points: new(float64),
 		Provenance: reservationInput(ap, now, 1, 1).Provenance,

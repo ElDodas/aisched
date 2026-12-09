@@ -8,11 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"time"
 
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 	"github.com/eldodas/aisched/internal/store"
 )
 
@@ -21,40 +21,16 @@ type learnedData struct {
 	pointsPerWindow map[string]plan.WindowCalibration
 }
 
-type redemptionProvenance struct {
-	Restarted  *bool            `json:"restarted"`
-	AccountID  string           `json:"account_id,omitempty"`
-	ObservedAt time.Time        `json:"observed_at,omitzero"`
-	Confidence model.Confidence `json:"confidence"`
-}
-
-func (l learnedData) redemptionFor(account model.Account) redemptionProvenance {
+func (l learnedData) redemptionFor(account model.Account) server.RedemptionProvenance {
 	evidence := l.redemptions[account.Provider]
 	if evidence.Restarted == nil {
-		return redemptionProvenance{Confidence: model.Unknown}
+		return server.RedemptionProvenance{Confidence: model.Unknown}
 	}
 	confidence := model.Estimated
 	if evidence.AccountID == account.ID && account.ID != "" {
 		confidence = model.Confirmed
 	}
-	return redemptionProvenance{evidence.Restarted, evidence.AccountID, evidence.At, confidence}
-}
-
-func (r redemptionProvenance) description() string {
-	if r.Restarted == nil {
-		return "Efecto del canje sobre el reloj semanal: sin dato"
-	}
-	effect := "conserva el reloj semanal"
-	if *r.Restarted {
-		effect = "reinicia el reloj semanal"
-	}
-	if r.Confidence == model.Confirmed {
-		return "Efecto del canje: " + effect + " (observado en esta cuenta)"
-	}
-	if r.AccountID == "" {
-		return "Efecto del canje: " + effect + " (estimado, cuenta de origen desconocida)"
-	}
-	return fmt.Sprintf("Efecto del canje: %s (estimado, heredado de %s)", effect, r.AccountID)
+	return server.RedemptionProvenance{Restarted: evidence.Restarted, AccountID: evidence.AccountID, ObservedAt: evidence.At, Confidence: confidence}
 }
 
 const pointsKey = "points_per_window"

@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"fmt"
@@ -10,16 +10,16 @@ import (
 	"github.com/eldodas/aisched/internal/model"
 )
 
-type windowPoints struct {
+type WindowPoints struct {
 	Value       float64                 `json:"value"`
 	Source      string                  `json:"source"`
 	Confidence  model.Confidence        `json:"confidence"`
 	Observation *plan.WindowCalibration `json:"observation,omitempty"`
 }
 
-func accountParams(account model.Account, observed plan.WindowCalibration) (plan.Params, windowPoints) {
-	p := plan.Defaults(account.Provider, time.Local)
-	points := windowPoints{Value: p.PointsPerWindow, Source: "inherited_seed", Confidence: model.Estimated}
+func AccountParams(account model.Account, observed plan.WindowCalibration, location *time.Location) (plan.Params, WindowPoints) {
+	p := plan.Defaults(account.Provider, location)
+	points := WindowPoints{Value: p.PointsPerWindow, Source: "inherited_seed", Confidence: model.Estimated}
 	switch {
 	case account.PointsPerWindow != nil:
 		points.Value, points.Source = *account.PointsPerWindow, "configuration"
@@ -36,7 +36,7 @@ func accountParams(account model.Account, observed plan.WindowCalibration) (plan
 	return p, points
 }
 
-func (p windowPoints) description() string {
+func (p WindowPoints) Description() string {
 	value := windowPointsDecimal(p.Value)
 	var origin string
 	switch p.Source {

@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"net/http"
@@ -8,7 +8,7 @@ import (
 	"github.com/eldodas/aisched/internal/model"
 )
 
-func (s *planServer) handleFit(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleFit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	var request v1.FitRequest
 	if !decodeV1Request(w, r, &request) {
@@ -40,7 +40,7 @@ func (s *planServer) handleFit(w http.ResponseWriter, r *http.Request) {
 	writeV1Error(w, http.StatusNotFound)
 }
 
-func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, now time.Time, heldPoints float64) (v1.FitResponse, error) {
+func fitV1(ap AccountPlan, observation planObservation, request v1.FitRequest, now time.Time, heldPoints float64) (v1.FitResponse, error) {
 	points, err := windowPointsV1(ap.WindowPoints, observation.at)
 	result := v1.FitResponse{AccountID: ap.Account.ID, WindowPoints: points, Provenance: v1.Provenance{
 		Source: "fit", ObservedAt: observation.at.UTC(), Confidence: v1.ConfidenceUnknown,

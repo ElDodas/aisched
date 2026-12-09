@@ -12,6 +12,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/server"
 	"github.com/eldodas/aisched/internal/store"
 )
 
@@ -69,9 +70,9 @@ func TestBuildPlansLearnsAndRespectsExplicitFalse(t *testing.T) {
 	if stat.Mode().Perm() != 0600 {
 		t.Fatalf("learned.json mode = %o", stat.Mode().Perm())
 	}
-	read := func() accountPlan {
+	read := func() server.AccountPlan {
 		t.Helper()
-		var plans []accountPlan
+		var plans []server.AccountPlan
 		if err := json.Unmarshal(out.Bytes(), &plans); err != nil {
 			t.Fatal(err)
 		}

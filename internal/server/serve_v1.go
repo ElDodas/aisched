@@ -1,4 +1,4 @@
-package main
+package server
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"github.com/eldodas/aisched/internal/model"
 )
 
-func (s *planServer) registerV1(mux *http.ServeMux) {
+func (s *Server) registerV1(mux *http.ServeMux) {
 	mux.Handle("GET /v1/accounts", planRead(s, false, accountV1, nil))
 	mux.Handle("GET /v1/capacity", planRead(s, true, capacityV1, s.addHeldCapacity))
 	mux.Handle("GET /v1/resets", planRead(s, true, resetsV1, nil))
@@ -30,14 +30,14 @@ type planObservation struct {
 	failed bool
 }
 
-func (s *planServer) v1Plans(ctx context.Context) ([]accountPlan, planObservation, int) {
+func (s *Server) v1Plans(ctx context.Context) ([]AccountPlan, planObservation, int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := s.refreshPlan(ctx)
 	return s.cachedPlans, planObservation{at: s.cachedAt, failed: s.lastErr != nil}, status
 }
 
-func planRead[T any](s *planServer, filterAccount bool, convert func(accountPlan, planObservation) (T, error),
+func planRead[T any](s *Server, filterAccount bool, convert func(AccountPlan, planObservation) (T, error),
 	enrich func(*http.Request, string, []T) error,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +105,7 @@ func writeV1Error(w http.ResponseWriter, status int) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": http.StatusText(status)})
 }
 
-func accountV1(ap accountPlan, _ planObservation) (v1.Account, error) {
+func accountV1(ap AccountPlan, _ planObservation) (v1.Account, error) {
 	a := ap.Account
 	out := v1.Account{ID: a.ID, Provider: string(a.Provider), Plan: a.Plan, Owner: a.Owner, Policy: string(a.Policy), AuthStatus: v1.AuthUnknown}
 	if event := ap.auth; event != nil {
@@ -118,7 +118,7 @@ func accountV1(ap accountPlan, _ planObservation) (v1.Account, error) {
 	return out, nil
 }
 
-func windowProvenance(ap accountPlan, w model.Window) v1.Provenance {
+func windowProvenance(ap AccountPlan, w model.Window) v1.Provenance {
 	p := v1.Provenance{Source: w.Source, ObservedAt: w.CapturedAt.UTC(), Confidence: v1.Confidence(ap.sampleConfidence)}
 	if w.Source == "" && w.CapturedAt.IsZero() && ap.CapturedAt != nil {
 		p.Source, p.ObservedAt = ap.Source, ap.CapturedAt.UTC()
@@ -126,7 +126,7 @@ func windowProvenance(ap accountPlan, w model.Window) v1.Provenance {
 	return p
 }
 
-func capacityV1(ap accountPlan, observation planObservation) (v1.Capacity, error) {
+func capacityV1(ap AccountPlan, observation planObservation) (v1.Capacity, error) {
 	out := v1.Capacity{AccountID: ap.Account.ID, Windows: make([]v1.Window, 0, len(ap.Windows))}
 	for _, w := range ap.Windows {
 		window := v1.Window{
@@ -148,7 +148,7 @@ func capacityV1(ap accountPlan, observation planObservation) (v1.Capacity, error
 	return out, err
 }
 
-func windowPointsV1(points windowPoints, at time.Time) (v1.WindowPoints, error) {
+func windowPointsV1(points WindowPoints, at time.Time) (v1.WindowPoints, error) {
 	out := v1.WindowPoints{Value: points.Value, Provenance: v1.Provenance{
 		Source: points.Source, ObservedAt: at.UTC(), Confidence: v1.Confidence(points.Confidence),
 	}}
@@ -177,7 +177,7 @@ func windowPointsV1(points windowPoints, at time.Time) (v1.WindowPoints, error) 
 	return out, out.Validate()
 }
 
-func resetsV1(ap accountPlan, observation planObservation) (v1.ResetInventory, error) {
+func resetsV1(ap AccountPlan, observation planObservation) (v1.ResetInventory, error) {
 	out := v1.ResetInventory{AccountID: ap.Account.ID, Provenance: v1.Provenance{
 		Source: "resolver", ObservedAt: observation.at.UTC(), Confidence: v1.ConfidenceUnknown,
 	}}
@@ -201,7 +201,7 @@ func resetsV1(ap accountPlan, observation planObservation) (v1.ResetInventory, e
 	return out, out.Provenance.Validate()
 }
 
-func riskV1(ap accountPlan, observation planObservation) (v1.AccountRisk, error) {
+func riskV1(ap AccountPlan, observation planObservation) (v1.AccountRisk, error) {
 	out := v1.AccountRisk{AccountID: ap.Account.ID, Provenance: v1.Provenance{
 		Source: "plan", ObservedAt: observation.at.UTC(), Confidence: v1.ConfidenceUnknown,
 	}}
