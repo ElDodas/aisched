@@ -1065,9 +1065,9 @@ sigue funcionando solo, sin la factoría.
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
 | `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
-| `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | en revisión |
-| `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | en revisión |
-| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | bloqueada |
+| `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | hecha |
+| `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | hecha |
+| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | lista |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
 
@@ -1832,7 +1832,7 @@ desvíe.
   `v1test`, y opcionalmente contra el servicio vivo **solo con lecturas** (`GET` y `POST
   /v1/fit`). Nunca reservas ni consumo en vivo: quedarían para siempre en una base append-only.
 
-#### S-7a · Cliente Go completo · en revisión · Codex
+#### S-7a · Cliente Go completo · hecha · Codex
 
 Hoy `api/v1.Client` tiene las cuatro lecturas y `Fit`. Faltan cinco métodos:
 
@@ -1875,7 +1875,7 @@ inválida no sale; el `id` va escapado en la ruta; `From` y `To` se serializan e
 
 Fuera de alcance: renovar reservas (`P-12`), `/v1/meta` (`P-5`), cambiar el `DefaultTimeout`.
 
-#### S-7b · La capa `/v1` a `internal/server` · en revisión · Codex
+#### S-7b · La capa `/v1` a `internal/server` · hecha · Codex
 
 Refactorización **sin cambio de comportamiento** que prepara `S-7c` (ADR-007). Hoy el servidor
 vive en `package main` y nada fuera de `cmd/aisched` puede montarlo.
@@ -1915,7 +1915,41 @@ Cambios:
 
 Fuera de alcance: cualquier cambio de comportamiento, rutas nuevas, y renombrar campos JSON.
 
-#### S-7c · `api/v1/v1test` y batería de integración · bloqueada por S-7a y S-7b · Codex
+#### Revisión de `S-7a` y `S-7b` del 2026-12-09 · Claude
+
+Los criterios de las dos pasan. `make check` en verde fuera del sandbox, con las dos pruebas de
+sockets que Codex no pudo ejecutar incluidas y sin ningún `SKIP`; `gofmt` limpio; `-race
+-count=3` limpio en `internal/server` y `api/v1`.
+
+**La referencia de `S-7b` es de verdad anterior al traslado.** Como la captura entró en el
+mismo commit que la refactorización, el historial no lo demuestra por sí solo. Lo comprobé
+ejecutando `TestServerExtractionRegression` y sus diez ficheros sobre el árbol de `df078e5`,
+anterior al traslado, con un adaptador de diez líneas para el constructor antiguo: **pasa**. Las
+diez salidas son idénticas byte a byte con el código antiguo y con el nuevo, y la reserva viva
+y el consumo registrado están en el estado capturado, así que el descuento en `capacity` y
+`fit` queda fijado.
+
+**Verificación manual del criterio 4 de `S-7b`**, con el binario nuevo en `127.0.0.1:8743`
+sobre una copia de la base: la web y las ocho rutas de lectura dan `200`; las tres cuentas
+reales responden `auth_status: ok` con su `since`; una reserva de 1 punto sobre
+`personal-codex` da `201` con `fits: true`, `held_points` pasa de 0 a 1 y vuelve a 0 tras el
+`DELETE`, que responde `200` las dos veces.
+
+**Pruebas**: 168 funciones antes del traslado y 170 después. `internal/server` no importa
+`internal/collect`, `cobra` ni `os/exec`; la única llegada transitiva a `os/exec` es la de
+`modernc.org/libc`, el controlador de SQLite, que es inevitable y no ejecuta nada nuestro.
+
+**`S-7a`**: el `409` de reserva devuelve el `ReservationResponse` decodificado junto con el
+`*APIError`, y la prueba distingue `fits: false` de `fits: null` contra los handlers reales.
+Un detalle que hizo bien sin que se pidiera: un `id` igual a `.` o `..` se escapa como `%2E`,
+porque `PathEscape` no lo hace y el enrutador normalizaría la ruta a otro recurso.
+
+**Nota menor, no bloqueante**: `ReleaseReservation("")` no valida y llega al enrutador como
+`DELETE /v1/reservations/`, que no es la ruta de una reserva. El servidor lo rechaza, así que no
+hay daño, pero el resto del cliente valida antes de enviar. Se puede recoger en `S-7c` si toca
+el cliente.
+
+#### S-7c · `api/v1/v1test` y batería de integración · lista · Codex
 
 Paquete público que monta **el servidor real** de `internal/server` sobre un estado declarado
 por la prueba. Es lo que la factoría importa para probar su cliente sin `aisched` en marcha.
