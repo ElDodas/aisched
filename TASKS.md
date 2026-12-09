@@ -2081,7 +2081,138 @@ Comunicado a la sesión de la factoría el 2026-12-10.
 
 ---
 
-## Fases 3, 5 y 7
+## Fase 3 — Calendario dinámico · lo que falta
+
+Especificado el 2026-12-10, tras cerrar la Fase 6. Lo que queda de la fase es que **la
+disponibilidad sea un dato de entrada**. Hoy vive como constantes en `plan.Defaults`
+(`internal/engine/plan/sim.go`): de 09:00 a 00:00, dos ventanas al día, hasta tres si hay cuota
+en juego, y fines de semana solo entonces. Son los valores que declaraste el 2026-12-03 y siguen
+siendo los buenos; lo que falla es que **no se pueden cambiar sin recompilar** y que el motor
+los respeta solo a medias.
+
+**El hueco que se ve.** `Params.opens` solo mira la hora a la que se **abre** una ventana, no
+cuándo se termina de gastar. Si una ventana acaba a las 21:29, la siguiente se propone a las
+21:29 y se planifica hasta las 02:29, fuera de tu franja. Una ventana abierta a las 23:00 solo
+tiene una hora de franja, pero el motor cuenta con gastar entera, y eso es capacidad que no
+existe.
+
+Dos tareas, en este orden: la primera mueve la disponibilidad a la configuración **sin cambiar
+nada** de lo que sale; la segunda cambia el comportamiento. Separadas, porque mezclar una
+refactorización con un cambio de resultado impide saber cuál de las dos movió una cifra.
+
+### F3-1 · Disponibilidad en la configuración · lista · Codex
+
+Nueva sección opcional en `config.toml`:
+
+```toml
+[availability]
+# Hora local. Una o varias franjas por día; "24:00" es medianoche. Una franja no cruza
+# la medianoche.
+weekdays = ["09:00-24:00"]        # de lunes a viernes
+weekend  = ["09:00-24:00"]        # sábado y domingo
+weekend_mode = "at_risk"          # "always" | "at_risk" | "never"
+windows_per_day = 2               # ritmo normal
+max_windows_per_day = 3           # techo cuando hay cuota en juego
+# Opcional, por día, sustituye a weekdays o weekend ese día:
+# friday = ["09:00-14:00", "16:00-21:00"]
+```
+
+`weekend_mode` conserva lo que ya hace el motor y le pone nombre: `at_risk` usa el fin de
+semana solo cuando entre semana no cabe lo que hay que gastar (hoy `Weekends` en `paceWeek` y
+`Stretch`); `always` lo trata como un día laborable; `never` no lo usa **nunca**, ni siquiera
+con cuota en juego, así que `Stretch` tampoco puede activarlo.
+
+Cambios:
+
+1. El parser de `internal/config` lee la sección y la valida. Errores explícitos que nombran la
+   clave: hora mal formada, inicio igual o posterior al final, franjas que se solapan, franja
+   que cruza la medianoche, día desconocido, `windows_per_day < 1`, `max_windows_per_day <
+   windows_per_day`.
+2. `Params` sustituye `DayStart`, `DayEnd` y `Weekends` por las franjas de cada día de la semana
+   y el modo de fin de semana. `opens` y todo lo que hoy consulta la franja (`sim.go`,
+   `pacing.go`, `weekpace.go`) pasan a preguntar "¿está este instante dentro de una franja de su
+   día?" y, para saltar al siguiente hueco, "¿cuándo empieza la siguiente franja?". Con varias
+   franjas en un día, el hueco entre ellas no admite ventanas.
+3. **Los valores por omisión salen de un único sitio** y son los actuales. Sin sección
+   `[availability]`, todo se comporta exactamente igual que hoy.
+4. `aisched serve` relee la sección **en cada reconstrucción del plan** (como mucho cada 5
+   minutos), sin reiniciar. Si la edición tiene un error, conserva la última disponibilidad
+   válida, lo dice en los avisos del plan y **sigue sirviendo**: un error de escritura en la
+   configuración no puede tumbar la web. `notify` ya la lee fresca en cada ejecución.
+5. La línea "Ritmo: 2 ventanas al día entre 09:00–00:00…" de `aisched plan` describe las
+   franjas reales, varias si las hay.
+
+**Aceptación**:
+
+1. **Sin sección `[availability]`, nada cambia**: `TestServerExtractionRegression` y todas las
+   pruebas del motor pasan sin tocar sus valores esperados.
+2. Con dos franjas (`"09:00-14:00", "16:00-24:00"`), ninguna ventana propuesta se abre entre las
+   14:00 y las 16:00, en ningún modo.
+3. Un día sobrescrito (`friday`) usa sus franjas y no las de `weekdays`.
+4. `weekend_mode`: con `never`, ninguna ventana en sábado ni domingo aunque se vaya a perder
+   cuota, y el aviso de puntos perdidos sigue saliendo; con `always`, el fin de semana entra al
+   ritmo normal; con `at_risk`, el comportamiento de hoy.
+5. Un error por cada caso de validación del cambio 1, con la clave en el mensaje.
+6. Recarga en caliente: una prueba de `serve` cambia el fichero entre dos reconstrucciones y el
+   plan siguiente usa la franja nueva; un fichero roto conserva la anterior y añade un aviso.
+7. Fuera de `plan.Defaults` y de la configuración no quedan horas de disponibilidad en el
+   código: ningún `9 * time.Hour` ni `24 * time.Hour` con ese significado.
+8. `config.example.toml`, `FEATURES.md`, `README.md`, `README.es.md` y `CHANGELOG.md`
+   actualizados. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: exponer la disponibilidad por `/v1` (Fase 7), sincronizar calendarios
+externos (Fase 7), franjas que crucen la medianoche, y cualquier cambio de resultado (es
+`F3-2`).
+
+### F3-2 · Una ventana solo se planifica si cabe gastarla dentro de la franja · bloqueada por F3-1 · Codex
+
+**La regla**: una ventana nueva solo se propone en un instante desde el que **el tiempo efectivo
+de lo que se planifica gastar en ella cabe antes del final de su franja**. Es la distinción del
+proyecto entre `capacidad` y `tiempo_efectivo` (`FillTime`, hoy 5 h): una ventana entera
+necesita 5 h de franja; si lo planificado en ella es el 40 % de una ventana, necesita 2 h.
+
+Con la franja de 09:00 a 24:00 y ventanas enteras, la última apertura posible es a las 19:00, y
+caben exactamente tres ventanas al día, que coincide con tu techo. Hoy el motor acepta abrir
+hasta las 23:59.
+
+Cambios:
+
+1. `opens` (o lo que la sustituya en `F3-1`) recibe cuánto se planifica gastar en la ventana y
+   exige `apertura + FillTime × fracción ≤ final de la franja`.
+2. Clave opcional `fill_time = "5h"` en `[availability]`: es tu ritmo, cuánto tardas en agotar
+   una ventana entera. Por omisión, 5 h. Validada: positiva y no mayor que `WindowDuration`.
+3. El **último arranque** de un reinicio extraordinario (`latestStart` en `analyze.go`) aplica la
+   misma regla: no puede recomendarte empezar a gastar a una hora en la que ya no cabe.
+4. La ventana **en curso** no se toca: ya está abierta y la gastas como puedas. La regla es
+   para las que el motor propone.
+
+**Aceptación**:
+
+1. Franja de 09:00 a 24:00 y `fill_time` de 5 h: ninguna ventana entera propuesta se abre
+   después de las 19:00. Una ventana planificada al 40 % puede abrirse hasta las 22:00, y no
+   después.
+2. El caso que se vio en la revisión: una ventana que termina a las 21:29 no genera otra a las
+   21:29; la siguiente sale al día siguiente a las 09:00, o a las 21:29 solo si lo planificado
+   cabe en 2 h 31 min.
+3. Con dos franjas, una ventana no se planifica a caballo del hueco entre ellas.
+4. `latestStart` nunca cae en una hora desde la que la primera fase del reinicio no cabe dentro
+   de una franja.
+5. **Contra las tres cuentas reales**, sobre una copia de la base: ninguna ventana propuesta por
+   `aisched plan` termina de gastarse fuera de la franja. Se anota en la revisión cuánto cambian
+   el rescatable y el perdido de cada cuenta respecto a antes. **Si el perdido sube, es la cifra
+   honesta**: antes contaba con horas que no tienes.
+6. Las pruebas del motor que fijaban aperturas después de las 19:00 se actualizan, **cada una con
+   un comentario que diga por qué cambió el valor esperado**. Ninguna se borra.
+7. `FEATURES.md`, `CHANGELOG.md` y `config.example.toml` actualizados. `make check` en verde y
+   `gofmt` limpio.
+
+Fuera de alcance: modelar si trabajas tú o la factoría en cada franja (el segundo uso de tu
+tiempo, dirigir proyectos, es de la factoría), y calibrar `fill_time` a partir del histórico,
+que sería Fase 5.
+
+---
+
+## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta
 cerrar la fase anterior**, para no planificar sobre estimaciones sin calibrar. La Fase 4 se
