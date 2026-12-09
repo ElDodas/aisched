@@ -2049,6 +2049,36 @@ sus aserciones (margen 16 y luego 20) no las comprueba nadie y podrían quedarse
 mismo flujo sí lo cubre `TestConsumptionIdempotencyAndReservation`. Se puede resolver más
 adelante con una prueba que ejecute el mismo cuerpo, si el ejemplo llega a cambiar.
 
+### Decisión `P-11` · consumo en puntos, calculado por la factoría · 2026-12-10
+
+**Decidido por el usuario**, entre las dos opciones planteadas: **el contrato no cambia**.
+`POST /v1/consumption` sigue exigiendo `points`, en puntos de cuota semanal. La factoría, que
+observa tokens y no puntos, calcula los puntos como **la subida del uso semanal** de la cuenta
+entre el principio y el final de la tarea, leída en `/v1/capacity`, y la declara con
+`confidence: estimated`.
+
+Descartada por ahora: que `aisched` acepte `points: null` con totales de tokens y aprenda la
+equivalencia. Cambiaba el contrato justo después de publicar `v0.2.0`, y la equivalencia entre
+tokens y puntos no se puede aprender sin datos de consumo etiquetados, que es justo lo que esta
+decisión empieza a acumular. **Se reevalúa en la Fase 5b.**
+
+Lo que la factoría tiene que respetar para que el dato no envenene la atribución, que es
+append-only y no se corrige:
+
+1. **Nunca un cero en lugar de un desconocido.** Si no pudo leer la capacidad al principio o al
+   final, no manda `points: 0`: el evento espera en su registro local hasta tenerla, o no se
+   envía.
+2. **Uso manual simultáneo.** Si tú usas la misma cuenta mientras corre la tarea, la subida lo
+   incluye. La factoría no puede separarlo; por eso va como `estimated` y no como `confirmed`.
+3. **Tareas en paralelo sobre la misma cuenta.** La subida de cada una incluye el gasto de las
+   demás. La factoría **reparte** la subida entre ellas (por ejemplo, en proporción a sus tokens)
+   y no declara la subida entera en cada una, que la contaría varias veces.
+4. **Resolución.** El proveedor redondea a enteros y `aisched` refresca cada 5 minutos: una tarea
+   que gasta menos de un punto puede verse como 0. Ese 0 es "por debajo de la resolución", no
+   "no gastó nada", y va con `confidence: estimated`.
+
+Comunicado a la sesión de la factoría el 2026-12-10.
+
 ---
 
 ## Fases 3, 5 y 7
