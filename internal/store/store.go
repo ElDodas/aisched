@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,7 +15,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const Version = 5
+const Version = 6
 
 const appendOnlyTriggers = `
 CREATE TRIGGER samples_no_update BEFORE UPDATE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
@@ -99,6 +100,21 @@ CREATE TRIGGER reservations_no_delete BEFORE DELETE ON reservation_events BEGIN 
 	CREATE INDEX consumption_by_account ON consumption_events(account_id, created_at);
 	CREATE TRIGGER consumption_no_update BEFORE UPDATE ON consumption_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
 	CREATE TRIGGER consumption_no_delete BEFORE DELETE ON consumption_events BEGIN SELECT RAISE(ABORT,'append-only'); END;`,
+	`CREATE TABLE auth_events (
+    id INTEGER PRIMARY KEY,
+    account_id TEXT NOT NULL CHECK(account_id <> ''),
+    status TEXT NOT NULL CHECK(status IN ('ok','required')),
+    reason TEXT NOT NULL DEFAULT '' CHECK(
+        (status='ok' AND reason='') OR
+        (status='required' AND reason IN ('expired','invalid_token','missing_scope'))
+    ),
+    source TEXT NOT NULL CHECK(source <> ''),
+    observed_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX auth_events_by_account ON auth_events(account_id, id);
+CREATE TRIGGER auth_no_update BEFORE UPDATE ON auth_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER auth_no_delete BEFORE DELETE ON auth_events BEGIN SELECT RAISE(ABORT,'append-only'); END;`,
 }
 
 type Store struct {
@@ -116,7 +132,17 @@ func Open(path string) (*Store, error) {
 		}
 		_ = f.Close()
 	}
-	db, err := sql.Open("sqlite", path)
+	dsn := url.URL{Scheme: "file", Opaque: ":memory:"}
+	if path != ":memory:" {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return nil, fmt.Errorf("resolve database path failed")
+		}
+		dsn.Opaque = ""
+		dsn.Path = filepath.ToSlash(absolute)
+	}
+	dsn.RawQuery = url.Values{"_pragma": {"busy_timeout(5000)", "foreign_keys(ON)"}}.Encode()
+	db, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		return nil, fmt.Errorf("open SQLite database failed")
 	}
@@ -140,9 +166,6 @@ func (s *Store) migrate() error {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;"); err != nil {
-		return err
-	}
 	// El bloqueo se toma antes de consultar la versión para serializar aperturas concurrentes.
 	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
 		return err

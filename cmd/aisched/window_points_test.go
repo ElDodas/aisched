@@ -183,7 +183,12 @@ func TestAccountWindowPointsAndLegacyRedemption(t *testing.T) {
 	}
 	req := httptest.NewRequest(http.MethodGet, "http://localhost:8742/api/plan", nil)
 	response := httptest.NewRecorder()
-	newServer(c, now, time.Minute, options{}).ServeHTTP(response, req)
+	server, err := newServer(c, now, time.Minute, options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.db.Close() })
+	server.handler().ServeHTTP(response, req)
 	var api struct {
 		Accounts []accountPlan `json:"accounts"`
 	}

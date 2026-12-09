@@ -156,6 +156,9 @@ tailnet, open the HTTPS URL with that exact hostname and port, for example
 ## HTTP API
 
 `aisched serve` serves `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` and `/v1/risk`.
+Each account includes its last known authentication status and the time it changed.
+The `auth` field is null until an authentication status has been observed.
+Dates in `/v1` responses use UTC with `Z`. Inherited window point seeds have a null `observed_at`.
 Use `?account=<id>` to filter capacity or reset inventory. The routes use the same
 host check and refresh interval as the web plan. Go consumers can import
 `github.com/eldodas/aisched/api/v1` and use `Client{BaseURL: "http://127.0.0.1:8742"}`.

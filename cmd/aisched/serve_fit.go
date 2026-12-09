@@ -65,7 +65,12 @@ func fitV1(ap accountPlan, observation planObservation, request v1.FitRequest, n
 			known = false
 		}
 	}
-	result.ObservedAt = earliestFitObservation(result.ObservedAt, points.ObservedAt)
+	pointsObservedAt := points.ObservedAt
+	if points.Source == "inherited_seed" && ap.WindowPoints.Observation != nil {
+		// El intervalo observado sigue fechado aunque el valor sea una semilla.
+		pointsObservedAt = ap.WindowPoints.Observation.CapturedAt
+	}
+	result.ObservedAt = earliestFitObservation(result.ObservedAt, pointsObservedAt)
 	if !known || (ap.Account.Policy == model.Mixed && ap.Account.ReservedPoints == nil) {
 		return result, nil
 	}
@@ -124,7 +129,7 @@ func fitWindows(windows []model.Window) (weekly, session *model.Window) {
 }
 
 func earliestFitObservation(a, b time.Time) time.Time {
-	if b.Before(a) {
+	if !b.IsZero() && b.Before(a) {
 		return b.UTC()
 	}
 	return a

@@ -31,6 +31,8 @@ type Result struct {
 	Sample           *model.Sample  `json:"sample"`
 	Inventory        *model.Sample  `json:"inventory,omitempty"`
 	InventoryRetryAt *time.Time     `json:"inventory_retry_at,omitempty"`
+	AuthError        *AuthError     `json:"-"`
+	AuthSample       *model.Sample  `json:"-"`
 	Observations     []model.Sample `json:"-"`
 	Warnings         []string       `json:"warnings"`
 	FromCache        bool           `json:"from_cache"`
@@ -41,22 +43,43 @@ type Result struct {
 func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 	p := account.Provider
 	out := Result{Provider: p, Warnings: []string{}}
-	attempt := func(source Source) *model.Sample {
+	localCanConfirmAuth := true
+	attempt := func(source Source, api bool) *model.Sample {
 		if source == nil {
 			return nil
 		}
 		s, e := source.Collect(ctx)
 		if e != nil {
+			var auth *AuthError
+			if errors.As(e, &auth) {
+				// Los diagnósticos de autenticación usan una fuente fija y mensajes propios.
+				safe := &AuthError{Source: string(p) + "-api", Expired: auth.Expired, MissingScope: auth.MissingScope}
+				out.AuthError = safe
+				out.AuthSample = nil
+				out.Warnings = append(out.Warnings, safe.Error())
+				return nil
+			}
 			var unavailable *SourceUnavailable
-			if errors.As(e, &unavailable) && !unavailable.RetryAt.IsZero() {
-				out.InventoryRetryAt = &unavailable.RetryAt
+			if errors.As(e, &unavailable) {
+				if !unavailable.RetryAt.IsZero() {
+					out.InventoryRetryAt = &unavailable.RetryAt
+				}
+			}
+			if api {
+				localCanConfirmAuth = unavailable != nil && unavailable.Reason == internalAPIDisabled
 			}
 			out.Warnings = append(out.Warnings, e.Error())
 			return nil
 		}
+		if api {
+			localCanConfirmAuth = false
+		}
 		if e = s.Validate(); e != nil || s.Provider != p || s.AccountID != account.ID {
 			out.Warnings = append(out.Warnings, "invalid source sample; refresh or update the collector")
 			return nil
+		}
+		if out.AuthError == nil && (api || localCanConfirmAuth) && !s.Stale && len(s.Windows) > 0 {
+			out.AuthSample = &s
 		}
 		out.Observations = append(out.Observations, s)
 		out.Warnings = append(out.Warnings, s.Warnings...)
@@ -67,12 +90,12 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 		return &s
 	}
 	if p == model.Codex {
-		out.Sample = attempt(r.CodexAPI)
+		out.Sample = attempt(r.CodexAPI, true)
 		if out.Sample == nil || len(out.Sample.Windows) == 0 {
-			out.Sample = attempt(r.CodexLocal)
+			out.Sample = attempt(r.CodexLocal, false)
 		}
 	} else {
-		out.Sample = attempt(r.ClaudeAPI)
+		out.Sample = attempt(r.ClaudeAPI, true)
 		if out.Sample == nil || len(out.Sample.Windows) == 0 {
 			reason := "claude-api: source not configured"
 			if out.Sample != nil {
@@ -80,7 +103,7 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 			} else if len(out.Warnings) > 0 {
 				reason = out.Warnings[len(out.Warnings)-1]
 			}
-			out.Sample = attempt(r.ClaudeLocal)
+			out.Sample = attempt(r.ClaudeLocal, false)
 			if out.Sample != nil && len(out.Sample.Windows) > 0 {
 				out.Fallback = true
 				out.Warnings = append(out.Warnings, "claude-hud fallback: "+reason)

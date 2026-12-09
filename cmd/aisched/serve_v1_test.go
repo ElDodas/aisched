@@ -18,6 +18,7 @@ import (
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/store"
 )
 
 func v1Fixture(t *testing.T, name string) []byte {
@@ -49,24 +50,78 @@ func v1Decode[T any](t *testing.T, w *httptest.ResponseRecorder) T {
 	return result
 }
 
+func assertV1UTC(t *testing.T, w *httptest.ResponseRecorder, status int) {
+	t.Helper()
+	if w.Code != status {
+		t.Fatalf("status = %d, want %d: %s", w.Code, status, w.Body)
+	}
+	var result any
+	if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	timestamps := 0
+	var visit func(any)
+	visit = func(value any) {
+		switch value := value.(type) {
+		case []any:
+			for _, item := range value {
+				visit(item)
+			}
+		case map[string]any:
+			for _, item := range value {
+				visit(item)
+			}
+		case string:
+			if _, err := time.Parse(time.RFC3339Nano, value); err == nil {
+				timestamps++
+				if !strings.HasSuffix(value, "Z") {
+					t.Errorf("timestamp %q is not in UTC", value)
+				}
+			}
+		}
+	}
+	visit(result)
+	if timestamps == 0 {
+		t.Fatalf("no timestamps in %s", w.Body)
+	}
+}
+
 func TestV1ReadContract(t *testing.T) {
-	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	zone := time.FixedZone("test", 90*60)
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC).In(zone)
 	sample, err := collect.ParseCodexAPI(v1Fixture(t, "codex-usage.json"), v1Fixture(t, "codex-resets.json"), now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	sample.CapturedAt = sample.CapturedAt.In(zone)
+	for i := range sample.Windows {
+		sample.Windows[i].CapturedAt = sample.Windows[i].CapturedAt.In(zone)
+	}
+	for i := range sample.ResetCredits {
+		sample.ResetCredits[i].ExpiresAt = sample.ResetCredits[i].ExpiresAt.In(zone)
+		sample.ResetCredits[i].GrantedAt = sample.ResetCredits[i].GrantedAt.In(zone)
 	}
 	account := model.Account{ID: sample.AccountID, Provider: sample.Provider, Plan: sample.Plan, Owner: "self",
 		Policy: model.Maximize, ConfigDir: "/private/test-config-dir", Snapshot: "/private/test-snapshot"}
 	params, points := accountParams(account, plan.WindowCalibration{})
 	report := plan.Analyze(stateFor(now, &sample, &sample, nil), params)
+	for i := range report.Credits {
+		report.Credits[i].LatestStart = report.Credits[i].LatestStart.In(zone)
+		report.Credits[i].UsefulExpiry = report.Credits[i].UsefulExpiry.In(zone)
+	}
+	for i := range report.Month.Weeks {
+		report.Month.Weeks[i].From = report.Month.Weeks[i].From.In(zone)
+		report.Month.Weeks[i].To = report.Month.Weeks[i].To.In(zone)
+	}
 	codex := accountPlan{Account: account, Windows: sample.Windows, WindowPoints: points,
 		CapturedAt: &sample.CapturedAt, Source: sample.Source, sampleConfidence: sample.Confidence,
 		inventory: &sample, quotaReadOK: true, Report: &report,
+		auth:     &store.AuthEvent{Status: store.AuthOK, Source: sample.Source, ObservedAt: sample.CapturedAt},
 		Warnings: []string{"test-secret-token /private/auth.json Claude Code-credentials-test"}}
 	other := accountPlan{Account: model.Account{ID: "other", Provider: model.Claude, Policy: model.Mixed}, WindowPoints: points}
 	plans := []accountPlan{codex, other}
 	calls := 0
-	s := &planServer{dbPath: filepath.Join(t.TempDir(), "sched.db"), now: func() time.Time { return now }, refresh: time.Minute,
+	s := &planServer{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
 		build: func(context.Context) ([]accountPlan, error) {
 			calls++
 			return plans, nil
@@ -94,6 +149,7 @@ func TestV1ReadContract(t *testing.T) {
 		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
 		}
+		assertV1UTC(t, w, http.StatusOK)
 		for _, forbidden := range []string{"credential", "token", "secret", "password", "configdir", "config_dir", "snapshot",
 			"keychain", "servicename", "service_name", "shared_scope_id", "path", "/private/", "auth.json"} {
 			if strings.Contains(strings.ToLower(w.Body.String()), forbidden) {
@@ -105,7 +161,8 @@ func TestV1ReadContract(t *testing.T) {
 		}
 	}
 	accounts := v1Decode[[]v1.Account](t, get("/v1/accounts"))
-	if len(accounts) != 2 || accounts[0].ID != account.ID || accounts[0].AuthStatus != v1.AuthOK || accounts[1].AuthStatus != v1.AuthUnknown {
+	if len(accounts) != 2 || accounts[0].ID != account.ID || accounts[0].AuthStatus != v1.AuthOK || accounts[1].AuthStatus != v1.AuthUnknown ||
+		accounts[0].Auth == nil || accounts[0].Auth.Since == nil || !accounts[0].Auth.Since.Equal(sample.CapturedAt) {
 		t.Fatalf("accounts: %+v", accounts)
 	}
 	capacityResponse := get("/v1/capacity?account=" + account.ID)
@@ -127,7 +184,8 @@ func TestV1ReadContract(t *testing.T) {
 		t.Fatalf("invalid weekly capacity: %+v", weekly)
 	}
 	if wp := capacity[0].WindowPoints; wp.Source != "inherited_seed" || wp.Confidence != v1.ConfidenceEstimated ||
-		!wp.ObservedAt.Equal(now) || wp.Value != points.Value || wp.IntervalMax != nil {
+		!wp.ObservedAt.IsZero() || wp.Value != points.Value || wp.IntervalMax != nil ||
+		!strings.Contains(capacityResponse.Body.String(), `"observed_at":null`) {
 		t.Fatalf("invalid window points: %+v", wp)
 	}
 	for _, path := range []string{"/v1/capacity", "/v1/resets"} {
@@ -175,6 +233,15 @@ func TestV1ReadContract(t *testing.T) {
 			week.Confidence != v1.ConfidenceEstimated || week.Validate() != nil {
 			t.Fatalf("weekly loss: %+v", week)
 		}
+	}
+	input := v1.FitRequest{AccountID: account.ID, EstimatedPoints: new(float64),
+		Provenance: v1.Provenance{Source: "factory", ObservedAt: now.Add(-time.Minute), Confidence: v1.ConfidenceEstimated}}
+	w := reservationPost(handler, "/v1/fit", reservationHost, reservationJSON(t, input))
+	assertV1UTC(t, w, http.StatusOK)
+	fit := v1Decode[v1.FitResponse](t, w)
+	if fit.WindowPoints.Source != "inherited_seed" || !fit.WindowPoints.ObservedAt.IsZero() ||
+		!strings.Contains(w.Body.String(), `"observed_at":null`) || !fit.ObservedAt.Equal(input.ObservedAt) {
+		t.Fatalf("fit provenance: %s", w.Body)
 	}
 	if web := get("/"); web.Code != http.StatusOK || !bytes.Equal(web.Body.Bytes(), indexHTML) {
 		t.Fatalf("unexpected web response: %d", web.Code)
@@ -249,7 +316,12 @@ func TestV1UsesEffectiveAccountsWithoutFactory(t *testing.T) {
 	}
 	cfg := config.Config{DB: filepath.Join(dir, "sched.db"), Snapshot: path, Sessions: filepath.Join(dir, "sessions"), Freshness: time.Hour}
 	now := func() time.Time { return sample.CapturedAt.Add(time.Minute) }
-	handler := newServer(cfg, now, time.Minute, options{})
+	server, err := newServer(cfg, now, time.Minute, options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.db.Close() })
+	handler := server.handler()
 	accounts := v1Decode[[]v1.Account](t, v1Request(handler, http.MethodGet, "/v1/accounts", "127.0.0.1:8742"))
 	auth := map[string]v1.AuthStatus{}
 	for _, a := range accounts {
@@ -264,7 +336,7 @@ func TestV1ObservedPointsAndKnownEmptyInventory(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	account := model.Account{ID: "example", Provider: model.Claude, Policy: model.Maximize}
 	value := 15.0
-	captured := now.Add(-time.Hour)
+	captured := now.Add(-time.Hour).In(time.FixedZone("test", -4*60*60))
 	_, points := accountParams(account, plan.WindowCalibration{
 		State: plan.ObservedSignal, Points: &value, Confidence: model.Estimated, Windows: 2,
 		CapturedAt: captured, Interval: &plan.WindowPointsInterval{Min: 12},
@@ -272,15 +344,24 @@ func TestV1ObservedPointsAndKnownEmptyInventory(t *testing.T) {
 	ap := accountPlan{Account: account, WindowPoints: points, inventory: &model.Sample{
 		InventoryKnown: true, Source: "claude-api", CapturedAt: captured, Confidence: model.Confirmed,
 	}}
-	s := &planServer{dbPath: filepath.Join(t.TempDir(), "sched.db"), now: func() time.Time { return now }, refresh: time.Minute,
+	s := &planServer{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
 		build: func(context.Context) ([]accountPlan, error) { return []accountPlan{ap}, nil }}
 	handler := s.handler()
-	capacity := v1Decode[[]v1.Capacity](t, v1Request(handler, http.MethodGet, "/v1/capacity", "127.0.0.1:8742"))
+	w := v1Request(handler, http.MethodGet, "/v1/capacity", reservationHost)
+	assertV1UTC(t, w, http.StatusOK)
+	capacity := v1Decode[[]v1.Capacity](t, w)
 	wp := capacity[0].WindowPoints
 	if wp.Source != "observation" || wp.Confidence != v1.ConfidenceEstimated ||
 		!wp.ObservedAt.Equal(captured) || wp.Value != value || wp.Windows != 2 ||
 		wp.IntervalMin == nil || *wp.IntervalMin != 12 || wp.IntervalMax != nil {
 		t.Fatalf("observed points: %+v", wp)
+	}
+	fitRequest := v1.FitRequest{AccountID: account.ID, EstimatedPoints: new(float64),
+		Provenance: v1.Provenance{Source: "factory", ObservedAt: now, Confidence: v1.ConfidenceEstimated}}
+	w = reservationPost(handler, "/v1/fit", reservationHost, reservationJSON(t, fitRequest))
+	assertV1UTC(t, w, http.StatusOK)
+	if got := v1Decode[v1.FitResponse](t, w); !got.WindowPoints.ObservedAt.Equal(captured) {
+		t.Fatalf("fit calibration timestamp: %s", w.Body)
 	}
 	resets := v1Decode[[]v1.ResetInventory](t, v1Request(handler, http.MethodGet, "/v1/resets", "127.0.0.1:8742"))
 	if resets[0].Credits == nil || len(resets[0].Credits) != 0 || resets[0].Confidence != v1.ConfidenceConfirmed ||

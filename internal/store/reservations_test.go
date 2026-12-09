@@ -65,3 +65,62 @@ func TestReservationMigrationFromPopulatedV3(t *testing.T) {
 		}
 	}
 }
+
+func TestReservationPoolConnections(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(t.TempDir(), "history?pool#test.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.db.SetMaxOpenConns(3)
+
+	func() {
+		// Mantener conexiones ocupadas obliga al pool a aplicar el DSN a conexiones nuevas.
+		for range 2 {
+			conn, err := db.db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			for pragma, want := range map[string]int{"busy_timeout": 5000, "foreign_keys": 1} {
+				var got int
+				if err := conn.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {
+					t.Fatalf("%s = %d (%v), want %d", pragma, got, err, want)
+				}
+			}
+		}
+	}()
+
+	now := time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC)
+	results := make(chan Reservation, 2)
+	errs := make(chan error, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			held, err := db.HoldReservation(ctx, Reservation{AccountID: "account", Points: 4, Payload: "{}"},
+				func() time.Time { return now }, func(now time.Time, points float64) (time.Time, error) {
+					if points > 0 {
+						return time.Time{}, nil
+					}
+					return now.Add(time.Hour), nil
+				})
+			results <- held
+			errs <- err
+		}()
+	}
+	close(start)
+	count := 0
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+		if held := <-results; held.ID != "" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("active reservations = %d, want 1", count)
+	}
+}

@@ -964,7 +964,7 @@ Dos cambios que no pedía la especificación, revisados y aceptados:
 (`host:08742`). Como la comparación es exacta, esa entrada no coincidiría nunca con lo que
 manda un navegador. Inofensivo.
 
-### C-13 · Concordancia de singular y plural en la salida · prioridad baja · lista · Codex
+### C-13 · Concordancia de singular y plural en la salida · prioridad baja · hecha · Codex
 
 *(Era `C-11`. Renumerada el 2026-12-08: la sesión de la factoría usó `C-11` para la tarea de
 acceso por la red privada, que ya está implementada, así que esta se mueve.)*
@@ -1064,7 +1064,7 @@ sigue funcionando solo, sin la factoría.
 | `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | hecha |
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
 | `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
-| `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | lista |
+| `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
@@ -1229,7 +1229,7 @@ compartido en un fichero con permisos restringidos. **Mi recomendación es la pr
 simple, no añade gestión de secretos, y la factoría corre en la misma máquina que el scheduler
 por diseño.
 
-### C-14 · Normalizar las fechas de `/v1` a UTC · prioridad baja · lista · Codex
+### C-14 · Normalizar las fechas de `/v1` a UTC · prioridad baja · hecha · Codex
 
 *(Era `C-12`. Renumerada el 2026-12-08 por el mismo motivo: `C-12` quedó para los logs
 acotados y los LaunchAgents.)*
@@ -1455,7 +1455,7 @@ misma cuenta devuelve `404`.
 
 ---
 
-### C-15 · La conexión a SQLite se abre una vez, no por petición · prioridad media · lista · Codex
+### C-15 · La conexión a SQLite se abre una vez, no por petición · prioridad media · hecha · Codex
 
 Detectado al revisar `S-4`. Tres cambios:
 
@@ -1650,7 +1650,7 @@ pese 2 GB. Queda anotado en ADR-006 y en `FEATURES.md`.
 
 ---
 
-### S-6 · `auth_status` como estado persistido · lista · Codex
+### S-6 · `auth_status` como estado persistido · hecha · Codex
 
 Hoy `auth_status` se deduce de **el intento en curso** (`accountV1` en `cmd/aisched/serve_v1.go`):
 `ok` si la lectura de cuota salió bien, `unknown` en cualquier otro caso. Eso tiene dos defectos
@@ -1748,6 +1748,65 @@ la **transición**, no la de la última lectura.
 
 Fuera de alcance: avisos del sistema por sesión caducada (si se quieren, es tarea aparte),
 reintentar la autenticación, tocar el Llavero y cualquier escritura hacia un proveedor.
+
+#### Revisión del 2026-12-09 · Claude
+
+Los nueve criterios pasan. `make check` en verde, `gofmt` limpio, y la verificación en vivo contra
+las tres cuentas reales sobre una copia de la base.
+
+**El criterio 2 es el que importaba, y se cumple de verdad.** Inyecté `required`/`expired` con
+seis horas de antigüedad en las dos cuentas personales y forcé después una lectura que falla
+—`AISCHED_TIMEOUT=1ms`, con la API activada, que es el caso real de un `429` o de red caída—:
+
+```
+personal-codex   ('required','expired','codex-api')   filas 2
+personal-claude  ('required','expired','claude-api')  filas 2
+```
+
+**Ninguna fila nueva y el estado intacto.** Una lectura ambigua no borra una certeza. Después,
+una lectura buena lo devuelve a `ok` y dos lecturas buenas más **no añaden fila**: 7 transiciones
+antes y 7 después. Solo transiciones, como se especificó.
+
+Las tres cuentas reales responden `ok` con `since`, `source` y `observed_at`, y una base `v4`
+migra a `v6` conservando sus 5.374 muestras y sus doce triggers; `auth_events` rechaza `UPDATE`
+y `DELETE`.
+
+**Dos cosas que hizo mejor de lo especificado.** Primera: `RecordAuth` compara e inserta en una
+sola sentencia SQL, así que dos procesos no pueden escribir la misma transición dos veces.
+Segunda, y es un caso que yo no había previsto: **una captura antigua no puede revertir un estado
+observado más tarde** (`observed_at <= ?` en la condición). Sin eso, una muestra rezagada podría
+resucitar un `required` ya resuelto.
+
+**Lo mejor del diseño está en `internal/collect/resolver.go`**, y es la distinción que hace que el
+criterio 2 funcione: `localCanConfirmAuth`. Una fuente **local** solo puede confirmar `ok` si la
+API no se intentó o está desactivada. Si la API se intentó y falló por cualquier motivo que no
+sea un `AuthError`, la instantánea local **no** confirma nada, porque un fichero fresco en disco
+no demuestra que el token sirva. Esa es exactamente la línea entre "no he podido leer" y "tu
+sesión está bien".
+
+**Una consecuencia que conviene saber**: con la API desactivada por configuración
+(`allow_codex_api = false`), un `rollout` fresco **sí** confirma `ok`, con `source:
+codex-rollout` en la respuesta. Es defendible —un rollout más reciente que el margen de frescura
+implica que el proveedor contestó— y es honesto porque la procedencia va a la vista, así que la
+factoría puede distinguirlo de un `ok` confirmado por la API. Pero no es la misma cosa, y queda
+escrito aquí para que nadie lo lea como equivalente.
+
+### Revisión del lote `C-15`, `C-14` y `C-13` · 2026-12-09 · Claude
+
+Las tres pasan, verificadas en vivo:
+
+- **`C-15`**: 40 lecturas de `/v1/capacity` concurrentes con 6 reservas simultáneas dan
+  **40 × `200` y 6 × `201`**, ningún `500`. Era el defecto que yo había encontrado al revisar
+  `S-4`: una lectura podía fallar por `SQLITE_BUSY` mientras había una escritura en vuelo. El
+  `409` ya no trae `expires_at` de una reserva que no existe, y una cuenta desconocida devuelve
+  `404` tanto en `/v1/reservations` como en `/v1/consumption`.
+- **`C-14`**: recorrí las seis rutas buscando fechas sin `Z`: **cero**. Y la semilla heredada de
+  `cliente-1` llega con `observed_at: null`, que es lo correcto: una semilla no se observó nunca.
+- **`C-13`**: «1 día muerto» en singular, «3 días muertos» y «0 días muertos» en plural.
+
+Nota de lo que sigue pendiente y se vio de paso en la salida de `plan`: las ventanas propuestas
+siguen saliendo a las 23:00–04:00 y 21:29–02:29, fuera de tu banda de 09:00 a 00:00. Es la
+disponibilidad por franjas de la Fase 3, no un defecto de este lote.
 
 
 ---

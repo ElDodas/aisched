@@ -360,3 +360,23 @@ func TestDayWindowAndWeekends(t *testing.T) {
 		t.Fatal("the ceiling must use the weekend when quota is at stake")
 	}
 }
+
+func TestAdviceWindowAgreement(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		windows int
+		want    string
+	}{
+		{0, "Hoy caben 0 ventanas."},
+		{1, "Hoy cabe 1 ventana."},
+		{2, "Hoy caben 2 ventanas."},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			report := Report{Today: Today{Target: 1, Slots: make([]Slot, test.windows)}}
+			got := advise(State{Now: now}, report, Params{Location: time.UTC})
+			if got.Why != test.want {
+				t.Fatalf("advice = %q, want %q", got.Why, test.want)
+			}
+		})
+	}
+}

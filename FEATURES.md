@@ -71,11 +71,13 @@ provisional.
 | `GET /v1/reservations` | Lista lo retenido. Es cómo la factoría recupera el hilo tras reiniciarse | `curl -s localhost:8742/v1/reservations` | hecho |
 | `DELETE /v1/reservations/{id}` | Suelta una reserva. **Idempotente**: soltar dos veces no es un error ni escribe dos veces | Borrar dos veces: `200` las dos, un solo evento en la base | hecho |
 | Caducidad de una reserva | Una reserva huérfana **caduca sola** y la capacidad vuelve, sin que ningún proceso tenga que barrer nada. Matar la factoría no retiene cuota | Reservar con `ttl_seconds` corto y ver `held_points` volver a 0 | hecho |
+| Lecturas durante una escritura | Una reserva en vuelo **no** hace fallar las lecturas. Verificado con 40 lecturas concurrentes y 6 reservas: ningún error | Todas responden `200` o `201` | hecho |
 | Tope de caducidad | `ttl_seconds` se acota a **6 h** y al reinicio semanal: más allá, el descuento no significa nada porque la cuota ya no existe | Pedir 30 días y mirar el `expires_at` devuelto | hecho |
 | `POST /v1/consumption` | La factoría declara qué gastó cada tarea, etiquetado por proyecto, tarea, modelo y rol. **Idempotente** por `client_event_id`: un reintento no cuenta el gasto dos veces | Mandar dos veces la misma clave: `201` y luego `200`, una sola fila | hecho |
 | Consumo que cita una reserva | Cierra la reserva **en la misma transacción**. Así no queda capacidad retenida sobre cuota ya gastada, descontada dos veces | `held_points` baja y la reserva desaparece de las activas | hecho |
 | `GET /v1/consumption` | Consulta por cuenta y rango de fechas, con tope de 1000 filas para que una consulta no cargue la base entera | `curl -s 'localhost:8742/v1/consumption?limit=10'` | hecho |
-| `auth_status` persistido | Saber que una cuenta perdió la sesión **antes** de que falle | — | no está (`S-6`) |
+| `auth_status` persistido | Saber que una cuenta perdió la sesión. **`required` es pegajoso**: un `429` o un timeout posteriores no lo borran, porque una lectura ambigua no es información nueva. `since` dice desde cuándo | `curl -s localhost:8742/v1/accounts` muestra `auth` con `status`, `since` y `source` | hecho |
+| `unknown` en autenticación | Una cuenta sin ninguna observación responde `unknown` con `since` nulo, **nunca `ok`**. `unknown` no significa "inicia sesión" | Base recién creada: `auth: null` | hecho |
 
 ### Lo que la API no hace, a propósito
 
@@ -180,7 +182,6 @@ Lo honesto es que esto esté escrito, no escondido.
 | **Cuenta del cliente sin calibrar** | `cliente-1` planifica sobre la semilla de 13, no sobre su consumo real, por no tener histórico propio | Se corrige solo al acumular muestras |
 | **Predicción por tarea** | No sabe cuánto va a costar una tarea concreta. Ya recibe consumo etiquetado, pero todavía no lo usa para predecir | Fase 5b |
 | **Hueco de 5 minutos al consumir** | Al cerrar una reserva, el margen sube por esos puntos hasta que el proveedor refresca. La factoría debe registrar el consumo **al terminar** la tarea, no al empezarla | Consecuencia de que lo declarado no corrija lo observado |
-| **Conexión a SQLite por petición** | Cada petición abre su propia conexión y repite la migración. No se nota hoy, pero la garantía de concurrencia descansa en dos ajustes implícitos que un refactor puede tirar sin que ninguna prueba se queje | `C-15` |
 | **Lectura del Llavero de Claude** | Pendiente de autorización explícita | `D-1` |
 | **Pruebas del contrato de los dos lados** | Hoy cada repositorio prueba el suyo | `S-7` |
 

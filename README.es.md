@@ -249,6 +249,9 @@ exactos, por ejemplo `https://mac.example.ts.net:8742`.
 ## API HTTP
 
 `aisched serve` expone `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` y `/v1/risk`.
+Cada cuenta incluye el último estado de autenticación conocido y la fecha en que cambió.
+El campo `auth` es nulo hasta que se observa un estado de autenticación.
+Las fechas de `/v1` van en UTC con `Z`. Las semillas heredadas de puntos por ventana llevan `observed_at` nulo.
 Usa `?account=<id>` para filtrar la capacidad o el inventario de reinicios. Las rutas
 comparten la comprobación de `Host` y el intervalo de refresco del plan web. Desde Go
 se puede importar `github.com/eldodas/aisched/api/v1` y usar

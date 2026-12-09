@@ -134,10 +134,10 @@ func TestArchivePreservesChangesAndRows(t *testing.T) {
 			t.Fatal(err)
 		}
 		var triggers, version int
-		if err := database.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggers); err != nil || triggers != 10 {
+		if err := database.db.QueryRow("SELECT count(*) FROM sqlite_master WHERE type='trigger'").Scan(&triggers); err != nil || triggers != 12 {
 			t.Fatalf("triggers = %d (%v)", triggers, err)
 		}
-		if err := database.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+		if err := database.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != Version {
 			t.Fatalf("schema version = %d (%v)", version, err)
 		}
 		for _, table := range []string{"samples", "windows", "reset_credits"} {

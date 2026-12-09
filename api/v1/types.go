@@ -41,7 +41,11 @@ type Provenance struct {
 }
 
 func (p Provenance) Validate() error {
-	if strings.TrimSpace(p.Source) == "" || p.ObservedAt.IsZero() || !p.Confidence.valid() {
+	return p.validate(true)
+}
+
+func (p Provenance) validate(requireObservation bool) error {
+	if strings.TrimSpace(p.Source) == "" || (requireObservation && p.ObservedAt.IsZero()) || !p.Confidence.valid() {
 		return errors.New("source, observed_at and valid confidence are required")
 	}
 	return nil
@@ -70,6 +74,13 @@ func (s *AuthStatus) UnmarshalJSON(data []byte) error {
 	}
 }
 
+type AuthState struct {
+	Status AuthStatus `json:"status"`
+	Since  *time.Time `json:"since"`
+	Reason string     `json:"reason,omitempty"`
+	Provenance
+}
+
 type Account struct {
 	ID         string     `json:"id"`
 	Provider   string     `json:"provider"`
@@ -77,6 +88,7 @@ type Account struct {
 	Owner      string     `json:"owner"`
 	Policy     string     `json:"policy"`
 	AuthStatus AuthStatus `json:"auth_status"`
+	Auth       *AuthState `json:"auth"`
 }
 
 type Window struct {
@@ -118,6 +130,22 @@ type WindowPoints struct {
 	IntervalMax *float64 `json:"interval_max"`
 	Windows     int      `json:"windows"`
 	Provenance
+}
+
+func (w WindowPoints) Validate() error {
+	return w.Provenance.validate(w.Source != "inherited_seed")
+}
+
+func (w WindowPoints) MarshalJSON() ([]byte, error) {
+	type wire WindowPoints
+	var observedAt *time.Time
+	if w.Source != "inherited_seed" {
+		observedAt = &w.ObservedAt
+	}
+	return json.Marshal(struct {
+		wire
+		ObservedAt *time.Time `json:"observed_at"`
+	}{wire(w), observedAt})
 }
 
 type Capacity struct {

@@ -21,6 +21,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/store"
 )
 
 //go:embed web/index.html
@@ -46,7 +47,11 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			h := newServer(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
+			server, err := newServer(c, now, refresh, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
+			if err != nil {
+				return err
+			}
+			defer server.db.Close()
 			listener, err := listenWithBackoff(func() (net.Listener, error) {
 				return net.Listen("tcp", addr)
 			}, cmd.ErrOrStderr(), time.Sleep)
@@ -57,7 +62,7 @@ func serveCommand(now func() time.Time) *cobra.Command {
 			if len(c.ServeAllowedHosts) > 0 {
 				fmt.Fprintf(cmd.OutOrStdout(), "aisched admite autoridades Host adicionales: %q\n", c.ServeAllowedHosts)
 			}
-			srv := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second}
+			srv := &http.Server{Addr: addr, Handler: server.handler(), ReadHeaderTimeout: 5 * time.Second}
 			if cmd.Flags().Changed("log-file") {
 				srv.ErrorLog = log.New(cmd.ErrOrStderr(), "", log.LstdFlags)
 			}
@@ -138,7 +143,7 @@ func requireLoopbackWriteHost(next http.HandlerFunc) http.HandlerFunc {
 
 type planServer struct {
 	allowedHosts []string
-	dbPath       string
+	db           *store.Store
 	accounts     []model.Account
 	mu           sync.Mutex
 	build        func(ctx context.Context) ([]accountPlan, error)
@@ -153,11 +158,15 @@ type planServer struct {
 	lastErr error
 }
 
-func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) http.Handler {
-	s := &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, dbPath: c.DB, accounts: c.EffectiveAccounts(), build: func(ctx context.Context) ([]accountPlan, error) {
-		return buildPlans(ctx, c, now, "", o)
-	}}
-	return s.handler()
+func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) (*planServer, error) {
+	db, err := store.Open(c.DB)
+	if err != nil {
+		return nil, err
+	}
+	accounts := c.EffectiveAccounts()
+	return &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, db: db, accounts: accounts, build: func(ctx context.Context) ([]accountPlan, error) {
+		return buildPlansWithStore(ctx, db, c, now, accounts, o)
+	}}, nil
 }
 
 func (s *planServer) handler() http.Handler {

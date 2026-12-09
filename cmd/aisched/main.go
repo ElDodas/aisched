@@ -85,6 +85,7 @@ type statusReport struct {
 
 type providerReport struct {
 	collect.Result
+	auth                *store.AuthEvent
 	Account             model.Account         `json:"account"`
 	WindowPoints        *windowPoints         `json:"window_points,omitempty"`
 	Redemption          *redemptionProvenance `json:"redeem_restarts_week,omitempty"`
@@ -191,6 +192,10 @@ func gather(ctx context.Context, db *store.Store, c config.Config, now func() ti
 			resolver.ClaudeAPI = collect.ClaudeAPI{Now: now, Enabled: c.AllowClaudeAPI, Timeout: c.Timeout, AccountID: account.ID, ConfigDir: account.ConfigDir}
 		}
 		result := resolver.Resolve(ctx, account)
+		auth, err := observeAuth(ctx, db, account.ID, result, now())
+		if err != nil {
+			return report, failed, err
+		}
 		if importErr != nil {
 			result.Warnings = append(result.Warnings, importErr.Error())
 			result.Failed = true
@@ -205,7 +210,7 @@ func gather(ctx context.Context, db *store.Store, c config.Config, now func() ti
 			return report, failed, err
 		}
 		report.Inserted += inserted
-		pr := providerReport{Result: result, Account: account, Events: events}
+		pr := providerReport{Result: result, Account: account, Events: events, auth: auth}
 		if account.Policy == model.Mixed {
 			pr.Budget = budgetFor(account, result.Sample)
 		}

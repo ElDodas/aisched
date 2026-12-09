@@ -12,8 +12,10 @@ import (
 	"time"
 
 	v1 "github.com/eldodas/aisched/api/v1"
+	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
+	"github.com/eldodas/aisched/internal/store"
 )
 
 const reservationPath = "/v1/reservations"
@@ -35,14 +37,28 @@ func reservationPlan(t *testing.T, now time.Time) accountPlan {
 	return ap
 }
 
-func reservationServer(path string, now func() time.Time, ap accountPlan) http.Handler {
-	return (&planServer{
-		dbPath: path, now: now, refresh: time.Hour,
-		allowedHosts: []string{"mac.example.ts.net:8742"},
-		build: func(context.Context) ([]accountPlan, error) {
-			return []accountPlan{ap}, nil
-		},
-	}).handler()
+func openTestStore(t *testing.T, path string) *store.Store {
+	t.Helper()
+	db, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+func reservationServer(t *testing.T, path string, now func() time.Time, ap accountPlan) http.Handler {
+	t.Helper()
+	c := config.Config{DB: path, Accounts: []model.Account{ap.Account}, ServeAllowedHosts: []string{"mac.example.ts.net:8742"}}
+	server, err := newServer(c, now, time.Hour, options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.db.Close() })
+	server.build = func(context.Context) ([]accountPlan, error) {
+		return []accountPlan{ap}, nil
+	}
+	return server.handler()
 }
 
 func reservationInput(ap accountPlan, now time.Time, points float64, ttl int64) v1.ReservationRequest {
@@ -94,7 +110,7 @@ func reservationEventCount(t *testing.T, path string, want int) {
 	}
 }
 
-// Cada handler abre su propia conexión al mismo archivo. La exclusión depende de SQLite.
+// Dos servidores comparten el archivo. SQLite serializa las reservas entre ambos.
 func TestV1ReservationConcurrentHold(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := reservationPlan(t, now)
@@ -103,7 +119,7 @@ func TestV1ReservationConcurrentHold(t *testing.T) {
 	start := make(chan struct{})
 	responses := make(chan *httptest.ResponseRecorder, 2)
 	for range 2 {
-		handler := reservationServer(path, func() time.Time { return now }, ap)
+		handler := reservationServer(t, path, func() time.Time { return now }, ap)
 		go func() {
 			<-start
 			responses <- reservationPost(handler, reservationPath, reservationHost, body)
@@ -123,7 +139,7 @@ func TestV1ReservationConcurrentHold(t *testing.T) {
 			}
 		case http.StatusConflict:
 			out := reservationResponse(t, w, http.StatusConflict)
-			if out.ID != nil || out.State != nil || out.Fits == nil || *out.Fits ||
+			if out.ID != nil || out.State != nil || out.ExpiresAt != nil || out.Fits == nil || *out.Fits ||
 				out.Margin == nil || out.Margin.IntervalMax != -4 {
 				t.Fatalf("conflict: %s", w.Body)
 			}
@@ -148,7 +164,7 @@ func TestV1ReservationLifecycle(t *testing.T) {
 	})
 	path := filepath.Join(t.TempDir(), "sched.db")
 	clock := func() time.Time { return now }
-	handler := reservationServer(path, clock, ap)
+	handler := reservationServer(t, path, clock, ap)
 	fit := func() [3]float64 {
 		points := 1.0
 		input := v1.FitRequest{AccountID: ap.Account.ID, EstimatedPoints: &points,
@@ -188,7 +204,7 @@ func TestV1ReservationLifecycle(t *testing.T) {
 		t.Fatalf("capacity with a hold: %+v", got)
 	}
 	released := hold(2, 60)
-	handler = reservationServer(path, clock, ap)
+	handler = reservationServer(t, path, clock, ap)
 	for range 2 {
 		if got := v1Decode[v1.Reservation](t, release(released)); got.State != "released" || got.ID != released {
 			t.Fatalf("release: %+v", got)
@@ -202,8 +218,8 @@ func TestV1ReservationLifecycle(t *testing.T) {
 		got[0].State != "held" || got[0].Source != "factory" {
 		t.Fatalf("active list: %+v", got)
 	}
-	if got := list("other"); len(got) != 0 {
-		t.Fatalf("other account: %+v", got)
+	if w := v1Request(handler, http.MethodGet, reservationPath+"?account=other", reservationHost); w.Code != http.StatusNotFound {
+		t.Fatalf("unknown account: %d %s", w.Code, w.Body)
 	}
 	reservationEventCount(t, path, 3)
 
@@ -249,7 +265,7 @@ func TestV1ReservationTTL(t *testing.T) {
 					ap.Windows[i] = weekly
 				}
 			}
-			handler := reservationServer(filepath.Join(t.TempDir(), "sched.db"), func() time.Time { return now }, ap)
+			handler := reservationServer(t, filepath.Join(t.TempDir(), "sched.db"), func() time.Time { return now }, ap)
 			body := reservationJSON(t, reservationInput(ap, now, 2, tt.requested))
 			result := reservationResponse(t, reservationPost(handler, reservationPath, reservationHost, body), http.StatusCreated)
 			if result.ExpiresAt == nil || !result.ExpiresAt.Equal(now.Add(tt.want)) {
@@ -272,11 +288,11 @@ func TestV1ReservationUnknownCapacity(t *testing.T) {
 			ap := reservationPlan(t, now)
 			change(&ap)
 			path := filepath.Join(t.TempDir(), "sched.db")
-			handler := reservationServer(path, func() time.Time { return now }, ap)
+			handler := reservationServer(t, path, func() time.Time { return now }, ap)
 			body := reservationJSON(t, reservationInput(ap, now, 1, 60))
 			w := reservationPost(handler, reservationPath, reservationHost, body)
 			out := reservationResponse(t, w, http.StatusConflict)
-			if out.Fits != nil || out.ID != nil || out.State != nil || !bytes.Contains(w.Body.Bytes(), []byte(`"fits":null`)) {
+			if out.Fits != nil || out.ID != nil || out.State != nil || out.ExpiresAt != nil || !bytes.Contains(w.Body.Bytes(), []byte(`"fits":null`)) {
 				t.Fatalf("unknown capacity: %s", w.Body)
 			}
 			reservationEventCount(t, path, 0)
@@ -288,7 +304,7 @@ func TestV1ReservationHostAsymmetry(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := reservationPlan(t, now)
 	path := filepath.Join(t.TempDir(), "sched.db")
-	handler := reservationServer(path, func() time.Time { return now }, ap)
+	handler := reservationServer(t, path, func() time.Time { return now }, ap)
 	const tailnet = "mac.example.ts.net:8742"
 	input := reservationInput(ap, now, 2, 60)
 	body := reservationJSON(t, input)
@@ -318,4 +334,31 @@ func TestV1ReservationHostAsymmetry(t *testing.T) {
 		t.Fatalf("tailnet fit = %d", w.Code)
 	}
 	reservationEventCount(t, path, 6)
+}
+
+func TestV1ReservationReadDuringHold(t *testing.T) {
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+	ap := reservationPlan(t, now)
+	h := reservationServer(t, filepath.Join(t.TempDir(), "sched.db"), func() time.Time { return now }, ap)
+	for _, path := range []string{reservationPath, "/v1/capacity"} {
+		if w := v1Request(h, http.MethodGet, path+"?account=unknown", reservationHost); w.Code != http.StatusNotFound {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+		}
+	}
+	body := reservationJSON(t, reservationInput(ap, now, 6, 60))
+	start := make(chan struct{})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		<-start
+		done <- reservationPost(h, reservationPath, reservationHost, body)
+	}()
+	close(start)
+	for range 50 {
+		for _, path := range []string{reservationPath, "/v1/capacity"} {
+			if w := v1Request(h, http.MethodGet, path+"?account="+ap.Account.ID, reservationHost); w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", path, w.Code, w.Body)
+			}
+		}
+	}
+	reservationResponse(t, <-done, http.StatusCreated)
 }

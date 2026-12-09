@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -80,5 +81,28 @@ func TestSortByPriorityPutsUrgentFirst(t *testing.T) {
 	sortByPriority(tie)
 	if tie[0].Account.ID != "soon" {
 		t.Fatalf("with equal severity the nearest deadline goes first, got %q", tie[0].Account.ID)
+	}
+}
+
+func TestWritePlanDeadDaysAgreement(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	for _, test := range []struct {
+		days int
+		want string
+	}{
+		{0, "0 días muertos"},
+		{1, "1 día muerto"},
+		{2, "2 días muertos"},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			report := plan.Report{Month: &plan.Month{Weeks: []plan.MonthWeek{
+				{From: now, To: now.AddDate(0, 0, 7), MonthTotals: plan.MonthTotals{DeadDays: test.days}},
+			}}}
+			var out strings.Builder
+			writePlan(&out, []accountPlan{{Report: &report}})
+			if !strings.Contains(out.String(), test.want+" (estimado)") {
+				t.Fatalf("plan output = %q, want %q", out.String(), test.want)
+			}
+		})
 	}
 }

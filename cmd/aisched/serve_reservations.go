@@ -51,15 +51,9 @@ func (s *planServer) holdReservation(ctx context.Context, ap accountPlan, observ
 	if err != nil {
 		return result, err
 	}
-	db, err := store.Open(s.dbPath)
-	if err != nil {
-		return result, err
-	}
-	defer db.Close()
-
 	ttl := time.Duration(min(request.TTLSeconds, int64(maxReservationTTL/time.Second))) * time.Second
 	input := v1.FitRequest{AccountID: request.AccountID, EstimatedPoints: &request.Points, Provenance: request.Provenance}
-	held, err := db.HoldReservation(ctx, store.Reservation{
+	held, err := s.db.HoldReservation(ctx, store.Reservation{
 		AccountID: request.AccountID, Points: request.Points, Payload: string(payload),
 	}, s.now, func(now time.Time, heldPoints float64) (time.Time, error) {
 		fit, err := fitV1(ap, observation, input, now, heldPoints)
@@ -70,7 +64,6 @@ func (s *planServer) holdReservation(ctx context.Context, ap accountPlan, observ
 				expiresAt = reset.UTC()
 			}
 		}
-		result.ExpiresAt = &expiresAt
 		if err != nil || fit.Fits == nil || !*fit.Fits {
 			return time.Time{}, err
 		}
@@ -85,13 +78,12 @@ func (s *planServer) holdReservation(ctx context.Context, ap accountPlan, observ
 
 func (s *planServer) handleReservations(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	db, err := store.Open(s.dbPath)
-	if err != nil {
-		writeV1Error(w, http.StatusInternalServerError)
+	account := r.URL.Query().Get("account")
+	if account != "" && !s.hasAccount(account) {
+		writeV1Error(w, http.StatusNotFound)
 		return
 	}
-	defer db.Close()
-	active, err := db.ActiveReservations(r.Context(), r.URL.Query().Get("account"), s.now())
+	active, err := s.db.ActiveReservations(r.Context(), account, s.now())
 	if err != nil {
 		writeV1Error(w, http.StatusInternalServerError)
 		return
@@ -110,13 +102,7 @@ func (s *planServer) handleReservations(w http.ResponseWriter, r *http.Request) 
 
 func (s *planServer) handleReleaseReservation(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	db, err := store.Open(s.dbPath)
-	if err != nil {
-		writeV1Error(w, http.StatusInternalServerError)
-		return
-	}
-	defer db.Close()
-	held, err := db.ReleaseReservation(r.Context(), r.PathValue("id"), s.now)
+	held, err := s.db.ReleaseReservation(r.Context(), r.PathValue("id"), s.now)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeV1Error(w, http.StatusNotFound)
 		return
@@ -136,6 +122,7 @@ func (s *planServer) handleReleaseReservation(w http.ResponseWriter, r *http.Req
 func reservationV1(held store.Reservation) (v1.Reservation, error) {
 	var request v1.ReservationRequest
 	err := json.Unmarshal([]byte(held.Payload), &request)
+	request.ObservedAt = request.ObservedAt.UTC()
 	return v1.Reservation{
 		ID: held.ID, AccountID: held.AccountID, Points: held.Points, ExpiresAt: held.ExpiresAt, State: held.State,
 		Project: request.Project, Task: request.Task, Provenance: request.Provenance,
@@ -143,12 +130,7 @@ func reservationV1(held store.Reservation) (v1.Reservation, error) {
 }
 
 func (s *planServer) heldCapacity(ctx context.Context, accountID string, now time.Time) (map[string]store.HeldCapacity, error) {
-	db, err := store.Open(s.dbPath)
-	if err != nil {
-		return nil, err
-	}
-	defer db.Close()
-	return db.HeldCapacity(ctx, accountID, now)
+	return s.db.HeldCapacity(ctx, accountID, now)
 }
 
 func (s *planServer) addHeldCapacity(r *http.Request, accountID string, capacities []v1.Capacity) error {

@@ -141,7 +141,7 @@ func TestV1FitHTTP(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := fitPlan(t, now)
 	calls := 0
-	s := &planServer{dbPath: filepath.Join(t.TempDir(), "sched.db"), now: func() time.Time { return now }, refresh: time.Minute,
+	s := &planServer{db: openTestStore(t, filepath.Join(t.TempDir(), "sched.db")), now: func() time.Time { return now }, refresh: time.Minute,
 		build: func(context.Context) ([]accountPlan, error) {
 			calls++
 			if calls > 1 {

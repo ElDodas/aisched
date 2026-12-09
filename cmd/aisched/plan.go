@@ -77,6 +77,7 @@ type accountPlan struct {
 	sampleConfidence model.Confidence
 	inventory        *model.Sample
 	quotaReadOK      bool
+	auth             *store.AuthEvent
 }
 
 func runPlan(ctx context.Context, out io.Writer, c config.Config, now func() time.Time, format, accountID string, o options) error {
@@ -104,6 +105,10 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 		return nil, e
 	}
 	defer db.Close()
+	return buildPlansWithStore(ctx, db, c, now, accounts, o)
+}
+
+func buildPlansWithStore(ctx context.Context, db *store.Store, c config.Config, now func() time.Time, accounts []model.Account, o options) ([]accountPlan, error) {
 	status, _, e := gather(ctx, db, c, now, nil, accounts)
 	if e != nil {
 		return nil, e
@@ -115,7 +120,7 @@ func buildPlans(ctx context.Context, c config.Config, now func() time.Time, acco
 	plans := []accountPlan{}
 	for _, pr := range status.Providers {
 		p, points := accountParams(pr.Account, learned.pointsPerWindow[pr.Account.ID])
-		ap := accountPlan{Account: pr.Account, WindowPoints: points, Warnings: pr.Warnings, Fallback: pr.Fallback, Events: pr.Events}
+		ap := accountPlan{Account: pr.Account, WindowPoints: points, Warnings: pr.Warnings, Fallback: pr.Fallback, Events: pr.Events, auth: pr.auth}
 		ap.inventory = pr.Inventory
 		if !o.restartsExplicit {
 			redemption := learned.redemptionFor(pr.Account)
@@ -350,9 +355,13 @@ func writePlan(out io.Writer, plans []accountPlan) {
 		} else {
 			weeks := make([]string, 0, len(r.Month.Weeks))
 			for i, week := range r.Month.Weeks {
-				weeks = append(weeks, fmt.Sprintf("semana %d %s–%s, %s pts planificados, %s perdidos, %s heredados a la siguiente, %d días muertos",
+				deadDays := "días muertos"
+				if week.DeadDays == 1 {
+					deadDays = "día muerto"
+				}
+				weeks = append(weeks, fmt.Sprintf("semana %d %s–%s, %s pts planificados, %s perdidos, %s heredados a la siguiente, %d %s",
 					i+1, week.From.Format("02/01"), week.To.AddDate(0, 0, -1).Format("02/01"),
-					num(week.Planned), num(week.Lost), num(week.Carryover), week.DeadDays))
+					num(week.Planned), num(week.Lost), num(week.Carryover), week.DeadDays, deadDays))
 			}
 			fmt.Fprintf(out, "  Mes: %s (estimado)\n", strings.Join(weeks, " · "))
 		}

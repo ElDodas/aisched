@@ -105,19 +105,23 @@ func writeV1Error(w http.ResponseWriter, status int) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": http.StatusText(status)})
 }
 
-func accountV1(ap accountPlan, observation planObservation) (v1.Account, error) {
+func accountV1(ap accountPlan, _ planObservation) (v1.Account, error) {
 	a := ap.Account
-	auth := v1.AuthUnknown
-	if ap.quotaReadOK && !observation.failed {
-		auth = v1.AuthOK
+	out := v1.Account{ID: a.ID, Provider: string(a.Provider), Plan: a.Plan, Owner: a.Owner, Policy: string(a.Policy), AuthStatus: v1.AuthUnknown}
+	if event := ap.auth; event != nil {
+		out.AuthStatus = v1.AuthStatus(event.Status)
+		out.Auth = &v1.AuthState{
+			Status: out.AuthStatus, Since: timeOrNil(event.ObservedAt), Reason: string(event.Reason),
+			Provenance: v1.Provenance{Source: event.Source, ObservedAt: event.ObservedAt.UTC(), Confidence: v1.ConfidenceConfirmed},
+		}
 	}
-	return v1.Account{ID: a.ID, Provider: string(a.Provider), Plan: a.Plan, Owner: a.Owner, Policy: string(a.Policy), AuthStatus: auth}, nil
+	return out, nil
 }
 
 func windowProvenance(ap accountPlan, w model.Window) v1.Provenance {
-	p := v1.Provenance{Source: w.Source, ObservedAt: w.CapturedAt, Confidence: v1.Confidence(ap.sampleConfidence)}
+	p := v1.Provenance{Source: w.Source, ObservedAt: w.CapturedAt.UTC(), Confidence: v1.Confidence(ap.sampleConfidence)}
 	if w.Source == "" && w.CapturedAt.IsZero() && ap.CapturedAt != nil {
-		p.Source, p.ObservedAt = ap.Source, *ap.CapturedAt
+		p.Source, p.ObservedAt = ap.Source, ap.CapturedAt.UTC()
 	}
 	return p
 }
@@ -131,6 +135,7 @@ func capacityV1(ap accountPlan, observation planObservation) (v1.Capacity, error
 			Started: w.Started, Provenance: windowProvenance(ap, w),
 		}
 		if reset, ok := w.ResetsAt(); ok {
+			reset = reset.UTC()
 			window.ResetAt = &reset
 		}
 		if err := window.Validate(); err != nil {
@@ -145,20 +150,24 @@ func capacityV1(ap accountPlan, observation planObservation) (v1.Capacity, error
 
 func windowPointsV1(points windowPoints, at time.Time) (v1.WindowPoints, error) {
 	out := v1.WindowPoints{Value: points.Value, Provenance: v1.Provenance{
-		Source: points.Source, ObservedAt: at, Confidence: v1.Confidence(points.Confidence),
+		Source: points.Source, ObservedAt: at.UTC(), Confidence: v1.Confidence(points.Confidence),
 	}}
 	switch points.Source {
 	case "observation":
 		if points.Observation == nil {
 			return out, errors.New("window points observation missing")
 		}
-	case "configuration", "inherited_seed":
+	case "configuration":
+	case "inherited_seed":
+		out.ObservedAt = time.Time{}
 	default:
 		return out, errors.New("invalid window points source")
 	}
 	if o := points.Observation; o != nil {
 		// La semilla con señal insuficiente también conserva la procedencia de su cota.
-		out.ObservedAt = o.CapturedAt
+		if points.Source != "inherited_seed" {
+			out.ObservedAt = o.CapturedAt.UTC()
+		}
 		out.Windows = o.Windows
 		if o.Interval != nil {
 			out.IntervalMin = &o.Interval.Min
@@ -170,15 +179,15 @@ func windowPointsV1(points windowPoints, at time.Time) (v1.WindowPoints, error) 
 
 func resetsV1(ap accountPlan, observation planObservation) (v1.ResetInventory, error) {
 	out := v1.ResetInventory{AccountID: ap.Account.ID, Provenance: v1.Provenance{
-		Source: "resolver", ObservedAt: observation.at, Confidence: v1.ConfidenceUnknown,
+		Source: "resolver", ObservedAt: observation.at.UTC(), Confidence: v1.ConfidenceUnknown,
 	}}
 	if inv := ap.inventory; inv != nil && inv.InventoryKnown {
-		out.Provenance = v1.Provenance{Source: inv.Source, ObservedAt: inv.CapturedAt, Confidence: v1.Confidence(inv.Confidence)}
+		out.Provenance = v1.Provenance{Source: inv.Source, ObservedAt: inv.CapturedAt.UTC(), Confidence: v1.Confidence(inv.Confidence)}
 		if inv.Confidence != model.Unknown {
 			out.Credits = make([]v1.ResetCredit, 0, len(inv.ResetCredits))
 			for _, r := range inv.ResetCredits {
 				credit := v1.ResetCredit{
-					ID: r.ID, Title: r.Title, Status: r.Status, ExpiresAt: r.ExpiresAt, GrantedAt: r.GrantedAt,
+					ID: r.ID, Title: r.Title, Status: r.Status, ExpiresAt: r.ExpiresAt.UTC(), GrantedAt: r.GrantedAt.UTC(),
 					ApplicableNow: r.ApplicableNow, UsableNow: r.UsableNow, Provenance: out.Provenance,
 				}
 				// Los créditos individuales de Codex no informan de esos contadores.
@@ -194,12 +203,12 @@ func resetsV1(ap accountPlan, observation planObservation) (v1.ResetInventory, e
 
 func riskV1(ap accountPlan, observation planObservation) (v1.AccountRisk, error) {
 	out := v1.AccountRisk{AccountID: ap.Account.ID, Provenance: v1.Provenance{
-		Source: "plan", ObservedAt: observation.at, Confidence: v1.ConfidenceUnknown,
+		Source: "plan", ObservedAt: observation.at.UTC(), Confidence: v1.ConfidenceUnknown,
 	}}
 	if ap.Report == nil || ap.Report.Month == nil {
 		return out, out.Provenance.Validate()
 	}
-	p := v1.Provenance{Source: "plan", ObservedAt: observation.at, Confidence: v1.Confidence(ap.Report.Month.Confidence)}
+	p := v1.Provenance{Source: "plan", ObservedAt: observation.at.UTC(), Confidence: v1.Confidence(ap.Report.Month.Confidence)}
 	for _, w := range ap.Windows {
 		if w.Scope != "all" || (w.Kind != model.Weekly && w.Kind != model.Session) {
 			continue
@@ -216,7 +225,7 @@ func riskV1(ap accountPlan, observation planObservation) (v1.AccountRisk, error)
 		}
 	}
 	if inv := ap.inventory; inv != nil && inv.InventoryKnown {
-		inventory := v1.Provenance{Source: inv.Source, ObservedAt: inv.CapturedAt, Confidence: v1.Confidence(inv.Confidence)}
+		inventory := v1.Provenance{Source: inv.Source, ObservedAt: inv.CapturedAt.UTC(), Confidence: v1.Confidence(inv.Confidence)}
 		if err := inventory.Validate(); err != nil {
 			return out, err
 		}
@@ -228,7 +237,7 @@ func riskV1(ap accountPlan, observation planObservation) (v1.AccountRisk, error)
 			for _, c := range ap.Report.Credits {
 				out.Credits = append(out.Credits, v1.Risk{
 					CreditID: c.ID, Status: c.Status, Value: c.Value, AtRiskPercent: 100 - c.Value,
-					LatestStart: timeOrNil(c.LatestStart), UsefulExpiry: c.UsefulExpiry, Provenance: p,
+					LatestStart: timeOrNil(c.LatestStart), UsefulExpiry: c.UsefulExpiry.UTC(), Provenance: p,
 				})
 			}
 		}
@@ -236,7 +245,7 @@ func riskV1(ap accountPlan, observation planObservation) (v1.AccountRisk, error)
 	out.Provenance = p
 	out.WeeklyLoss = make([]v1.WeeklyLoss, 0, len(ap.Report.Month.Weeks))
 	for _, week := range ap.Report.Month.Weeks {
-		out.WeeklyLoss = append(out.WeeklyLoss, v1.WeeklyLoss{From: week.From, To: week.To, LostPoints: week.Lost, Provenance: p})
+		out.WeeklyLoss = append(out.WeeklyLoss, v1.WeeklyLoss{From: week.From.UTC(), To: week.To.UTC(), LostPoints: week.Lost, Provenance: p})
 	}
 	return out, p.Validate()
 }
@@ -245,5 +254,6 @@ func timeOrNil(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
 	}
+	t = t.UTC()
 	return &t
 }

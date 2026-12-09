@@ -494,7 +494,10 @@ func advise(st State, r Report, p Params) Advice {
 		pending -= *r.Today.Done
 	}
 	if pending >= 0.5 {
-		why := fmt.Sprintf("Hoy caben %d ventanas.", len(r.Today.Slots))
+		why := "Hoy cabe 1 ventana."
+		if count := len(r.Today.Slots); count != 1 {
+			why = fmt.Sprintf("Hoy caben %d ventanas.", count)
+		}
 		if next != nil && !next.RedeemAt.IsZero() {
 			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
 		}

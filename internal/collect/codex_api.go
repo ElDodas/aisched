@@ -70,7 +70,7 @@ func (c CodexAPI) Collect(ctx context.Context) (model.Sample, error) {
 		if c.ConfigDir != "" {
 			remedy += "; to sign in to this account, run " + loginCommand("CODEX_HOME", c.ConfigDir, "codex login")
 		}
-		return model.Sample{}, unavailable("codex-api", "internal API disabled", remedy)
+		return model.Sample{}, unavailable("codex-api", internalAPIDisabled, remedy)
 	}
 	ctx, cancel := collectionContext(ctx, c.Timeout)
 	defer cancel()

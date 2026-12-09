@@ -7,6 +7,19 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `aisched plan` usa el singular cuando cabe una ventana o se proyecta un día muerto.
+
+- Las fechas de `/v1` se serializan en UTC con `Z`. Los puntos por ventana de
+  origen `inherited_seed` llevan `observed_at: null`.
+
+- `serve` comparte una apertura de SQLite y configura la espera por bloqueos y las
+  claves foráneas en cada conexión. Una reserva rechazada devuelve `expires_at: null`
+  y consultar las reservas de una cuenta desconocida devuelve HTTP 404.
+
+- `/v1/accounts` publica el estado de autenticación y la fecha desde la que rige.
+  SQLite v6 guarda las transiciones por cuenta con motivos codificados. Los errores
+  ambiguos conservan el último estado conocido.
+
 - `aisched archive` mueve las muestras redundantes de más de 30 días a
   `history-archive.db`. Conserva los cambios y los extremos de las ventanas,
   una muestra por hora y cuenta, y las protecciones de solo anexado.

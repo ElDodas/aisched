@@ -16,6 +16,8 @@ import (
 	"github.com/eldodas/aisched/internal/model"
 )
 
+const internalAPIDisabled = "internal API disabled"
+
 type SourceUnavailable struct {
 	Source  string
 	Reason  string

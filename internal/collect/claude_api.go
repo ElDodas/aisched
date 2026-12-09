@@ -66,7 +66,7 @@ func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
 		if c.ConfigDir != "" {
 			remedy += "; to sign in to this account, run " + claudeLogin(c.ConfigDir)
 		}
-		return model.Sample{}, unavailable("claude-api", "internal API disabled", remedy)
+		return model.Sample{}, unavailable("claude-api", internalAPIDisabled, remedy)
 	}
 	ctx, cancel := collectionContext(ctx, c.Timeout)
 	defer cancel()

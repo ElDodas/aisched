@@ -31,7 +31,7 @@ func TestV1ConsumptionLifecycle(t *testing.T) {
 	other.ID = "other"
 	path := filepath.Join(t.TempDir(), "sched.db")
 	handler := (&planServer{
-		dbPath: path, now: func() time.Time { return now }, refresh: time.Hour,
+		db: openTestStore(t, path), now: func() time.Time { return now }, refresh: time.Hour,
 		accounts:     []model.Account{ap.Account, other},
 		allowedHosts: []string{"mac.example.ts.net:8742"},
 		build: func(context.Context) ([]accountPlan, error) {
@@ -49,6 +49,7 @@ func TestV1ConsumptionLifecycle(t *testing.T) {
 			"/v1/capacity?account="+ap.Account.ID, reservationHost))[0]
 	}
 	provenance := reservationInput(ap, now, 1, 1).Provenance
+	provenance.ObservedAt = now.In(time.FixedZone("test", 3600))
 	fit := func() [3]float64 {
 		points := 1.0
 		request := v1.FitRequest{AccountID: ap.Account.ID, EstimatedPoints: &points, Provenance: provenance}
@@ -76,11 +77,19 @@ func TestV1ConsumptionLifecycle(t *testing.T) {
 	before := capacity()
 	margin := fit()
 	first := post(reservationHost, http.StatusCreated)
+	assertV1UTC(t, first, http.StatusCreated)
 	var got v1.Consumption
 	if err := json.Unmarshal(first.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID == 0 || !got.CreatedAt.Equal(now) || !reflect.DeepEqual(got.ConsumptionRequest, event) {
+	if got.ID == 0 || !got.CreatedAt.Equal(now) || !got.ObservedAt.Equal(event.ObservedAt) ||
+		got.EndedAt == nil || !got.EndedAt.Equal(*event.EndedAt) {
+		t.Fatalf("consumption dates = %+v", got)
+	}
+	want := event
+	want.ObservedAt = now
+	want.EndedAt = &now
+	if !reflect.DeepEqual(got.ConsumptionRequest, want) {
 		t.Fatalf("consumption = %+v", got)
 	}
 	event.Project = "changed"
@@ -139,7 +148,7 @@ func TestV1ConsumptionFilters(t *testing.T) {
 	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
 	ap := reservationPlan(t, now)
 	path := filepath.Join(t.TempDir(), "sched.db")
-	handler := (&planServer{dbPath: path, now: func() time.Time { return now }, accounts: []model.Account{ap.Account}}).handler()
+	handler := (&planServer{db: openTestStore(t, path), now: func() time.Time { return now }, accounts: []model.Account{ap.Account}}).handler()
 	input := v1.ConsumptionRequest{
 		ClientEventID: "seed", AccountID: ap.Account.ID, Points: new(float64),
 		Provenance: reservationInput(ap, now, 1, 1).Provenance,

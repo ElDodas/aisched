@@ -41,7 +41,7 @@ func TestConsumptionMigrationFromPopulatedV4(t *testing.T) {
 	}
 	defer db.Close()
 	var version int
-	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 5 {
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != Version {
 		t.Fatalf("schema version = %d (%v)", version, err)
 	}
 	for _, query := range []string{

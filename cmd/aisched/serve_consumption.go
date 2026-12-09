@@ -19,7 +19,7 @@ func (s *planServer) handlePostConsumption(w http.ResponseWriter, r *http.Reques
 		writeV1Error(w, http.StatusBadRequest)
 		return
 	}
-	if !s.hasConsumptionAccount(request.AccountID) {
+	if !s.hasAccount(request.AccountID) {
 		writeV1Error(w, http.StatusNotFound)
 		return
 	}
@@ -28,13 +28,7 @@ func (s *planServer) handlePostConsumption(w http.ResponseWriter, r *http.Reques
 		writeV1Error(w, http.StatusInternalServerError)
 		return
 	}
-	db, err := store.Open(s.dbPath)
-	if err != nil {
-		writeV1Error(w, http.StatusInternalServerError)
-		return
-	}
-	defer db.Close()
-	record, created, err := db.RecordConsumption(r.Context(), store.ConsumptionEvent{
+	record, created, err := s.db.RecordConsumption(r.Context(), store.ConsumptionEvent{
 		ClientEventID: request.ClientEventID, AccountID: request.AccountID, ReservationID: request.ReservationID,
 		Points: *request.Points, Project: request.Project, Task: request.Task, Model: request.Model, Role: request.Role,
 		StartedAt: request.StartedAt, EndedAt: request.EndedAt, Payload: string(payload),
@@ -82,17 +76,11 @@ func (s *planServer) handleGetConsumption(w http.ResponseWriter, r *http.Request
 		limit = min(n, 1000)
 	}
 	account := query.Get("account")
-	if account != "" && !s.hasConsumptionAccount(account) {
+	if account != "" && !s.hasAccount(account) {
 		writeV1Error(w, http.StatusNotFound)
 		return
 	}
-	db, err := store.Open(s.dbPath)
-	if err != nil {
-		writeV1Error(w, http.StatusInternalServerError)
-		return
-	}
-	defer db.Close()
-	records, err := db.Consumption(r.Context(), account, from, to, limit)
+	records, err := s.db.Consumption(r.Context(), account, from, to, limit)
 	if err != nil {
 		writeV1Error(w, http.StatusInternalServerError)
 		return
@@ -120,7 +108,7 @@ func consumptionBound(value string) (*time.Time, error) {
 	return &at, nil
 }
 
-func (s *planServer) hasConsumptionAccount(id string) bool {
+func (s *planServer) hasAccount(id string) bool {
 	for _, account := range s.accounts {
 		if account.ID == id {
 			return true
@@ -132,5 +120,11 @@ func (s *planServer) hasConsumptionAccount(id string) bool {
 func consumptionV1(record store.ConsumptionRecord) (v1.Consumption, error) {
 	item := v1.Consumption{ID: record.ID, CreatedAt: record.CreatedAt}
 	err := json.Unmarshal([]byte(record.Payload), &item.ConsumptionRequest)
+	item.ObservedAt = item.ObservedAt.UTC()
+	for _, at := range []*time.Time{item.StartedAt, item.EndedAt} {
+		if at != nil {
+			*at = at.UTC()
+		}
+	}
 	return item, err
 }
