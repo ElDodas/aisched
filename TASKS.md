@@ -757,7 +757,7 @@ Flujo y corte del changelog preparados. El entorno de trabajo no pudo resolver
 actualización de dependencias, la etiqueta del commit de lanzamiento y la
 verificación de CI tras publicar los cambios.
 
-### C-8 · Archivado del histórico · prioridad baja · lista · Codex
+### C-8 · Archivado del histórico · prioridad baja · hecha · Codex
 
 Implementa **ADR-006**, decidido el 2026-12-07. La base crece ~1 GB al año y la regla
 append-only impide borrar, así que lo antiguo se **archiva**, no se borra.
@@ -787,7 +787,8 @@ salida ni en los logs.
 
 **Cómo se mueve una fila sin relajar el trigger** (hueco cerrado el 2026-12-09, antes de
 delegar). El trigger `samples_no_delete` bloquea `DELETE`, así que el archivado **no borra**:
-**reconstruye**. En una sola transacción, con `PRAGMA foreign_keys=OFF` dentro de ella:
+**reconstruye** en una sola transacción. SQLite aplica `PRAGMA foreign_keys=OFF` en la
+conexión de archivado antes de `BEGIN IMMEDIATE`. El ajuste rige durante todo el movimiento:
 
 1. `ATTACH` de `history-archive.db` y `INSERT` allí de las muestras a archivar, con sus
    `windows` y `reset_credits`.
@@ -802,8 +803,13 @@ En ningún momento existe una tabla con filas borrables y sin trigger, que es lo
 prohíbe. Lo que prohíbe es dejar la puerta abierta, no reconstruir la tabla de forma auditada.
 
 **Criterio de aceptación añadido**: durante el archivado, un `DELETE` directo contra la base
-nunca llega a tener efecto; y tras archivar, `PRAGMA foreign_key_check` sale vacío y los ocho
-triggers siguen presentes en `sqlite_master`.
+nunca llega a tener efecto. Tras archivar, `PRAGMA foreign_key_check` sale vacío en las
+dos bases. En `sqlite_master` siguen presentes los ocho triggers anteriores y los dos de
+consumo que incorpora la v5.
+
+**Verificación de la implementación.** Las pruebas de Codex usan bases temporales y capturas
+anonimizadas. La comprobación sobre datos reales la hizo Claude el 2026-12-09 con el histórico
+desplazado en el tiempo: ver la revisión al final de `S-5`.
 
 **Nota sobre la prioridad.** Se especificó como baja el 2026-12-07 con la base en 15,5 MB. El
 2026-12-09 va por 19 MB: ~3,5 MB en dos días, es decir del orden de 1,3 GB al año. Sigue sin ser
@@ -1057,7 +1063,7 @@ sigue funcionando solo, sin la factoría.
 | `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | hecha |
 | `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | hecha |
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
-| `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | lista |
+| `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
 
@@ -1470,7 +1476,7 @@ Fuera de alcance: cambiar el régimen de las reservas, tocar los triggers y cual
 
 ---
 
-### S-5 · `POST /v1/consumption` · lista · Codex
+### S-5 · `POST /v1/consumption` · hecha · Codex
 
 Append-only del consumo que **declara** la factoría, etiquetado por cuenta, proyecto, tarea,
 modelo y rol. Es el primero del contrato que **recibe** datos en lugar de publicarlos, y de ahí
@@ -1576,6 +1582,71 @@ desconocida devuelve `404`, igual que `/v1/capacity`.
 
 Fuera de alcance: predecir consumo por tarea (Fase 5b), corregir observaciones con lo declarado,
 `auth_status` (es `S-6`) y cualquier cambio en la calibración.
+
+#### Revisión del 2026-12-09 · Claude
+
+Los diez criterios pasan. `make check` en verde, `gofmt` limpio.
+
+**Integración en vivo contra las tres cuentas reales**, sobre una copia de la base (el sandbox de
+Codex no abre sockets, así que las pruebas HTTP las hizo contra los handlers y estas contra TCP):
+
+- Misma `client_event_id` dos veces: `201` y luego `200` devolviendo **el registro del primero**.
+  La misma clave en **otra** cuenta: `201`. Cuenta desconocida: `404`.
+- Reserva de 3 puntos, luego consumo citándola: `held_points` baja de 3 a 0, la reserva
+  desaparece de las activas y el margen de `/v1/fit` sube de 9,153 a 12,153. En la base,
+  exactamente un `held` y un `consumed`.
+- Repetir el consumo sobre esa reserva ya cerrada, con otra clave: `409` y **ninguna fila
+  escrita** —la tabla queda con las tres filas legítimas, sin la cuarta.
+- `limit=0` y `from` posterior a `to`: `400`. Orden descendente verificado.
+- Asimetría de `Host` con la autoridad de la tailnet: `200` en `GET` y `403` en `POST`.
+- **Criterio 6, el que importa**: `window_points` de las tres cuentas es idéntico antes y
+  después —valor, número de ventanas y `source`—. `personal-claude` sigue en 19,0476 sobre 3
+  ventanas y `personal-codex` en 15,2941 sobre 7. **Lo declarado no entra en la calibración.**
+
+**Hueco de hasta cinco minutos, para que la factoría lo sepa.** Al consumir una reserva, la
+retención desaparece y el margen **sube** por esos puntos, porque el descuento de la reserva se
+levanta y el gasto real solo aparece cuando el proveedor refresca, como mucho cinco minutos
+después. En esa ventana el margen está sobreestimado. No es un defecto de `S-5`: es la
+consecuencia de que lo declarado no corrija lo observado, que es la decisión correcta. Lo que
+implica para la factoría es concreto: **registrar el consumo al terminar la tarea, no al
+empezarla**, y no encadenar una segunda tarea basándose en el margen del minuto siguiente.
+
+### Revisión de `C-8` del 2026-12-09 · Claude
+
+Codex dejó pendiente la comprobación sobre el histórico de la instalación, y con razón: tu base
+**solo tiene desde el 2 de diciembre**, así que no hay nada con más de 30 días y `archive` sobre
+ella devuelve `0 muestras archivadas`. Esa comprobación era vacía.
+
+Para hacerla de verdad construí una base con **tus payloads reales desplazados en el tiempo**,
+de modo que el corte de 30 días cayese por el medio: 5.350 muestras, 2.527 anteriores al corte y
+2.826 posteriores. Resultado:
+
+- `908 muestras archivadas entre 2026-11-06 y 2026-11-09`, y la segunda ejecución mueve **0**.
+- **Ninguna muestra perdida y ninguna duplicada**: de las 5.350 originales, 4.442 quedan en la
+  principal y 908 en el archivo, suma exacta y conjuntos disjuntos. Cero `windows` huérfanas.
+- **Ninguna muestra de cambio archivada por error**: calculé por mi cuenta las muestras en que
+  cambia algún porcentaje, el arranque de una ventana o el inventario —59 en `cliente-1`, 323 en
+  `personal-claude`, 268 en `personal-codex`— y **ni una** está en el archivo.
+- Nada posterior al corte se movió, con 1,1 h de margen.
+- Las dos bases pasan `foreign_key_check` y conservan sus diez triggers; `UPDATE` y `DELETE`
+  directos siguen abortando con `append-only`.
+
+**Lo que no pude verificar como dice el criterio, y por qué.** "`plan` y `status` dan el mismo
+resultado antes y después" no se puede comprobar con un `diff`: los dos comandos **toman una
+muestra nueva en cada ejecución**, que es su diseño. El control lo confirma —dos `status`
+seguidos **sin archivar nada** ya difieren—. Así que verifiqué lo que ese criterio quería
+proteger: que los datos de los últimos 30 días y todas las muestras de cambio siguen intactos,
+que es lo que `plan` lee.
+
+**Acoplamiento invisible que hay que escribir: `archive` exige que la base no esté en WAL.**
+Rechaza con un error explícito si el diario no es de rollback en disco con sincronización
+completa, y no mueve nada —lo comprobé poniendo una copia en WAL: `rc=1` y las 4.459 muestras
+intactas—. **Negarse es lo correcto**: un `COMMIT` atómico entre dos ficheros necesita el
+superjournal, que SQLite no ofrece en WAL, y la alternativa sería un movimiento a medias capaz
+de perder muestras. Hoy tu base está en modo `delete` con `synchronous=FULL`, así que funciona.
+El riesgo es que alguien active WAL por rendimiento —es la optimización obvia, y la factoría usa
+WAL en su propia base— y el archivado deje de funcionar sin que nadie lo note hasta que la base
+pese 2 GB. Queda anotado en ADR-006 y en `FEATURES.md`.
 
 ---
 

@@ -7,6 +7,14 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `aisched archive` mueve las muestras redundantes de más de 30 días a
+  `history-archive.db`. Conserva los cambios y los extremos de las ventanas,
+  una muestra por hora y cuenta, y las protecciones de solo anexado.
+
+- `/v1/consumption` registra y consulta el consumo declarado por la factoría. La
+  migración SQLite a v5 añade un historial de solo anexado e idempotente por cuenta
+  y evento. El cierre de una reserva vinculada se confirma junto al consumo.
+
 - `aisched serve` permite crear, listar y liberar reservas de capacidad por cuenta.
   Las reservas vigentes aparecen en `/v1/capacity` y se descuentan de todo el
   intervalo de `/v1/fit`. SQLite registra la creación y la liberación en un

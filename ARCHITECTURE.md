@@ -153,11 +153,22 @@ auditada, y no una excepción general a los triggers.
 **Coste aceptado**: una consulta que necesite resolución fina de hace más de 30 días tiene que
 abrir el archivo. Es un caso raro y vale la pena.
 
-**Pendiente**: tarea propia en `TASKS.md`, no incluida en las correcciones `C-1` a `C-7`. No
-es urgente: a 1 GB al año hay margen, y el archivado tiene que escribirse con cuidado porque
-toca el histórico.
+**Implementación** (`C-8`): `aisched archive` copia los registros seleccionados al
+archivo adjunto y reconstruye las tres tablas de histórico de la base principal,
+con sus índices y triggers, en una transacción. SQLite requiere desactivar las claves
+foráneas de la conexión de archivado antes de iniciar la transacción. Antes del
+`COMMIT`, `foreign_key_check` comprueba las dos bases. El diario de rollback permite
+confirmarlas de forma atómica.
 
----
+**Consecuencia que hay que tener presente: el archivado exige que la base no esté en WAL.**
+Confirmar de forma atómica dos ficheros adjuntos necesita el *superjournal* de SQLite, que no
+existe en modo WAL. Por eso `aisched archive` **comprueba el diario antes de mover nada** y se
+niega con un error explícito si la base no tiene diario de rollback en disco con
+`synchronous=FULL`. Negarse es lo correcto: la alternativa sería un movimiento a medias capaz de
+dejar muestras en ninguna de las dos bases. Hoy la base está en modo `delete` con
+`synchronous=FULL` y funciona; si alguien activa WAL por rendimiento, el archivado deja de
+funcionar hasta que se revierta. Verificado en vivo el 2026-12-09: con una copia en WAL, el
+comando sale con error y no mueve ninguna fila.
 
 ---
 

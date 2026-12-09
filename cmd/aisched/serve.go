@@ -20,6 +20,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eldodas/aisched/internal/config"
+	"github.com/eldodas/aisched/internal/model"
 )
 
 //go:embed web/index.html
@@ -138,6 +139,7 @@ func requireLoopbackWriteHost(next http.HandlerFunc) http.HandlerFunc {
 type planServer struct {
 	allowedHosts []string
 	dbPath       string
+	accounts     []model.Account
 	mu           sync.Mutex
 	build        func(ctx context.Context) ([]accountPlan, error)
 	now          func() time.Time
@@ -152,7 +154,7 @@ type planServer struct {
 }
 
 func newServer(c config.Config, now func() time.Time, refresh time.Duration, o options) http.Handler {
-	s := &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, dbPath: c.DB, build: func(ctx context.Context) ([]accountPlan, error) {
+	s := &planServer{now: now, refresh: refresh, allowedHosts: c.ServeAllowedHosts, dbPath: c.DB, accounts: c.EffectiveAccounts(), build: func(ctx context.Context) ([]accountPlan, error) {
 		return buildPlans(ctx, c, now, "", o)
 	}}
 	return s.handler()

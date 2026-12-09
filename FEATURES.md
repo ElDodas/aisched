@@ -48,7 +48,8 @@ no "% de cuota consumida". Gastar por gastar no cuenta.
 | `aisched serve` | Sirve la web y la API en este equipo | `aisched serve` y abrir `http://127.0.0.1:8742` | hecho |
 | `aisched --format json` | Cualquier comando en JSON, para encadenarlo con otra herramienta | `aisched status --format json` | hecho |
 | `aisched --log-file` | Manda salida y errores a un fichero con **rotación a 1 MiB** y una copia de respaldo: nunca pasa de 2 MiB en total | `ls -l ~/.local/share/aisched/serve.log*` | hecho |
-| `aisched archive` | Archiva el histórico antiguo según ADR-006: nada se borra, lo viejo se mueve a `history-archive.db` | — | en curso (`C-8`) |
+| `aisched archive` | Archiva el histórico antiguo según ADR-006: nada se borra, lo viejo se mueve a `history-archive.db`. **Explícito**: nunca corre solo. Idempotente | `aisched archive` dos veces: la segunda mueve 0 muestras | hecho |
+| `archive` y WAL | Si la base estuviera en modo WAL, **se niega** en vez de mover a medias: confirmar dos ficheros de forma atómica necesita diario de rollback. Hoy la base no está en WAL | El error lo dice explícitamente y no mueve ninguna fila | hecho |
 
 ---
 
@@ -71,7 +72,9 @@ provisional.
 | `DELETE /v1/reservations/{id}` | Suelta una reserva. **Idempotente**: soltar dos veces no es un error ni escribe dos veces | Borrar dos veces: `200` las dos, un solo evento en la base | hecho |
 | Caducidad de una reserva | Una reserva huérfana **caduca sola** y la capacidad vuelve, sin que ningún proceso tenga que barrer nada. Matar la factoría no retiene cuota | Reservar con `ttl_seconds` corto y ver `held_points` volver a 0 | hecho |
 | Tope de caducidad | `ttl_seconds` se acota a **6 h** y al reinicio semanal: más allá, el descuento no significa nada porque la cuota ya no existe | Pedir 30 días y mirar el `expires_at` devuelto | hecho |
-| `POST /v1/consumption` | La factoría declara qué gastó cada tarea | — | en curso (`S-5`) |
+| `POST /v1/consumption` | La factoría declara qué gastó cada tarea, etiquetado por proyecto, tarea, modelo y rol. **Idempotente** por `client_event_id`: un reintento no cuenta el gasto dos veces | Mandar dos veces la misma clave: `201` y luego `200`, una sola fila | hecho |
+| Consumo que cita una reserva | Cierra la reserva **en la misma transacción**. Así no queda capacidad retenida sobre cuota ya gastada, descontada dos veces | `held_points` baja y la reserva desaparece de las activas | hecho |
+| `GET /v1/consumption` | Consulta por cuenta y rango de fechas, con tope de 1000 filas para que una consulta no cargue la base entera | `curl -s 'localhost:8742/v1/consumption?limit=10'` | hecho |
 | `auth_status` persistido | Saber que una cuenta perdió la sesión **antes** de que falle | — | no está (`S-6`) |
 
 ### Lo que la API no hace, a propósito
@@ -175,9 +178,9 @@ Lo honesto es que esto esté escrito, no escondido.
 |---|---|---|
 | **Disponibilidad por franjas** | El planificador puede proponerte trabajar de 23:54 a 03:30, fuera de tu banda de 09:00 a 00:00, porque no sabe cuándo estás disponible de verdad | Fase 3, lo único que le queda |
 | **Cuenta del cliente sin calibrar** | `cliente-1` planifica sobre la semilla de 13, no sobre su consumo real, por no tener histórico propio | Se corrige solo al acumular muestras |
-| **Predicción por tarea** | No sabe cuánto va a costar una tarea concreta. Necesita consumo etiquetado, que llega con `S-5` | Fase 5b |
+| **Predicción por tarea** | No sabe cuánto va a costar una tarea concreta. Ya recibe consumo etiquetado, pero todavía no lo usa para predecir | Fase 5b |
+| **Hueco de 5 minutos al consumir** | Al cerrar una reserva, el margen sube por esos puntos hasta que el proveedor refresca. La factoría debe registrar el consumo **al terminar** la tarea, no al empezarla | Consecuencia de que lo declarado no corrija lo observado |
 | **Conexión a SQLite por petición** | Cada petición abre su propia conexión y repite la migración. No se nota hoy, pero la garantía de concurrencia descansa en dos ajustes implícitos que un refactor puede tirar sin que ninguna prueba se queje | `C-15` |
-| **Archivado del histórico** | La base crece del orden de 1,3 GB al año y nada se borra | `C-8`, ADR-006 |
 | **Lectura del Llavero de Claude** | Pendiente de autorización explícita | `D-1` |
 | **Pruebas del contrato de los dos lados** | Hoy cada repositorio prueba el suyo | `S-7` |
 

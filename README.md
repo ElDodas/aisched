@@ -111,12 +111,19 @@ engine yet. The real state of each phase is in [`ROADMAP.md`](ROADMAP.md).
 make install              # build and install ~/.local/bin/aisched
 aisched status            # quota per account, with source and age
 aisched plan              # what to do now: today's target, capacity at risk, resets
+aisched archive           # move redundant history older than 30 days
 aisched serve             # web at http://127.0.0.1:8742 (this machine only)
 aisched notify --dry-run  # the notification it would send now, without sending it
 make install-agents       # notifications every 15 min and web at login (launchd)
 make uninstall-agents     # turn them off
 make install-app          # menu bar app in ~/Applications, at login
 ```
+
+Run `aisched archive` explicitly to move redundant samples older than 30 days
+to `history-archive.db` beside the main database. It keeps at least one sample
+per hour and account, all changes in usage, window state and reset inventory,
+and each window's endpoints. The command reports the count and capture-time
+range moved. Use `--format json` for structured output.
 
 The LaunchAgents use `--log-file` for `serve.log` and `notify.log` in `~/.local/share/aisched/`, with rotation at 1 MiB and one `.1` backup each. Launchd captures uncaught output in `*.launchd.log` in the same directory.
 
@@ -185,6 +192,20 @@ unknown decision.
 optional. `DELETE /v1/reservations/{id}` releases a hold and returns its terminal
 state, including on retries. An unknown ID returns `404`. Creation and release
 require an explicit loopback `Host`, while the list also honors `serve_allowed_hosts`.
+
+### Declared consumption
+
+`POST /v1/consumption` takes `account_id`, `client_event_id`, `points` in weekly
+percentage points (including zero), and the provenance fields `source`,
+`observed_at`, and `confidence`. Optional fields are `reservation_id`, `project`,
+`task`, `model`, `role`, `started_at`, and `ended_at`. Only a loopback `Host`
+may write. The first submission returns `201`; a retry for the same account and
+event returns the original record with `200`. A linked reservation closes with
+the write. An inactive reservation yields `409`.
+
+`GET /v1/consumption` lists records newest first by creation time. The `account`
+filter is optional, `from` and `to` are inclusive RFC3339 bounds, and `limit`
+defaults to 100 and is capped at 1000. An unknown account returns `404`.
 
 ## Planning model
 
@@ -257,6 +278,7 @@ The documents below are in Spanish.
 | File | Contents |
 |---|---|
 | [`RESEARCH.md`](RESEARCH.md) | Research, real quota mechanics, analysis of existing tools, alternatives and MVP |
+| [`FEATURES.md`](FEATURES.md) | What every feature is supposed to do, and how to verify it (Spanish) |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Architecture, data model and decisions (ADRs) |
 | [`ROADMAP.md`](ROADMAP.md) | Phases, goals, deliverables and progress |
 | [`TASKS.md`](TASKS.md) | Tasks, priorities and dependencies |

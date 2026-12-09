@@ -141,6 +141,7 @@ No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 | Archivo | Contenido |
 |---|---|
 | [`RESEARCH.md`](RESEARCH.md) | Investigación, mecanismos reales de cuota, análisis de soluciones existentes, alternativas y MVP |
+| [`FEATURES.md`](FEATURES.md) | Qué se supone que hace cada cosa, y cómo comprobarlo |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Arquitectura, modelo de datos y decisiones (ADR) |
 | [`ROADMAP.md`](ROADMAP.md) | Fases, objetivos, entregables y progreso |
 | [`TASKS.md`](TASKS.md) | Tareas, prioridades y dependencias |
@@ -205,12 +206,19 @@ reinicio arranca una semana nueva está sin verificar, y la política de cuentas
 make install              # compila e instala ~/.local/bin/aisched
 aisched status            # cuotas por cuenta, con fuente y antigüedad
 aisched plan              # qué hacer ahora: objetivo del día, capacidad en riesgo, reinicios
+aisched archive           # mueve el histórico redundante de más de 30 días
 aisched serve             # web en http://127.0.0.1:8742 (solo este equipo)
 aisched notify --dry-run  # qué aviso mandaría ahora, sin mandarlo
 make install-agents       # avisos cada 15 min y web al iniciar sesión (launchd)
 make uninstall-agents     # desactivarlos
 make install-app          # app de barra de menús en ~/Applications, al iniciar sesión
 ```
+
+Ejecuta `aisched archive` para mover las muestras redundantes de más de 30 días
+a `history-archive.db`, junto a la base principal. Conserva al menos una muestra
+por hora y cuenta, todos los cambios de uso, estado de ventana e inventario de
+reinicios, y los extremos de cada ventana. El comando informa del número de
+muestras y el rango temporal movido. Usa `--format json` para la salida estructurada.
 
 Los LaunchAgents usan `--log-file` para `serve.log` y `notify.log` en `~/.local/share/aisched/`, con rotación a 1 MiB y una copia `.1` por log. Launchd recoge la salida que escape del proceso en `*.launchd.log` en ese directorio.
 
@@ -277,6 +285,21 @@ es opcional. `DELETE /v1/reservations/{id}` libera una reserva y devuelve su est
 terminal también en los reintentos. Un ID desconocido devuelve `404`. La creación y
 la liberación requieren un `Host` explícito de loopback y el listado también admite
 `serve_allowed_hosts`.
+
+### Consumo declarado
+
+`POST /v1/consumption` recibe `account_id`, `client_event_id`, `points` en puntos
+porcentuales semanales (incluido cero) y los campos de procedencia `source`,
+`observed_at` y `confidence`. Los campos opcionales son `reservation_id`, `project`,
+`task`, `model`, `role`, `started_at` y `ended_at`. La escritura requiere un
+`Host` de loopback. El primer envío devuelve `201`. Un reintento para la misma
+cuenta y evento devuelve el registro original con `200`. La escritura cierra la
+reserva vinculada. Si la reserva está inactiva, devuelve `409`.
+
+`GET /v1/consumption` lista los registros del más reciente al más antiguo por
+fecha de creación. El filtro `account` es opcional, `from` y `to` son límites
+inclusivos en RFC3339 y `limit` vale 100 por omisión y admite hasta 1000.
+Una cuenta desconocida devuelve `404`.
 
 ## Compilación
 

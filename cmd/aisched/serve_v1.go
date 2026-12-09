@@ -19,6 +19,8 @@ func (s *planServer) registerV1(mux *http.ServeMux) {
 	mux.Handle("GET /v1/risk", planRead(s, false, riskV1, nil))
 	mux.HandleFunc("POST /v1/fit", s.handleFit)
 	mux.HandleFunc("GET /v1/reservations", s.handleReservations)
+	mux.HandleFunc("GET /v1/consumption", s.handleGetConsumption)
+	mux.HandleFunc("POST /v1/consumption", requireLoopbackWriteHost(s.handlePostConsumption))
 	mux.HandleFunc("POST /v1/reservations", requireLoopbackWriteHost(s.handleHoldReservation))
 	mux.HandleFunc("DELETE /v1/reservations/{id}", requireLoopbackWriteHost(s.handleReleaseReservation))
 }

@@ -1,4 +1,4 @@
-// Package store conserva muestras, observaciones de reinicios y reservas sin sobrescribirlas.
+// Package store conserva muestras, observaciones de reinicios, reservas y consumo declarado sin sobrescribirlos.
 package store
 
 import (
@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const Version = 4
+const Version = 5
 
 const appendOnlyTriggers = `
 CREATE TRIGGER samples_no_update BEFORE UPDATE ON samples BEGIN SELECT RAISE(ABORT,'append-only'); END;
@@ -24,14 +24,7 @@ CREATE TRIGGER windows_no_delete BEFORE DELETE ON windows BEGIN SELECT RAISE(ABO
 CREATE TRIGGER resets_no_update BEFORE UPDATE ON reset_credits BEGIN SELECT RAISE(ABORT,'append-only'); END;
 CREATE TRIGGER resets_no_delete BEFORE DELETE ON reset_credits BEGIN SELECT RAISE(ABORT,'append-only'); END;`
 
-var migrations = []string{
-	`CREATE TABLE samples (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, source TEXT NOT NULL, captured_at INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(provider,source,captured_at));
- CREATE TABLE windows (sample_id INTEGER NOT NULL REFERENCES samples(id), kind TEXT NOT NULL, scope TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,kind,scope));
- CREATE TABLE reset_credits (sample_id INTEGER NOT NULL REFERENCES samples(id), provider TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,id));`,
-	`CREATE INDEX samples_latest ON samples(provider,captured_at DESC);
-CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);` + appendOnlyTriggers,
-	// Conserva las claves y los payloads originales; el ID de cuenta se lee de la columna.
-	`CREATE TABLE samples_v3 (
+const historyReplacementTables = `CREATE TABLE samples_v3 (
 		id INTEGER PRIMARY KEY, account_id TEXT NOT NULL CHECK(account_id <> ''),
 		provider TEXT NOT NULL, source TEXT NOT NULL, captured_at INTEGER NOT NULL, payload TEXT NOT NULL,
 		UNIQUE(account_id,source,captured_at), UNIQUE(id,account_id)
@@ -46,7 +39,20 @@ CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);` + appendOnly
 		status TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,id),
 		FOREIGN KEY(sample_id,account_id) REFERENCES samples_v3(id,account_id)
 	);
-	INSERT INTO samples_v3(id,account_id,provider,source,captured_at,payload)
+	`
+
+const historyIndexes = `CREATE INDEX samples_latest ON samples(account_id,captured_at DESC);
+	CREATE INDEX resets_by_id ON reset_credits(account_id,id,sample_id);`
+
+var migrations = []string{
+	`CREATE TABLE samples (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, source TEXT NOT NULL, captured_at INTEGER NOT NULL, payload TEXT NOT NULL, UNIQUE(provider,source,captured_at));
+ CREATE TABLE windows (sample_id INTEGER NOT NULL REFERENCES samples(id), kind TEXT NOT NULL, scope TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,kind,scope));
+ CREATE TABLE reset_credits (sample_id INTEGER NOT NULL REFERENCES samples(id), provider TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(sample_id,id));`,
+	`CREATE INDEX samples_latest ON samples(provider,captured_at DESC);
+CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);` + appendOnlyTriggers,
+	// Conserva las claves y los payloads originales; el ID de cuenta se lee de la columna.
+	historyReplacementTables + `
+INSERT INTO samples_v3(id,account_id,provider,source,captured_at,payload)
 		SELECT id, CASE provider WHEN 'claude' THEN '` + model.PersonalClaude + `'
 			WHEN 'codex' THEN '` + model.PersonalCodex + `' END, provider,source,captured_at,payload FROM samples;
 	INSERT INTO windows_v3(sample_id,account_id,kind,scope,payload)
@@ -59,8 +65,7 @@ CREATE INDEX resets_by_id ON reset_credits(provider,id,sample_id);` + appendOnly
 	ALTER TABLE samples_v3 RENAME TO samples;
 	ALTER TABLE windows_v3 RENAME TO windows;
 	ALTER TABLE reset_credits_v3 RENAME TO reset_credits;
-	CREATE INDEX samples_latest ON samples(account_id,captured_at DESC);
-	CREATE INDEX resets_by_id ON reset_credits(account_id,id,sample_id);` + appendOnlyTriggers,
+	` + historyIndexes + appendOnlyTriggers,
 	`CREATE TABLE reservation_events (
   id INTEGER PRIMARY KEY,
   reservation_id TEXT NOT NULL,
@@ -75,6 +80,25 @@ CREATE INDEX reservation_events_by_id ON reservation_events(reservation_id, id);
 CREATE INDEX reservation_events_by_account ON reservation_events(account_id, id);
 CREATE TRIGGER reservations_no_update BEFORE UPDATE ON reservation_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
 CREATE TRIGGER reservations_no_delete BEFORE DELETE ON reservation_events BEGIN SELECT RAISE(ABORT,'append-only'); END;`,
+	`CREATE TABLE consumption_events (
+		id INTEGER PRIMARY KEY,
+		client_event_id TEXT NOT NULL,
+		account_id TEXT NOT NULL CHECK(account_id <> ''),
+		reservation_id TEXT,
+		points REAL NOT NULL CHECK(points >= 0),
+		project TEXT NOT NULL DEFAULT '',
+		task TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL DEFAULT '',
+		role TEXT NOT NULL DEFAULT '',
+		started_at INTEGER,
+		ended_at INTEGER,
+		created_at INTEGER NOT NULL,
+		payload TEXT NOT NULL,
+		UNIQUE(account_id, client_event_id)
+	);
+	CREATE INDEX consumption_by_account ON consumption_events(account_id, created_at);
+	CREATE TRIGGER consumption_no_update BEFORE UPDATE ON consumption_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+	CREATE TRIGGER consumption_no_delete BEFORE DELETE ON consumption_events BEGIN SELECT RAISE(ABORT,'append-only'); END;`,
 }
 
 type Store struct {
