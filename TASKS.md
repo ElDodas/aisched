@@ -320,7 +320,7 @@ test de un reinicio legítimo (cambia `resets_at`): el descenso **sí** se acept
 escenarios 3 y 4 de F1-8; test de ventana nula en el snapshot con ventana conocida en la API.
 Todos los tests existentes siguen pasando.
 
-### F1-13 · Ventana semanal de la API de Claude ignorada · depende de F1-12 · en revisión · Codex
+### F1-13 · Ventana semanal de la API de Claude ignorada · depende de F1-12 · hecha · Codex
 
 **Fallo real, observado el 2026-12-02 al invertir la prioridad en F1-12.** La API de Claude
 **nunca** ha producido la ventana semanal: en la base de datos real todas las semanales de
