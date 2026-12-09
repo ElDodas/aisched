@@ -124,6 +124,10 @@ func (w *Window) UnmarshalJSON(data []byte) error {
 
 // WindowPoints usa Provenance.Source para el origen del ratio: configuration,
 // observation o inherited_seed.
+//
+// ObservedAt es la fecha de la última calibración del ratio, no la de la cuota: puede
+// tener días y seguir siendo válido, porque el ratio cambia despacio. La frescura de la
+// cuota se mide con el ObservedAt de cada Window, nunca con este.
 type WindowPoints struct {
 	Value       float64  `json:"value"`
 	IntervalMin *float64 `json:"interval_min"`
