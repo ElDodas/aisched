@@ -785,6 +785,30 @@ triggers del histórico siguen rechazando `UPDATE` y `DELETE` tras el archivado.
 **Seguridad**: el archivo hereda los permisos de la base principal; ninguna credencial en la
 salida ni en los logs.
 
+**Cómo se mueve una fila sin relajar el trigger** (hueco cerrado el 2026-12-09, antes de
+delegar). El trigger `samples_no_delete` bloquea `DELETE`, así que el archivado **no borra**:
+**reconstruye**. En una sola transacción, con `PRAGMA foreign_keys=OFF` dentro de ella:
+
+1. `ATTACH` de `history-archive.db` y `INSERT` allí de las muestras a archivar, con sus
+   `windows` y `reset_credits`.
+2. `CREATE TABLE samples_kept`, `windows_kept`, `reset_credits_kept` e `INSERT` de lo que se
+   conserva.
+3. `DROP TABLE samples` y renombrar. **`DROP TABLE` no dispara el trigger de `DELETE`**: es la
+   misma maniobra que ya usa la migración a la versión 3, y los triggers se recrean con las
+   tablas renombradas.
+4. `PRAGMA foreign_key_check` **antes** del `COMMIT`. Si devuelve una sola fila, se aborta.
+
+En ningún momento existe una tabla con filas borrables y sin trigger, que es lo que ADR-006
+prohíbe. Lo que prohíbe es dejar la puerta abierta, no reconstruir la tabla de forma auditada.
+
+**Criterio de aceptación añadido**: durante el archivado, un `DELETE` directo contra la base
+nunca llega a tener efecto; y tras archivar, `PRAGMA foreign_key_check` sale vacío y los ocho
+triggers siguen presentes en `sqlite_master`.
+
+**Nota sobre la prioridad.** Se especificó como baja el 2026-12-07 con la base en 15,5 MB. El
+2026-12-09 va por 19 MB: ~3,5 MB en dos días, es decir del orden de 1,3 GB al año. Sigue sin ser
+urgente, pero la estimación de ADR-006 era correcta y conviene no dejarlo para el final.
+
 ### C-9 · Precisión honesta en los puntos por ventana · prioridad media · hecha · Codex
 
 Sale de la revisión de `F2-5`. `windowPoints.description()` (`cmd/aisched/window_points.go`)
@@ -1033,7 +1057,7 @@ sigue funcionando solo, sin la factoría.
 | `S-2` | `GET /v1/accounts`, `/v1/capacity`, `/v1/resets`, `/v1/risk`, versionado en la ruta. El `GET /api/plan` actual se queda para la web | `S-1` | hecha |
 | `S-3` | `POST /v1/fit`: "¿cabe este consumo estimado en esta cuenta?", con margen de incertidumbre | `S-2`, `F2-5` | hecha |
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
-| `S-5` | `POST /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol | `S-2` | lista |
+| `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | lista |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable. Hoy `collect.AuthError` es un error puntual, no un estado | `S-2` | lista |
 | `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
 
@@ -1443,6 +1467,115 @@ concurrencia de `S-4`; el `409` no trae `expires_at`; la cuenta desconocida da `
 rutas; `make check` en verde.
 
 Fuera de alcance: cambiar el régimen de las reservas, tocar los triggers y cualquier ruta nueva.
+
+---
+
+### S-5 · `POST /v1/consumption` · lista · Codex
+
+Append-only del consumo que **declara** la factoría, etiquetado por cuenta, proyecto, tarea,
+modelo y rol. Es el primero del contrato que **recibe** datos en lugar de publicarlos, y de ahí
+salen sus tres decisiones difíciles.
+
+#### Decisión 1 · Lo declarado no corrige lo observado
+
+Un dato que la factoría estima **no sobreescribe** uno que el proveedor confirma. El consumo
+declarado se guarda **al lado**, etiquetado, y la calibración de puntos por ventana (`F2-5`,
+`internal/engine/plan/calibration.go`) **sigue leyendo solo las muestras observadas**.
+
+Para qué sirve entonces: para atribuir. La observación dice *cuánto* se gastó; lo declarado dice
+*en qué*. La métrica de éxito del proyecto es "% de cuota consumida en trabajo que se quería
+hacer de todas formas", y sin etiquetas no se puede calcular. La Fase 5b (predicción por tarea)
+se construye sobre esta tabla.
+
+**Criterio que lo fija**: tras registrar consumo, `window_points` de `/v1/capacity` no cambia ni
+en valor, ni en intervalo, ni en `windows`, ni en `source`.
+
+#### Decisión 2 · Idempotencia obligatoria, con clave del cliente
+
+La factoría puede reintentar tras un *timeout* sin saber si la primera llamada llegó. En las
+reservas eso era inocuo; aquí **no**: un registro duplicado cuenta el gasto dos veces y
+envenena la atribución para siempre, porque la tabla es append-only y no se corrige.
+
+Por eso el cuerpo lleva `client_event_id` **obligatorio**, con `UNIQUE(account_id,
+client_event_id)`. Un segundo envío con la misma clave devuelve `200` y el registro que ya
+existe, sin insertar nada. Un primer envío devuelve `201`.
+
+#### Decisión 3 · Cerrar la reserva es parte de la misma transacción
+
+Si el cuerpo trae `reservation_id`, el registro de consumo y el evento `consumed` de esa reserva
+se escriben **en la misma transacción `BEGIN IMMEDIATE`**. `consumed` ya está en el `CHECK` de
+`reservation_events` desde `S-4` justamente para esto, así que no hace falta otra migración de
+esa tabla.
+
+Por qué atómico: si se escribiera el consumo y fallase el cierre, la reserva seguiría retenida
+sobre cuota ya gastada y la capacidad quedaría descontada dos veces, una por la reserva viva y
+otra por el gasto real. Una reserva ya cerrada o caducada devuelve `409` y **no** escribe el
+consumo: cerrar algo que ya está cerrado indica que el cliente perdió el hilo, y registrar el
+gasto sin poder atribuirlo a su reserva deja los dos lados descuadrados en silencio.
+
+#### Esquema, migración a `Version = 5`
+
+```sql
+CREATE TABLE consumption_events (
+  id INTEGER PRIMARY KEY,
+  client_event_id TEXT NOT NULL,
+  account_id TEXT NOT NULL CHECK(account_id <> ''),
+  reservation_id TEXT,
+  points REAL NOT NULL CHECK(points >= 0),
+  project TEXT NOT NULL DEFAULT '',
+  task TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT '',
+  started_at INTEGER,
+  ended_at INTEGER,
+  created_at INTEGER NOT NULL,
+  payload TEXT NOT NULL,
+  UNIQUE(account_id, client_event_id)
+);
+CREATE INDEX consumption_by_account ON consumption_events(account_id, created_at);
+CREATE TRIGGER consumption_no_update BEFORE UPDATE ON consumption_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+CREATE TRIGGER consumption_no_delete BEFORE DELETE ON consumption_events BEGIN SELECT RAISE(ABORT,'append-only'); END;
+```
+
+`points` admite 0: una tarea que no gastó nada medible es un dato, no una ausencia. `started_at`
+y `ended_at` son opcionales y sirven para cruzar el gasto con las muestras observadas más
+adelante; nulos significan "no declarado", no "ahora".
+
+#### Rutas
+
+`POST /v1/consumption`. Cuerpo: `client_event_id`, `account_id`, `points` (puntos porcentuales
+de cuota semanal, la misma unidad que `S-3` y `S-4`), `Provenance`, y opcionales
+`reservation_id`, `project`, `task`, `model`, `role`, `started_at`, `ended_at`. Respuesta `201`
+con el registro, o `200` con el existente si la clave se repite. **Solo loopback**, con
+`requireLoopbackWriteHost`.
+
+`GET /v1/consumption?account=<id>&from=<RFC3339>&to=<RFC3339>&limit=<n>`. Lectura, sigue la
+regla de las otras lecturas. `limit` por omisión 100 y **techo 1000**, para que una consulta no
+pueda cargar la base entera en memoria. Devuelve lo más reciente primero. Una cuenta
+desconocida devuelve `404`, igual que `/v1/capacity`.
+
+#### Aceptación
+
+1. Dos `POST` con el mismo `client_event_id`: `201` y luego `200`, **una sola fila** en
+   `consumption_events`, y el segundo devuelve el registro del primero.
+2. El mismo `client_event_id` en **otra** cuenta sí inserta: la unicidad es por pareja.
+3. Con `reservation_id` de una reserva viva: `201`, la reserva pasa a `consumed`, `held_points`
+   de `/v1/capacity` baja en los puntos de esa reserva y el margen de `/v1/fit` sube igual.
+4. Con `reservation_id` ya cerrado o caducado: `409` y **ninguna** fila de consumo escrita.
+5. Si el `INSERT` del consumo falla, la reserva **no** queda cerrada, y al contrario: probar la
+   atomicidad forzando el fallo de la segunda escritura.
+6. Tras registrar consumo, `window_points` de `/v1/capacity` es idéntico en valor, intervalo,
+   `windows` y `source`. **Lo declarado no entra en la calibración.**
+7. `GET` respeta `from`, `to` y `limit`, acota `limit` a 1000, y ordena de más reciente a más
+   antiguo.
+8. Append-only: `UPDATE` y `DELETE` directos sobre `consumption_events` abortan; los triggers de
+   las cuatro tablas anteriores siguen intactos; una base `v4` migra a `v5` sin perder filas.
+9. Asimetría de `Host`: con una autoridad de la tailnet configurada, `GET /v1/consumption` da
+   `200` y `POST /v1/consumption` da `403`.
+10. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: predecir consumo por tarea (Fase 5b), corregir observaciones con lo declarado,
+`auth_status` (es `S-6`) y cualquier cambio en la calibración.
 
 ---
 
