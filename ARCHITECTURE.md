@@ -170,6 +170,46 @@ dejar muestras en ninguna de las dos bases. Hoy la base está en modo `delete` c
 funcionar hasta que se revierta. Verificado en vivo el 2026-12-09: con una copia en WAL, el
 comando sale con error y no mueve ninguna fila.
 
+### ADR-007 — El doble del contrato es el servidor real, no una reimplementación
+
+**Fecha**: 2026-12-09. Decisión técnica de Claude, delegada por el usuario.
+
+**Problema**: la factoría necesita probar su cliente de `aisched` sin el servicio vivo (`S-7`,
+petición `P-4` de su investigación `R-4`). Lo habitual es un doble en memoria que imite el
+contrato. Pero aquí el contrato **no es solo forma**: `fit` combina la ventana semanal, la de
+sesión, la política mixta, la reserva semanal y el intervalo de los puntos por ventana; las
+reservas descuentan margen dentro de una transacción; el consumo es idempotente por pareja de
+cuenta y clave, y cierra su reserva de forma atómica. Un doble escrito a mano duplica todo eso y
+**se desvía en silencio**: la factoría pasaría sus pruebas contra un `aisched` que no existe.
+
+**Decisión**: el doble es el **mismo código** que sirve `aisched serve`, montado sobre un estado
+de prueba.
+
+- La capa HTTP de `/v1` y lo que necesita (`planServer`, `accountPlan`, `windowPoints`) sale de
+  `package main` a un paquete interno importable, `internal/server`. `cmd/aisched` lo usa igual
+  que hoy.
+- Un paquete público, `api/v1/v1test`, monta ese servidor sobre una base SQLite temporal, un
+  reloj controlable y un estado declarado por la prueba, **sin colectores**: ni red, ni
+  Llavero, ni ficheros del usuario. Go permite que la factoría importe `v1test` aunque este
+  importe paquetes `internal/` del mismo módulo.
+- El estado se declara en tipos públicos y pasa por el **mismo** camino puro que construye el
+  plan en producción, motor incluido. `/v1/risk` sale del motor real, no de una cifra puesta a
+  mano.
+
+**Por qué no la alternativa** (doble reimplementado con fixtures doradas, que es lo que proponía
+`P-4`): las fixtures fijan la forma del JSON en los escenarios que alguien escribió, no la
+semántica en los que no escribió. Con el servidor real, la desviación no es improbable: es
+imposible, porque no hay segunda implementación.
+
+**Coste aceptado**: una refactorización sin cambio de comportamiento en `cmd/aisched`, y la
+factoría arrastra en sus pruebas las dependencias de `aisched`. Son las mismas que ya usa
+(`modernc.org/sqlite` v1.34.5); `golang.org/x/sys` sube de versión.
+
+**Lo que no cubre**: que el servicio **desplegado** sea el de `HEAD`. Eso es despliegue, no
+contrato: la factoría lo comprueba con una prueba en vivo opcional y de solo lectura, nunca con
+escrituras, porque una reserva o un consumo de prueba quedarían para siempre en una base
+append-only.
+
 ---
 
 ## 3. Capas

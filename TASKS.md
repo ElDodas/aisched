@@ -1065,7 +1065,9 @@ sigue funcionando solo, sin la factoría.
 | `S-4` | Reservas de capacidad: `POST`, `GET` y `DELETE /v1/reservations`, con caducidad, persistencia y descuento sobre la capacidad publicada | `S-2`, `S-3` | hecha |
 | `S-5` | `POST` y `GET /v1/consumption` append-only por cuenta, proyecto, tarea, modelo y rol, idempotente y cerrando la reserva | `S-2`, `S-4` | hecha |
 | `S-6` | `auth_status` por cuenta como estado persistido y consultable, con `required` pegajoso frente a lecturas ambiguas | `S-2` | hecha |
-| `S-7` | Pruebas de integración del contrato, ejecutables desde los dos lados | `S-2`..`S-6` | bloqueada |
+| `S-7a` | Cliente Go completo: reservas y consumo, con el `409` tipado | `S-4`, `S-5` | lista |
+| `S-7b` | La capa `/v1` sale de `package main` a `internal/server`, sin cambio de comportamiento (ADR-007) | `S-6` | lista |
+| `S-7c` | `api/v1/v1test`: el servidor real sobre un estado de prueba, y la batería de integración por el cliente | `S-7a`, `S-7b` | bloqueada |
 
 ### S-1 · Paquete público con el contrato y el cliente · hecha · Codex
 
@@ -1808,6 +1810,172 @@ Nota de lo que sigue pendiente y se vio de paso en la salida de `plan`: las vent
 siguen saliendo a las 23:00–04:00 y 21:29–02:29, fuera de tu banda de 09:00 a 00:00. Es la
 disponibilidad por franjas de la Fase 3, no un defecto de este lote.
 
+---
+
+### S-7 · Pruebas de integración del contrato · partida en S-7a, S-7b y S-7c
+
+Especificada el 2026-12-09 a partir de la investigación `R-4` de la factoría
+(`~/Dev/software-factory/docs/research/AISCHED-API.md`), que pide dos cosas para esta tarea:
+`P-3`, completar el cliente Go, y `P-4`, un doble del contrato contra el que probar sin el
+servicio vivo. **El diseño del doble cambia respecto a lo que proponía `P-4`**: no es una
+reimplementación con fixtures doradas, sino el servidor real montado sobre un estado de prueba.
+El motivo está en ADR-007: una reimplementación se desvía en silencio, y aquí la semántica
+(`fit`, reservas, idempotencia del consumo) es justo lo que la factoría necesita que no se
+desvíe.
+
+"Desde los dos lados" queda así:
+
+- **Lado de `aisched`** (estas tres tareas): la batería de integración recorre las nueve rutas
+  **a través del cliente Go** contra el servidor real. Si el cliente y el servidor discrepan en
+  algo, falla aquí y no en la factoría.
+- **Lado de la factoría** (no es de este repositorio, se le comunica): prueba su código contra
+  `v1test`, y opcionalmente contra el servicio vivo **solo con lecturas** (`GET` y `POST
+  /v1/fit`). Nunca reservas ni consumo en vivo: quedarían para siempre en una base append-only.
+
+#### S-7a · Cliente Go completo · lista · Codex
+
+Hoy `api/v1.Client` tiene las cuatro lecturas y `Fit`. Faltan cinco métodos:
+
+```go
+func (c Client) HoldReservation(ctx context.Context, r ReservationRequest) (ReservationResponse, error)
+func (c Client) ReleaseReservation(ctx context.Context, id string) (Reservation, error)
+func (c Client) Reservations(ctx context.Context, account string) ([]Reservation, error)
+func (c Client) RecordConsumption(ctx context.Context, r ConsumptionRequest) (Consumption, bool, error) // bool: true si 201, false si 200
+func (c Client) Consumption(ctx context.Context, q ConsumptionQuery) ([]Consumption, error)
+
+type ConsumptionQuery struct {
+	Account  string
+	From, To *time.Time
+	Limit    int // 0 = el valor por omisión del servidor
+}
+```
+
+**El `409` de una reserva no es un error opaco.** Su cuerpo es un `ReservationResponse` con
+`fits: false` (no cabe) o `fits: null` (no se sabe), y para la factoría son decisiones distintas:
+la primera es "espera o cambia de cuenta" y la segunda "no despaches". `HoldReservation` devuelve
+**el `ReservationResponse` decodificado junto con el `*APIError`** de código 409, de modo que
+`errors.As` siga funcionando y `resp.Fits` distinga los dos casos sin reparsear el cuerpo.
+
+Reglas: cada método valida con el `Validate()` que ya existe **antes** de enviar, y una petición
+inválida no sale; el `id` va escapado en la ruta; `From` y `To` se serializan en RFC 3339 UTC.
+
+**Aceptación**:
+
+1. Los cinco métodos, cada uno probado contra los handlers reales de `cmd/aisched` (no contra un
+   servidor escrito a mano), con su caso de éxito y su caso de error.
+2. `409` de reserva con `fits: false` y con `fits: null`: el error es `*APIError` con `Code ==
+   409` **y** el `ReservationResponse` trae `Fits` con el valor correcto en cada caso.
+3. `RecordConsumption` dos veces con la misma clave: `true` y luego `false`, y el mismo `ID`.
+4. Un `409` de consumo sobre una reserva cerrada y un `404` de cuenta desconocida llegan como
+   `*APIError` con su código.
+5. Una petición que no pasa `Validate()` no llega al servidor: verificado con un transporte que
+   falla si se le llama.
+6. `api/v1` sigue sin importar nada de `internal/` (`TestPublicContractImports`); `make check` en
+   verde y `gofmt` limpio.
+
+Fuera de alcance: renovar reservas (`P-12`), `/v1/meta` (`P-5`), cambiar el `DefaultTimeout`.
+
+#### S-7b · La capa `/v1` a `internal/server` · lista · Codex
+
+Refactorización **sin cambio de comportamiento** que prepara `S-7c` (ADR-007). Hoy el servidor
+vive en `package main` y nada fuera de `cmd/aisched` puede montarlo.
+
+Cambios:
+
+1. `planServer`, sus handlers (`serve.go` y `serve_*.go`), `accountPlan`, `windowPoints` y
+   `redemptionProvenance` pasan a `internal/server`, con los nombres exportados que hagan falta.
+   `cmd/aisched` (`serve`, `plan`, `notify`) los usa desde ahí.
+2. La web estática, que hoy está embebida en `cmd/aisched/web`, entra al servidor como `fs.FS`
+   inyectado desde `cmd/aisched`. No se mueve el `embed`.
+3. Se separa la **parte pura** de `buildPlansWithStore`: la que va de cuenta, muestras
+   observadas, calibración y reloj a un `AccountPlan`, motor incluido, **sin** colectores ni red.
+   `cmd/aisched` la llama tras recoger; `S-7c` la llamará con un estado de prueba. Sin esta
+   separación, el doble tendría que construir el plan a mano, que es la reimplementación que
+   ADR-007 descarta.
+4. `internal/server` **no importa** `internal/collect`, `cobra`, `os/exec` ni nada que lea
+   credenciales o la configuración del usuario. Una prueba de importaciones lo fija, como
+   `TestPublicContractImports`.
+
+**Aceptación**:
+
+1. **Antes de mover nada**, capturar con un estado fijo y reloj fijo el JSON de `/api/plan` y de
+   las cinco rutas de lectura de `/v1`, y la salida de texto de `plan` y `status`. Tras la
+   refactorización, todas idénticas byte a byte. La captura se queda como prueba de regresión.
+2. Todas las pruebas existentes pasan, movidas con el código que prueban y sin debilitar ninguna
+   aserción.
+3. La prueba de importaciones del punto 4.
+4. `aisched serve` arranca y sirve la web y `/v1` igual que antes; verificación manual de
+   Claude en la revisión.
+5. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: cualquier cambio de comportamiento, rutas nuevas, y renombrar campos JSON.
+
+#### S-7c · `api/v1/v1test` y batería de integración · bloqueada por S-7a y S-7b · Codex
+
+Paquete público que monta **el servidor real** de `internal/server` sobre un estado declarado
+por la prueba. Es lo que la factoría importa para probar su cliente sin `aisched` en marcha.
+
+```go
+func New(t testing.TB, state State) *Server
+func (s *Server) Client() v1.Client                 // transporte en memoria: sin sockets
+func (s *Server) Start() v1.Client                  // httptest en loopback, para quien quiera sockets
+func (s *Server) Now() time.Time
+func (s *Server) Advance(d time.Duration)           // mueve el reloj del servidor
+func (s *Server) Update(change func(*State))        // cambia la cuota a mitad de prueba e invalida el caché
+```
+
+`State` declara por cuenta lo que hace falta para que las nueve rutas tengan contenido: id,
+proveedor, política (`maximize` o `mixed` con su reserva semanal), ventanas de sesión y semanal
+(uso, `resets_at`, iniciada o no, procedencia), puntos por ventana (configurados, calibrados con
+intervalo, o semilla heredada), inventario de reinicios, y estado de autenticación inicial. Se
+declara **en tipos públicos** de `api/v1` siempre que existan, y entra al servidor por la parte
+pura separada en `S-7b`.
+
+Los nombres exactos los puede ajustar Codex; lo que no se negocia es esto:
+
+- **Es el servidor real**: mismos handlers, mismo middleware de `Host`, mismo `internal/store`
+  sobre una SQLite en `t.TempDir()`, mismo motor para `/v1/risk`. Ninguna respuesta escrita a
+  mano.
+- **Aislado del equipo**: sin colectores, sin red, sin Llavero, sin leer `$HOME` ni la
+  configuración del usuario. Las escrituras pasan el middleware de loopback porque el transporte
+  en memoria pone `Host: 127.0.0.1`.
+- **El reloj manda en la caducidad**: `Advance` más allá del TTL hace que la reserva deje de
+  estar activa, como en producción, sin ninguna escritura.
+
+**Aceptación**, toda **a través de `v1.Client`**, nunca llamando a los handlers:
+
+1. **Ida y vuelta**: lo declarado en `State` vuelve igual por `/v1/accounts`, `/v1/capacity` y
+   `/v1/resets` (uso, `resets_at`, procedencia, inventario, estado de autenticación).
+2. Las nueve rutas responden; `/v1/risk` trae un resultado del motor coherente con el estado
+   (un reinicio cuya fase previa no cabe sale `no_salvable`).
+3. Reserva viva: el margen de `Fit` baja exactamente en sus puntos; `Release` lo devuelve;
+   `Release` repetido es idempotente.
+4. `409` con `fits: false` y con `fits: null`, distinguidos por el cliente (criterio 2 de
+   `S-7a`) y **sin ninguna fila escrita**.
+5. TTL acotado a 6 h; tras `Advance` más allá de la caducidad, la reserva no aparece en
+   `Reservations` y el margen se recupera.
+6. Consumo: `true` y luego `false` con la misma clave; la misma clave en otra cuenta inserta;
+   consumir una reserva viva la cierra y libera su retención; sobre una reserva cerrada, `409`
+   y ninguna fila.
+7. Un estado inicial `required` se sirve con su `since`; una cuenta sin estado sale `unknown`
+   con `auth` nulo.
+8. Cuenta desconocida: `404` en toda ruta que acepte cuenta.
+9. Aislamiento: una prueba con `HOME` apuntando a un directorio vacío pasa igual, y una prueba de
+   importaciones falla si `v1test` o lo que importa llega a `internal/collect`.
+10. Dos `v1test.New` en la misma prueba no comparten estado.
+11. Un `Example` en la documentación del paquete muestra el uso típico de la factoría: reservar,
+    consumir citando la reserva y comprobar el margen.
+12. `make check` en verde y `gofmt` limpio; `FEATURES.md`, `CHANGELOG.md` y la sección del
+    contrato del `README` actualizados.
+
+Fuera de alcance: fixtures doradas (ADR-007 las hace innecesarias), las peticiones `P-1`, `P-2`
+y `P-5` a `P-15` de `R-4`, y cualquier cambio de comportamiento del servidor. Si `v1test`
+destapa un defecto del servidor, se anota como tarea aparte y no se corrige aquí.
+
+**Qué se comunica a la factoría al cerrar `S-7c`**: sustituir el stub de
+`internal/scheduler/aisched` por `api/v1.Client` probado contra `v1test`; la prueba en vivo, si
+la quiere, solo con lecturas y activada por una variable de entorno; y que la importación sigue
+siendo por `replace` local hasta que haya una versión etiquetada (`P-2`, decisión del usuario).
 
 ---
 
