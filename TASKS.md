@@ -3137,7 +3137,7 @@ plan cambian.**
 - «llega al 100 pero vista en menos del 90», de 20 a 100: no cuenta.
 - «vista desde el cero sin llegar al 100», de 0 a 95: no cuenta.
 
-**Resultado sobre la base real** (copia de la base del 2026-12-10, sobre las 21:40; binario
+**Resultado sobre la base real** (copia de la base del 2026-12-10, sobre las 21:10; binario
 anterior y nuevo, con una ejecución de control idéntica byte a byte):
 
 | Cuenta | `full_windows` antes → después | Lo demás |
