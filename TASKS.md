@@ -2849,7 +2849,7 @@ Pendiente: el texto de la web que sigue diciendo «al llegar al 100 %» pasa a `
 
 ---
 
-### C-26 · La web no dice «al llegar al 100 %» en un canje parcial · prioridad media · hecha · pendiente de revisión
+### C-26 · La web no dice «al llegar al 100 %» en un canje parcial · prioridad media · hecha
 
 `cmd/aisched/web/index.html`, en torno a las líneas 635 y 711, escribe «al llegar al 100 %»
 junto a `redeem_at`, también en un canje parcial. Ahí se repite en la web la misma mentira que
@@ -2884,8 +2884,8 @@ Hecho el 2026-12-10.
   porque `v1.Risk` se construye campo a campo. El golden `api-plan.json` tampoco cambia.
 - **Web.** Con `early`:
   - la tabla escribe «…, antes de que caduque, aunque no hayas llegado al 100 %»;
-  - la franja escribe «Antes hay que: gastar lo que dé: no llegarás al 100 % antes de que
-    caduque».
+  - la franja escribe «Antes hay que: gastar todo lo posible; no llegarás al 100 % antes de
+    que caduque».
 
   El porcentaje ya está en la misma fila (columna Valor) y en el campo «Salva» de la franja.
   Ese campo usa `value_at_ceiling`, que es la misma cifra que da «Llegarás al ~X %». Sin
@@ -2898,6 +2898,15 @@ Hecho el 2026-12-10.
   - `personal-claude` (parcial, ~48) ya no dice «100 %» como llegada;
   - `personal-codex` (dos canjes completos, uno con valor 0) conserva el texto.
 - `make check` en verde, `gofmt -l .` limpio y `TestServerExtractionRegression` pasa.
+
+#### Revisión del 2026-12-10 · Claude
+
+Se acepta y se fusiona. Exportar `Early` está justificado: ningún campo que ya existiera
+distinguía «llega al 100 % y canjea» de «canjea antes de llegar». Además no toca `api/v1` ni el
+golden.
+
+Al fusionar se corrigió un texto de la franja: el doble «:» («Antes hay que: gastar lo que dé:
+no llegarás…») no se leía bien.
 
 ---
 

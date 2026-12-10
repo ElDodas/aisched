@@ -712,7 +712,7 @@ function riskBand() {
     const items = credits.map(c => {
       const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
       const when = c.redeem_at ? day(D(c.redeem_at)) : 'sin fecha todavía';
-      const before = c.early ? 'gastar lo que dé: no llegarás al 100 % antes de que caduque'
+      const before = c.early ? 'gastar todo lo posible; no llegarás al 100 % antes de que caduque'
         : c.redeem_at ? 'llegar al 100 % de la semana' : 'gastar la semana hasta el 100 %';
       return `<span class="st ${cls}">${label}</span>`
         + field('Canjear', when) + field('Antes hay que', before)
