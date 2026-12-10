@@ -7,6 +7,14 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El consejo del motor se publica además como `Advice.Reasons`, una afirmación por
+  elemento; `Why` sigue siendo su unión separada por espacios y no cambia. La web pinta
+  una línea por razón, funde el objetivo del día y lo hecho en `15 / 48 pts` —y dice que
+  no hay dato cuando `today.done` es nulo, en vez de escribir un cero—, resume el objetivo
+  de hoy cuenta por cuenta sin sumar cuotas de cuentas distintas y etiqueta los tres campos
+  de la franja de reinicios en riesgo, que ahora enseña el valor al ritmo recomendado
+  (`value_at_ceiling`). La línea de procedencia sigue en todas las tarjetas (C-20).
+
 - `aisched plan` y `aisched notify` aceptan `--max-windows-per-day` para ajustar el techo
   diario de todas las cuentas durante esa ejecución. `plan` muestra el techo efectivo (C-16).
 
