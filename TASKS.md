@@ -2254,7 +2254,7 @@ Las dos salieron de una pregunta del usuario a las 04:26 del 2026-12-10, con el 
 reiniciada. `aisched plan` anunciaba «a tu ritmo normal salvas ~37 de 100 puntos». La cuenta a
 mano daba entre 55 y 98 según el ritmo, y la diferencia venía de dos sitios distintos.
 
-### C-16 · Techo de ventanas al día ajustable sin editar la configuración · prioridad media · Codex
+### C-16 · Techo de ventanas al día ajustable sin editar la configuración · prioridad media · hecha · Codex
 
 `[availability].max_windows_per_day` es el techo de ventanas que una persona puede supervisar en
 un día. Por omisión 3, y es el valor bueno **para un día normal**. El día que caduca un reinicio
@@ -2295,7 +2295,7 @@ configuración **solo en esa ejecución** y para todas las cuentas.
 Fuera de alcance: un techo por día de la semana en la configuración, y calibrar el aguante a
 partir del histórico. Las dos son Fase 5.
 
-### C-17 · El valor de un reinicio se muestra al ritmo que el plan recomienda · prioridad media · Codex
+### C-17 · El valor de un reinicio se muestra al ritmo que el plan recomienda · prioridad media · hecha · Codex
 
 En `internal/engine/plan/pacing.go`, cuando un reinicio sale parcial, el valor que se publica se
 sustituye por el del **ritmo normal**:
@@ -2340,6 +2340,75 @@ del 2026-12-10 eso es la mitad del reinicio.
 
 Fuera de alcance: cambiar qué ritmo recomienda el motor, y tocar `redeemValue`. La valoración no
 está mal; lo que estaba mal es cuál de las dos se enseña.
+
+---
+
+## Correcciones del 2026-12-10 · la web esconde lo urgente
+
+Las dos salen de usar la web con datos reales el 2026-12-10, con dos reinicios cerca: uno de
+`personal-claude` que caduca ese día a las 23:00 y uno de `personal-codex` el sábado.
+
+### C-18 · La vista de mes se puede leer sin el tooltip del navegador · prioridad media
+
+En la vista de mes cada día es una fila de puntos (`.month-dot`, `cmd/aisched/web/index.html`).
+La información existe —cada punto lleva `title=` con la hora y los puntos, y el `+N` lleva el
+resto separado por saltos de línea—, pero solo se ve con el tooltip nativo: tarda, no se puede
+fijar, no se lee en táctil y los saltos de línea del `+N` se ven mal.
+
+**Cambio**: un día del mes se puede **abrir**. Al pulsarlo se despliega el detalle de ese día con
+las mismas filas que la vista de dos semanas (horas, puntos, marcadores y caducidades). Se cierra
+con `Esc`, pulsando fuera o pulsando otra vez el mismo día.
+
+1. El día es un control de verdad: foco con teclado, se abre con `Enter` y con `Espacio`,
+   `aria-expanded` en el elemento y el detalle asociado por `id`.
+2. Los `title` se quedan. El detalle añade, no sustituye: quien ya use el tooltip no pierde nada.
+3. La rejilla **no cambia de alto** con el detalle cerrado. El detalle se abre debajo de la
+   semana, no dentro de la celda, para no descolocar el calendario.
+4. Un día sin nada planificado no es un control y no se abre.
+
+**Aceptación**:
+
+1. Con los datos reales del 2026-12-10, abrir un día con ventanas muestra sus horas y puntos, y
+   coinciden **exactamente** con los de la vista de dos semanas para ese día.
+2. Teclado solo: se llega al día, se abre, se cierra con `Esc` y el foco vuelve al día.
+3. Cerrado todo, la altura de la rejilla es la misma que antes del cambio.
+4. Ningún endpoint nuevo y ningún campo nuevo en el JSON: solo se pinta lo que ya llega.
+5. Las dos vistas y los dos modos (`Canjeando reinicios` y `Sin canjear`) siguen funcionando, y
+   `TestServerExtractionRegression` pasa intacta.
+
+### C-19 · Los reinicios en riesgo se ven arriba, en una franja plegable · prioridad media
+
+`<h2>Reinicios extraordinarios</h2>` está por debajo del calendario. El 2026-12-10, con un
+reinicio caducando ese mismo día a las 23:00, **había que bajar para enterarse**. Es justo el
+dato que el proyecto existe para no perder.
+
+**Cambio**: una franja encima del calendario que solo aparece cuando hay algo que decir.
+
+1. Se muestra una línea por cuenta con algún reinicio en estado `en_riesgo`, o cuyo
+   `useful_expiry` caiga dentro de las próximas 72 h. Cada línea dice la cuenta, cuándo hay que
+   canjear y cuántos puntos hay en juego.
+2. **Sin reinicios en riesgo no se renderiza nada.** Ni franja vacía ni «todo en orden»: una
+   franja que siempre está deja de leerse.
+3. Plegable. El estado se recuerda entre recargas en `localStorage`, por instalación. Plegada
+   deja una línea con el recuento («2 reinicios en riesgo»).
+4. Las cifras conservan su etiqueta de confianza, igual que en el resto de la página. Un valor
+   estimado no se enseña como confirmado, y `unknown` no se pinta como cero.
+5. Los estados y los colores salen de `STATUS`, que ya existe. No se inventa una escala nueva.
+
+**Aceptación**:
+
+1. Con los datos reales del 2026-12-10, la franja sale con las dos cuentas (`personal-claude`
+   hoy a las 23:00 y `personal-codex` el sábado) **sin hacer scroll** en una ventana de 900 px
+   de alto.
+2. Con un estado sin reinicios en riesgo, no hay franja y la página no deja hueco.
+3. Plegar, recargar y seguir plegada. Desplegar, recargar y seguir desplegada.
+4. Un reinicio `no_salvable` no entra en la franja: ya no hay decisión que tomar.
+5. La sección `Reinicios extraordinarios` de abajo **se queda como está**. La franja es un
+   atajo, no un sustituto.
+6. Ningún endpoint nuevo. `make check` en verde.
+
+Fuera de alcance de las dos: cambiar el aspecto general de la página, y tocar la app de barra de
+menús, que tiene su propio panel.
 
 ---
 
