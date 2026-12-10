@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- La calibración encadena cada fuente por separado y calibra cada ventana con una sola, la
+  de más resolución que vio consumo (`claude-api` antes que `claude-hud`, `codex-api` antes
+  que `codex-rollout`). Una lectura de otra fuente ya no corta la cadena: la ventana de
+  `personal-claude` del 2026-12-10 pasa de 40,9 a 94,5 puntos de sesión observados y el ratio
+  de 13,6 a 13,3 (C-24).
+
 - La calibración de puntos por ventana compara los instantes de reinicio con una tolerancia
   de dos minutos en lugar de por igualdad exacta, y agrupa cada lectura en la ventana conocida
   que encaja. El ruido de microsegundos de `claude-api` tiraba casi todo el histórico de

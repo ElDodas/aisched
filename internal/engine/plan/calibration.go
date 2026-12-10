@@ -50,6 +50,12 @@ func sameReset(a, b time.Time) bool {
 	return d >= -resetTolerance && d <= resetTolerance
 }
 
+// sourceSignal acumula los pares de una sola fuente dentro de una ventana.
+type sourceSignal struct {
+	session, weekly float64
+	since, until    time.Time
+}
+
 type quotaReading struct {
 	sample       model.Sample
 	session      model.Window
@@ -59,7 +65,8 @@ type quotaReading struct {
 }
 
 // CalibratePointsPerWindow deriva puntos semanales por sesión completa del histórico
-// de una cuenta. Pondera cada ventana por la fracción de sesión observada.
+// de una cuenta. Pondera cada ventana por la fracción de sesión observada. Cada fuente se
+// encadena por separado y cada ventana se calibra con una sola, la preferida que la cubre.
 func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	result := WindowCalibration{State: NoSamples, Confidence: model.Unknown}
 	if len(history) == 0 {
@@ -73,18 +80,19 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	type signal struct {
 		// Instantes de reinicio de la primera lectura que abrió la ventana.
 		sessionReset, weeklyReset time.Time
-		session, weekly           float64
-		since, until              time.Time
+		bySource                  map[string]*sourceSignal
 	}
 	var ordered []*signal
-	var before quotaReading
+	// Cada fuente encadena sus propias lecturas y se salta las de las demás (C-24): una
+	// lectura de claude-hud intercalada ya no corta la cadena de claude-api.
+	before := map[string]quotaReading{}
 	for _, sample := range samples {
 		after, ok := readQuota(sample)
 		if !ok {
 			continue
 		}
-		previous := before
-		before = after
+		previous := before[sample.Source]
+		before[sample.Source] = after
 		if !after.comparable(previous) {
 			continue
 		}
@@ -104,16 +112,23 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 			}
 		}
 		if s == nil {
-			s = &signal{sessionReset: after.sessionReset, weeklyReset: after.weeklyReset, since: previous.sample.CapturedAt}
+			s = &signal{sessionReset: after.sessionReset, weeklyReset: after.weeklyReset, bySource: map[string]*sourceSignal{}}
 			ordered = append(ordered, s)
 		}
-		s.session += session
-		s.weekly += weekly
-		s.until = sample.CapturedAt
+		src := s.bySource[sample.Source]
+		if src == nil {
+			src = &sourceSignal{since: previous.sample.CapturedAt}
+			s.bySource[sample.Source] = src
+		}
+		src.session += session
+		src.weekly += weekly
+		src.until = sample.CapturedAt
 	}
 
 	var session, weekly, weightedMin, weightedMax float64
-	for _, s := range ordered {
+	for _, window := range ordered {
+		// Dentro de una ventana no se mezclan fuentes: cuenta solo la preferida.
+		s := window.bySource[preferredSource(window.bySource)]
 		ratio := s.weekly / (s.session / 100)
 		if !(ratio >= 0 && ratio < math.Inf(1)) {
 			continue
@@ -162,6 +177,38 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 		}
 	}
 	return result
+}
+
+// sourcePreference ordena las fuentes de una misma cuenta para la calibración (C-24): en cada
+// ventana cuenta solo la fuente con mayor valor que haya observado consumo en ella.
+//
+//   - claude-api antes que claude-hud: informa el porcentaje con décimas y claude-hud con
+//     enteros. Mezclar un 49 entero con un 49,6 decimal inventa consumos de ±1 punto en cada
+//     cambio de fuente.
+//   - codex-api antes que codex-rollout: las dos dan enteros, pero codex-api se lee con cadencia
+//     regular y codex-rollout solo cuando una sesión local escribe rate_limits.
+//
+// Una fuente desconocida vale 0. Entre fuentes del mismo valor decide el nombre, para que el
+// resultado no dependa del orden de un mapa.
+var sourcePreference = map[string]int{
+	"claude-api":    2,
+	"claude-hud":    1,
+	"codex-api":     2,
+	"codex-rollout": 1,
+}
+
+// preferredSource elige la fuente de una ventana según sourcePreference. Solo llegan fuentes
+// con al menos un par con consumo: una fuente con lecturas pero sin consumo observado en la
+// ventana no la cubre y no desplaza a otra que sí lo observó.
+func preferredSource(bySource map[string]*sourceSignal) string {
+	best := ""
+	for source := range bySource {
+		if best == "" || sourcePreference[source] > sourcePreference[best] ||
+			(sourcePreference[source] == sourcePreference[best] && source < best) {
+			best = source
+		}
+	}
+	return best
 }
 
 func readQuota(s model.Sample) (quotaReading, bool) {
