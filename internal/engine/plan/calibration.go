@@ -36,6 +36,20 @@ type WindowPointsInterval struct {
 	Max *float64 `json:"max"`
 }
 
+// resetTolerance es la holgura con la que dos instantes de reinicio se tratan como el mismo.
+// La fuente claude-api devuelve resets_at con ruido de microsegundos en cada lectura (el
+// proveedor informa un tiempo restante y el colector lo convierte con el reloj local), así
+// que la igualdad exacta descartaba casi todo su histórico (C-21). El ruido observado es de
+// menos de un segundo; dos ventanas de sesión distan 5 h y un reinicio anticipado mueve el
+// instante horas, así que dos minutos no funden ventanas distintas ni ocultan anticipados.
+const resetTolerance = 2 * time.Minute
+
+// sameReset indica si dos instantes de reinicio son el mismo dentro de resetTolerance.
+func sameReset(a, b time.Time) bool {
+	d := a.Sub(b)
+	return d >= -resetTolerance && d <= resetTolerance
+}
+
 type quotaReading struct {
 	sample       model.Sample
 	session      model.Window
@@ -56,14 +70,12 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	sort.SliceStable(samples, func(i, j int) bool {
 		return samples[i].CapturedAt.Before(samples[j].CapturedAt)
 	})
-	type windowKey struct {
-		sessionReset, weeklyReset time.Time
-	}
 	type signal struct {
-		session, weekly float64
-		since, until    time.Time
+		// Instantes de reinicio de la primera lectura que abrió la ventana.
+		sessionReset, weeklyReset time.Time
+		session, weekly           float64
+		since, until              time.Time
 	}
-	windows := map[windowKey]*signal{}
 	var ordered []*signal
 	var before quotaReading
 	for _, sample := range samples {
@@ -81,11 +93,18 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 		if session <= 0 || weekly < 0 {
 			continue
 		}
-		key := windowKey{after.sessionReset.UTC(), after.weeklyReset.UTC()}
-		s := windows[key]
+		// Una lectura entra en la ventana conocida cuyos reinicios caen dentro de la
+		// tolerancia y solo abre una nueva si no encaja en ninguna. Redondear a minutos
+		// partiría en dos una ventana cuyo ruido cruza el límite de un minuto.
+		var s *signal
+		for _, known := range ordered {
+			if sameReset(known.sessionReset, after.sessionReset) && sameReset(known.weeklyReset, after.weeklyReset) {
+				s = known
+				break
+			}
+		}
 		if s == nil {
-			s = &signal{since: previous.sample.CapturedAt}
-			windows[key] = s
+			s = &signal{sessionReset: after.sessionReset, weeklyReset: after.weeklyReset, since: previous.sample.CapturedAt}
 			ordered = append(ordered, s)
 		}
 		s.session += session
@@ -171,11 +190,11 @@ func readQuota(s model.Sample) (quotaReading, bool) {
 func (r quotaReading) comparable(prev quotaReading) bool {
 	if r.sample.AccountID != prev.sample.AccountID || r.sample.Provider != prev.sample.Provider ||
 		r.sample.Source != prev.sample.Source || !r.sample.CapturedAt.After(prev.sample.CapturedAt) ||
-		!r.weeklyReset.Equal(prev.weeklyReset) || !r.sessionReset.After(r.sample.CapturedAt) ||
+		!sameReset(r.weeklyReset, prev.weeklyReset) || !r.sessionReset.After(r.sample.CapturedAt) ||
 		(r.sample.Plan != "" && prev.sample.Plan != "" && r.sample.Plan != prev.sample.Plan) {
 		return false
 	}
 	// Una sesión inactiva aporta un cero observado si la nueva se abrió después de la lectura.
-	return r.sessionReset.Equal(prev.sessionReset) ||
+	return sameReset(r.sessionReset, prev.sessionReset) ||
 		(!prev.session.Started && !r.sessionReset.Add(-r.session.Duration).Before(prev.sample.CapturedAt))
 }
