@@ -2475,6 +2475,92 @@ aconseja el motor. Solo cambia **cómo se presenta** lo que ya se calcula.
 
 ---
 
+### C-21 · La calibración descarta casi todo el histórico de las cuentas de Claude · prioridad ALTA · defecto
+
+Detectado el 2026-12-10 comparando la cifra calibrada con una medición directa.
+
+**El síntoma**: la ventana de 5 h de `personal-claude` del 2026-12-10, de 04:00 a 08:59, es la
+observación más limpia que ha dado este proyecto. La semanal se había reiniciado a las 03:59:59
+y la sesión a las 04:00, así que las dos partieron de cero en la misma ventana. A las 05:39 la
+sesión llegó al 100 % con la semanal en el 13,3 %, y ahí se quedó hasta el cierre.
+
+Una ventana entera son **13,3 puntos**. El motor seguía diciendo **19,1**, un 44 % por encima, y
+con `full_windows: 0` pese a que esa ventana fue del 0 al 100.
+
+**La causa**: `comparable` en `internal/engine/plan/calibration.go` exige igualdad **exacta** de
+instantes de reinicio entre dos lecturas consecutivas:
+
+```go
+!r.weeklyReset.Equal(prev.weeklyReset) ... r.sessionReset.Equal(prev.sessionReset)
+```
+
+Y la fuente `claude-api` devuelve `resets_at` con ruido de microsegundos en cada lectura:
+
+```
+2026-12-10T07:59:59.607337Z
+2026-12-10T07:59:59.718057Z
+2026-12-10T08:00:00.066979Z
+2026-12-10T08:00:00.422588Z
+```
+
+Cuarenta lecturas seguidas, **cuarenta valores distintos**. Todo apunta a que el proveedor
+informa un tiempo restante y el colector lo convierte a instante con el reloj local, así que dos
+lecturas nunca coinciden al microsegundo.
+
+Resultado: **ningún par `claude-api` → `claude-api` es comparable**, y el mismo ruido hace que
+cada muestra genere su propia `windowKey`. Solo contribuyen las pocas muestras de `claude-hud`,
+que sí informa un `08:00:00Z` limpio. La calibración de esa cuenta se está haciendo con **64
+puntos de sesión observados en una semana** en lugar de varios cientos.
+
+**Alcance, comprobado sobre la base real**:
+
+| Fuente | Valores distintos de `resets_at` en 40 lecturas | Afectada |
+|---|---|---|
+| `codex-api` | 1 | no |
+| `claude-api` | 40 | **sí** |
+| `claude-hud` | 1 | no |
+
+Afecta a **las dos cuentas de Claude**. Y explica algo que llevábamos semanas atribuyendo a otra
+cosa: la cuenta de cliente no planifica sobre la semilla heredada por falta de histórico, sino
+porque **su histórico se está tirando**.
+
+**Cambio**: comparar instantes de reinicio con tolerancia, no por igualdad exacta.
+
+1. Una constante de tolerancia explícita y documentada. Dos minutos es seguro: el ruido
+   observado es de menos de un segundo y las ventanas distan 5 h, así que no puede fundir dos
+   ventanas distintas.
+2. **Un reinicio anticipado tiene que seguir detectándose.** Los anticipados observados mueven
+   el instante horas, no segundos, así que la tolerancia no los enmascara. Hay que dejarlo
+   fijado con una prueba, porque es el riesgo real del cambio.
+3. La agrupación en `windowKey` también se canoniza: una muestra entra en una ventana ya
+   conocida si su instante de reinicio cae dentro de la tolerancia, y abre una nueva solo si no
+   encaja en ninguna. Redondear a minutos no vale: parte en los límites.
+4. No se toca cómo se calcula el ratio ni el intervalo. Solo **qué muestras entran**.
+
+**Aceptación**:
+
+1. Sobre una copia de la base real, la ventana de `personal-claude` del 2026-12-10 de 04:00 a
+   08:59 cuenta como **una ventana completa** (`full_windows` ≥ 1) con una sesión acumulada
+   cercana a 100, y su ratio sale en torno a **13,3**.
+2. La cuenta de cliente deja de estar en «semilla heredada» y pasa a tener calibración propia
+   observada.
+3. `personal-codex` no cambia: su calibración y su plan salen **idénticos** antes y después,
+   comparados en ejecuciones seguidas con una de control.
+4. Una prueba con un reinicio anticipado de verdad —el instante se adelanta horas— sigue
+   abriendo ventana nueva y no se funde con la anterior.
+5. Una prueba con ruido de microsegundos sobre el mismo instante agrupa todas las muestras en
+   una sola ventana.
+6. El número de ventanas observadas de `personal-claude` sube respecto a las 5 actuales, y el
+   intervalo (hoy 14,4–25,8) se estrecha. **Si no se estrecha, hay que decirlo**: significaría
+   que la dispersión es real y no ruido de muestreo, y eso cambia la Fase 5b.
+7. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: cambiar el colector para que normalice `resets_at` al guardar. El histórico es
+append-only y lo ya guardado hay que saber leerlo igual; normalizar en la entrada se puede
+plantear aparte, pero no sustituye a esto.
+
+---
+
 ## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta
