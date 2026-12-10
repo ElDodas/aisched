@@ -2100,7 +2100,7 @@ Dos tareas, en este orden: la primera mueve la disponibilidad a la configuració
 nada** de lo que sale; la segunda cambia el comportamiento. Separadas, porque mezclar una
 refactorización con un cambio de resultado impide saber cuál de las dos movió una cifra.
 
-### F3-1 · Disponibilidad en la configuración · en revisión · Codex
+### F3-1 · Disponibilidad en la configuración · hecha · Codex
 
 Nueva sección opcional en `config.toml`:
 
@@ -2164,7 +2164,7 @@ Fuera de alcance: exponer la disponibilidad por `/v1` (Fase 7), sincronizar cale
 externos (Fase 7), franjas que crucen la medianoche, y cualquier cambio de resultado (es
 `F3-2`).
 
-### F3-2 · Una ventana solo se planifica si cabe gastarla dentro de la franja · en revisión · Codex
+### F3-2 · Una ventana solo se planifica si cabe gastarla dentro de la franja · hecha · Codex
 
 **La regla**: una ventana nueva solo se propone en un instante desde el que **el tiempo efectivo
 de lo que se planifica gastar en ella cabe antes del final de su franja**. Es la distinción del
@@ -2209,6 +2209,41 @@ Cambios:
 Fuera de alcance: modelar si trabajas tú o la factoría en cada franja (el segundo uso de tu
 tiempo, dirigir proyectos, es de la factoría), y calibrar `fill_time` a partir del histórico,
 que sería Fase 5.
+
+### Revisión de `F3-1` y `F3-2` del 2026-12-10 · Claude
+
+Las dos pasan. `make check` en verde y `gofmt` limpio.
+
+**`F3-1` no movió ninguna cifra, que era su condición.** Los únicos cambios en pruebas
+existentes son renombres mecánicos (`DayEnd` pasa a `Bands[...].End`, `Weekends` a
+`WeekendsAvailable()`), sin tocar un solo valor esperado, y `TestServerExtractionRegression`
+pasó intacta en ese commit. Las horas de disponibilidad quedan en un único sitio,
+`plan.Defaults`.
+
+**`F3-2` cambia cuatro expectativas, todas con su motivo escrito junto a la prueba.** La más
+ilustrativa: el rescate de Claude antes del reinicio natural contaba con abrir una ventana a las
+22:50; ya no cabe, y lo rescatable baja de 23 a 9,9 puntos mientras lo perdido sube de 46,6 a
+59,7. **Es la cifra honesta**: esas 13 horas de diferencia nunca estuvieron disponibles.
+
+**Criterio 5, contra las tres cuentas reales** sobre una copia de la base, con el binario
+anterior y el nuevo en la misma lectura: rescatable, perdido, ventanas de hoy y valor de los
+reinicios **idénticos** en las tres cuentas. Hoy no había ninguna ventana planificada tarde, así
+que la regla no tenía nada que quitar. La única diferencia es la hora límite para empezar a
+gastar antes del segundo reinicio de `personal-codex`, que pasa del martes a las 18:59 al martes
+a las 09:00: antes contaba con encadenar ventanas abiertas a las 23:59, y ahora la última
+ventana entera del día tiene que abrirse a las 19:00.
+
+**Comprobación aparte de `latestStart`.** La búsqueda binaria supone que, si se llega a tiempo
+empezando a una hora, también se llega empezando antes. Con franjas, eso ya no es estrictamente
+cierto: retrasar un minuto puede hacer que la tercera ventana del día deje de caber. Lo probé con
+un caso construido (30 puntos antes del miércoles a las 11:22): las 09:00 y las 13:59 llegan,
+las 16:00 no, y la búsqueda devuelve las 14:11, que es correcto, porque la última fracción cabe
+como ventana parcial. Además, la búsqueda **solo avanza hacia instantes que sí llegan**, así que
+nunca puede recomendar una hora imposible; como mucho, una más temprana de lo necesario. No
+bloquea.
+
+**Lo que no cambia en tu instalación**: tu `config.toml` no tiene sección `[availability]`, así
+que se usan los valores por omisión, que son los que declaraste el 2026-12-03.
 
 ---
 

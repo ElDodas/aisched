@@ -11,7 +11,7 @@ revisada.
 | 0 — Investigación y reutilización | **hecha** | arquitectura decidida (ADR-001/002/003) |
 | 1 — Monitorización | **hecha** | F1-1 a F1-13 hechas y verificadas contra las cuentas reales |
 | 2 — Motor de planificación | **cerrada el 2026-12-08** | `aisched plan`, `notify` y modos; `F2-5` calibra el ratio por cuenta; revisada por el usuario contra las tres cuentas reales |
-| 3 — Calendario dinámico | **en curso**, reducida | web local con calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales. App de barra de menús (ADR-005) hecha. Falta la disponibilidad por franjas como dato de entrada: `F3-1` y `F3-2` especificadas |
+| 3 — Calendario dinámico | **implementada, pendiente de tu revisión** | web local con calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales. App de barra de menús (ADR-005) hecha. Disponibilidad por franjas en la configuración (`F3-1`, `F3-2`) hecha y revisada |
 | 4 — Gestión de tareas | **disuelta** | la cola de tareas pasa a la factoría; la estimación, a la Fase 5; "¿cabe esta tarea?", a la Fase 6 |
 | 5 — Aprendizaje del consumo | partida en **5a** y **5b** | 5a calibración del ratio por cuenta (`F2-5`) implementada. 5b predicción por tipo de tarea: necesita datos que solo produce la factoría |
 | 6 — Contrato con la factoría | **cerrada el 2026-12-10** | `S-1` a `S-7` hechas; contrato publicado como `v0.2.0` y en uso por la factoría |
@@ -146,8 +146,8 @@ recálculo ante cambios; vista de consumo previsto y presupuesto restante; ident
 capacidad en riesgo de perderse; recomendación de cuándo aprovechar un reinicio
 extraordinario. **Ya hechos**: calendario de dos y cuatro semanas, resumen de cuatro semanas naturales y app
 de barra de menús. La disponibilidad configurable, su recarga en caliente y el límite
-de tiempo efectivo para nuevas aperturas están en revisión (F3-1 y F3-2).
-Queda contrastar el plan con las tres cuentas reales en una copia de la base.
+de tiempo efectivo para nuevas aperturas están hechos y revisados (`F3-1` y `F3-2`, 2026-12-10),
+contrastados con las tres cuentas reales sobre una copia de la base.
 
 **Movido a la Fase 7**: la exportación y la sincronización en ambos sentidos con calendarios
 externos, pedida el 2026-12-02. Sigue siendo útil —un compromiso del calendario recorta la
