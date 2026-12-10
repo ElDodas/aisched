@@ -15,6 +15,11 @@ Todos los cambios relevantes del proyecto. Formato basado en
   de la franja de reinicios en riesgo, que ahora enseña el valor al ritmo recomendado
   (`value_at_ceiling`). La línea de procedencia sigue en todas las tarjetas (C-20).
 
+- La vista de mes deja abrir un día con teclado o ratón y enseña sus horas, puntos y
+  marcadores con las mismas filas que la vista de dos semanas; los `title` se conservan
+  (C-18). Una franja plegable sobre el calendario lista los reinicios en riesgo o que
+  caducan en 72 h, recuerda si está plegada y no aparece si no hay nada que decidir (C-19).
+
 - `aisched plan` y `aisched notify` aceptan `--max-windows-per-day` para ajustar el techo
   diario de todas las cuentas durante esa ejecución. `plan` muestra el techo efectivo (C-16).
 

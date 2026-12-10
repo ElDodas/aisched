@@ -2348,7 +2348,7 @@ está mal; lo que estaba mal es cuál de las dos se enseña.
 Las dos salen de usar la web con datos reales el 2026-12-10, con dos reinicios cerca: uno de
 `personal-claude` que caduca ese día a las 23:00 y uno de `personal-codex` el sábado.
 
-### C-18 · La vista de mes se puede leer sin el tooltip del navegador · prioridad media
+### C-18 · La vista de mes se puede leer sin el tooltip del navegador · prioridad media · hecha
 
 En la vista de mes cada día es una fila de puntos (`.month-dot`, `cmd/aisched/web/index.html`).
 La información existe —cada punto lleva `title=` con la hora y los puntos, y el `+N` lleva el
@@ -2376,7 +2376,7 @@ con `Esc`, pulsando fuera o pulsando otra vez el mismo día.
 5. Las dos vistas y los dos modos (`Canjeando reinicios` y `Sin canjear`) siguen funcionando, y
    `TestServerExtractionRegression` pasa intacta.
 
-### C-19 · Los reinicios en riesgo se ven arriba, en una franja plegable · prioridad media
+### C-19 · Los reinicios en riesgo se ven arriba, en una franja plegable · prioridad media · hecha
 
 `<h2>Reinicios extraordinarios</h2>` está por debajo del calendario. El 2026-12-10, con un
 reinicio caducando ese mismo día a las 23:00, **había que bajar para enterarse**. Es justo el
@@ -2412,7 +2412,7 @@ menús, que tiene su propio panel.
 
 ---
 
-### C-20 · La tarjeta de cuenta se lee por partes, no como un párrafo · prioridad media · en revisión · Claude
+### C-20 · La tarjeta de cuenta se lee por partes, no como un párrafo · prioridad media · hecha
 
 Hoy el consejo de cada cuenta es un párrafo corrido, metido entre el titular en color y el
 objetivo del día. Un ejemplo real del 2026-12-10:
@@ -2472,6 +2472,107 @@ cadena que `Analyze` va concatenando (`r.Advice.Why += ...`).
 
 Fuera de alcance: rediseñar el calendario, tocar la app de barra de menús y cambiar qué
 aconseja el motor. Solo cambia **cómo se presenta** lo que ya se calcula.
+
+---
+
+### Revisión de `C-18`, `C-19` y `C-20` del 2026-12-10 · Claude
+
+Las tres pasan. `make check` en verde, `gofmt` limpio y `TestServerExtractionRegression`
+intacta. Las correcciones que quedan van a `C-22`; ninguna bloquea.
+
+**Cómo se comprobó.** El `<script>` real de `index.html` se ejecutó en node con el JSON real de
+`/api/plan` y `TZ=Europe/Madrid`. El criterio 2 de `C-20` se comprobó con dos binarios
+compilados desde `git archive` (`8776946` y `HEAD`) sobre copias nuevas de la base, con los
+colectores de API apagados por configuración: la salida de texto da el **mismo SHA-1** en cuatro
+ejecuciones alternas, y el control antiguo contra antiguo también coincide. No hay un flag que
+apague solo los colectores; el aislamiento se hace con un `AISCHED_CONFIG` de pruebas.
+
+**`C-18`.** El día es un `<button>` nativo con `aria-expanded` y `aria-controls`; el detalle sale
+de la misma `projectTimeline` que la vista de dos semanas, y con los datos reales los textos del
+10, 11 y 12 coinciden con sus `title`. Con los datos reales hay 25 días que se abren y 3 que no.
+La altura de la rejilla no cambia por construcción: el detalle está fuera de `.month-week`. Eso
+no se ha medido en un navegador.
+
+**`C-19`.** La franja sale con las dos cuentas del ejemplo: Codex el viernes 11 a las 12:09,
+salva 54, estimado; y Claude el jueves 10 a las 23:00, salva 52. Además deja fuera el reinicio
+`salvable` del día 19. La ventana de 72 h se compara en milisegundos absolutos con límites
+inclusivos, sin errores de zona. Todo pasa por `esc()`; no hay inyección.
+
+**El criterio 1 de `C-19` no se pudo verificar y probablemente no se cumple.** La especificación
+decía «encima del calendario», y la franja está ahí, pero **debajo de las tarjetas**. Desde
+`C-20` las tarjetas son más altas, y con menos de unos 1000 px de ancho se apilan: a 900 px de
+alto la franja queda bajo el pliegue. **El error es de la especificación**: «encima del
+calendario» no garantizaba lo que el criterio pedía. Se corrige en `C-22`.
+
+**`C-20`.** La tarjeta de `personal-codex` pinta tres líneas. Si `done` es nulo, se lee «sin
+dato». La franja enseña 54 (`value_at_ceiling`). El resumen pone «no se suman» y se oculta
+cuando solo hay una cuenta. La procedencia está en las tres tarjetas. Hasta se probó a inyectar
+`<img onerror>` en `reasons`, y sale escapado. `desktop/` no tiene ningún cambio.
+
+**Defecto de especificación en `C-20`.** Las reglas 1 y 2 chocaban entre sí. «Una afirmación
+completa por elemento» no es compatible con que `Why`, la unión de `Reasons`, sea idéntico byte a
+byte a la frase antigua. Para cumplir la 2 hubo que partir la frase original por la mitad, y la
+primera razón queda sin punto mientras la segunda empieza en minúscula («canjeas el reinicio
+antes…»). La implementación es correcta para lo que se pidió. La decisión, que se aplica en
+`C-22`, es que **`Why` conserva su texto, `Reasons` pasan a ser frases completas, y `Why` deja
+de ser su unión**.
+
+**Fuera de alcance, enviado a investigar.** Hay dos cosas del motor que se ven en los datos reales
+y que ninguna de estas tareas introdujo:
+
+- El sábado 12, `personal-codex` tiene dos ventanas que se solapan: de 14:00 a 19:00 y de 16:37 a
+  21:37.
+- El consejo de `personal-claude` dice «llegando al 100 % el jueves 10 a las 23:00 canjeas el
+  reinicio antes del jueves 10 a las 23:00», con dos instantes idénticos.
+
+---
+
+### C-22 · Pulido de `C-18`, `C-19` y `C-20` tras su revisión · prioridad media
+
+Todo en `cmd/aisched/web/index.html`, salvo el punto 1, que toca
+`internal/engine/plan/analyze.go`. **No cambia ningún endpoint ni ningún campo de JSON.**
+
+1. **Las razones son frases completas.** Cada elemento de `Advice.Reasons` empieza en mayúscula y
+   termina en punto: «Llegas al 100 % el viernes 11 a las 12:09.» / «El canje sirve hasta el
+   sábado 12 a las 16:37.» / «Apretando salvas ~54 de 100 puntos…». **`Why` conserva el texto
+   exacto de antes** y deja de construirse como la unión de `Reasons`: la app de barra de menús y
+   la salida de texto no deben ver ningún cambio. Esto sustituye la regla 2 de `C-20`.
+2. **La franja de reinicios en riesgo sube encima de «Ahora»**, justo después de `.note`. Es lo
+   que exigía el criterio 1 de `C-19`.
+3. **El repintado no roba el foco.** `load()` repinta cada 60 s, y con `innerHTML` se pierde el
+   foco del día del mes o del botón de la franja. Antes de repintar se guarda qué control tenía el
+   foco, por `data-day` o por `id`, y después se le devuelve. También se reabre el detalle si
+   estaba abierto.
+4. **Pulsar fuera cierra el detalle de verdad.** Se cierra con cualquier pulsación fuera del botón
+   abierto y de su `#month-detail-*`, aunque caiga dentro del calendario (un día vacío, el resumen
+   semanal).
+5. **La cabecera de la franja no llama «en riesgo» a lo que no lo está.** Hoy cuenta también los
+   `salvable` que caducan en menos de 72 h. Pasa a «N reinicios piden decisión», o separa los dos
+   recuentos.
+6. **El marcador «Cuota agotada» del mes** aplica el mismo filtro que la vista de dos semanas
+   (`!past && !isToday`), para que las dos vistas digan lo mismo del mismo día.
+7. **HTML válido en el día del mes**: dentro del `<button>`, los `<div>` pasan a `<span>` con el
+   mismo estilo.
+8. **Progreso del día con un decimal** cuando lo hecho es menor que 10. Con `num(done, 0)`, 0,4
+   sale «0 / 14», que se lee como el cero que `C-20` quería evitar.
+
+**Aceptación**:
+
+1. Con los datos reales, la tarjeta de `personal-codex` muestra tres frases que empiezan en
+   mayúscula y terminan en punto.
+2. La salida de texto de `aisched plan` es **idéntica byte a byte** a la de `HEAD` antes del
+   cambio, con el mismo método que en la revisión de `C-20`: dos binarios, copias nuevas de la
+   base, ejecuciones alternas y un control.
+3. Hay una prueba en `internal/engine/plan` que recorre las ramas de `advise` y el añadido de
+   `Analyze`, y fija para cada una que cada razón es una frase completa y que `Why` no cambia
+   respecto al texto actual.
+4. A 1440×900, con los datos reales del día de la prueba, la franja se ve sin hacer scroll.
+5. Solo con teclado: se abre un día del mes, se espera a un repintado y el foco sigue en ese día,
+   con el detalle abierto.
+6. `make check` en verde, `gofmt` limpio y `TestServerExtractionRegression` pasa.
+
+Fuera de alcance: los dos comportamientos del motor de la revisión anterior, que esperan a la
+investigación.
 
 ---
 
