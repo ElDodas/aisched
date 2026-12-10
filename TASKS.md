@@ -2412,6 +2412,69 @@ menús, que tiene su propio panel.
 
 ---
 
+### C-20 · La tarjeta de cuenta se lee por partes, no como un párrafo · prioridad media
+
+Hoy el consejo de cada cuenta es un párrafo corrido, metido entre el titular en color y el
+objetivo del día. Un ejemplo real del 2026-12-10:
+
+> Llegando al 100 % el viernes 11 a las 11:14 canjeas el reinicio antes del sábado 12 a las
+> 16:37. Apretando salvas ~55 de 100 puntos del reinicio «Full reset (Weekly + 5 hr)»; a tu
+> ritmo normal, ~0.
+
+Son **tres afirmaciones distintas** —cuándo llegas al 100 %, hasta cuándo sirve el canje, y
+cuánto rinde— pegadas en una línea. La causa está en el motor, no en la web: `Advice.Why` es una
+cadena que `Analyze` va concatenando (`r.Advice.Why += ...`).
+
+**Cambio en el motor** (`internal/engine/plan/analyze.go`):
+
+1. `Advice` gana `Reasons []string`, una afirmación completa por elemento. `advise` las produce
+   y `Analyze` **añade** la frase del reinicio como un elemento más, en vez de concatenar.
+2. `Why` se mantiene y pasa a ser la unión de `Reasons` separadas por espacio. Así la app de
+   barra de menús y la salida de texto siguen funcionando sin tocarlas, con el mismo resultado
+   byte a byte que hoy.
+3. `Advice` **no está en `api/v1`**: esto no toca el contrato con la factoría. Confirmado.
+
+**Cambio en la web** (`cmd/aisched/web/index.html`):
+
+4. El consejo se pinta como lista, un `Reasons` por línea, con una marca discreta por línea.
+   Nada de emoji de color: la página ya tiene su escala de estados (`STATUS`, `SEV`) y meter
+   otro vocabulario visual la empeora.
+5. **Progreso del día en una sola cifra legible.** Hoy son dos trozos separados («Objetivo de
+   hoy · 48 pts» y «· llevas 15 desde las 09:00»). Pasa a leerse `15 / 48 pts`, con la hora de
+   inicio como texto secundario. Si `today.done` es nulo **no se escribe un cero**: se escribe
+   que no se sabe, que es lo que significa.
+6. **Resumen global encima de las tarjetas**: una línea con el objetivo de hoy por cuenta
+   («Hoy: 48 personal-codex · 34 cliente-1 · 34 personal-claude»). Es un resumen, no una suma:
+   **las cuotas de cuentas distintas no se agregan nunca**, ni aquí ni en ningún sitio.
+7. **La franja de reinicios en riesgo se reescribe para que se entienda.** Hoy dice «canjear el
+   viernes 11, al llegar al 100 % · 0 de 100 puntos en juego», que no se lee. Pasa a tres
+   campos separados y etiquetados: cuándo canjear, qué condición hay que cumplir antes, y
+   cuánto salva. Y **usa `value_at_ceiling`**, que ya está en `/api/plan` desde `C-17`: el «0»
+   del ejemplo es el valor al ritmo normal, y al ritmo que el plan recomienda son 54.
+8. **La línea de procedencia se queda.** Se puede empequeñecer, atenuar o mover al pie de la
+   tarjeta, pero no se quita: de dónde sale el dato y cuánto hace que se leyó es una regla del
+   proyecto, no decoración. Una cifra sin procedencia no se puede auditar, y la mitad de los
+   errores de esta herramienta se han cazado mirando esa línea.
+
+**Aceptación**:
+
+1. Con los datos reales del 2026-12-10, la tarjeta de `personal-codex` muestra las tres
+   afirmaciones del ejemplo en **tres líneas distintas**.
+2. `Why` sigue produciendo exactamente la misma cadena que antes del cambio: comparación byte a
+   byte de la salida de `aisched plan` con el binario anterior y el nuevo, sobre una copia de la
+   base y con los colectores en vivo apagados, en ejecuciones seguidas.
+3. La app de barra de menús **no se toca** y sigue mostrando el mismo texto.
+4. El progreso del día con `today.done` nulo no escribe «0»: escribe que no hay dato.
+5. La franja de riesgo del 2026-12-10 enseña 54 para el reinicio de Codex, no 0.
+6. El resumen global no suma cuotas de cuentas distintas y desaparece si solo hay una cuenta.
+7. La línea de procedencia sigue presente en todas las tarjetas, con fuente y antigüedad.
+8. `make check` en verde, `gofmt` limpio y `TestServerExtractionRegression` pasa.
+
+Fuera de alcance: rediseñar el calendario, tocar la app de barra de menús y cambiar qué
+aconseja el motor. Solo cambia **cómo se presenta** lo que ya se calcula.
+
+---
+
 ## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta
