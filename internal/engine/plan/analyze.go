@@ -300,7 +300,23 @@ func statusFor(value float64) string {
 type Advice struct {
 	Severity string `json:"severity"` // urgente | accion | espera | ok | info
 	Text     string `json:"text"`
-	Why      string `json:"why"`
+	// Why es la unión de Reasons separada por un espacio. Se mantiene porque la salida de
+	// texto y la app de barra de menús muestran el motivo como una sola cadena.
+	Why string `json:"why"`
+	// Reasons: una afirmación completa por elemento, para que la interfaz pueda pintarlas
+	// en líneas distintas en vez de como un párrafo corrido.
+	Reasons []string `json:"reasons"`
+}
+
+// newAdvice compone un consejo a partir de sus afirmaciones y deja Why como su unión.
+func newAdvice(severity, text string, reasons ...string) Advice {
+	return Advice{Severity: severity, Text: text, Why: strings.Join(reasons, " "), Reasons: reasons}
+}
+
+// addReason añade una afirmación al final y rehace Why, que sigue siendo su unión.
+func (a *Advice) addReason(reason string) {
+	a.Reasons = append(a.Reasons, reason)
+	a.Why = strings.Join(a.Reasons, " ")
 }
 
 // Today: objetivo del día y lo que ya se lleva hecho.
@@ -398,9 +414,9 @@ func Analyze(st State, p Params) Report {
 	for _, c := range r.Credits {
 		if c.partial {
 			if math.Abs(c.ValueAtCeiling-c.Value) > 1e-9 {
-				r.Advice.Why += fmt.Sprintf(" Apretando salvas ~%.0f de 100 puntos del reinicio «%s»; a tu ritmo normal, ~%.0f.", c.ValueAtCeiling, c.Title, c.Value)
+				r.Advice.addReason(fmt.Sprintf("Apretando salvas ~%.0f de 100 puntos del reinicio «%s»; a tu ritmo normal, ~%.0f.", c.ValueAtCeiling, c.Title, c.Value))
 			} else {
-				r.Advice.Why += fmt.Sprintf(" A tu ritmo normal salvas ~%.0f de 100 puntos del reinicio «%s».", c.Value, c.Title)
+				r.Advice.addReason(fmt.Sprintf("A tu ritmo normal salvas ~%.0f de 100 puntos del reinicio «%s».", c.Value, c.Title))
 			}
 		}
 	}
@@ -482,23 +498,24 @@ func advise(st State, r Report, p Params) Advice {
 	// 1. Semana agotada con un reinicio útil: canjear ya.
 	if st.WeeklyStarted && st.WeeklyUsed >= 99 && next != nil && st.Now.Before(next.UsefulExpiry) &&
 		!next.RedeemAt.After(st.Now.Add(30*time.Minute)) {
-		return Advice{"accion", "Canjea ahora el reinicio",
-			fmt.Sprintf("La semana está agotada y el reinicio sirve hasta el %s. Cada hora que esperes es tiempo muerto.", date(next.UsefulExpiry))}
+		return newAdvice("accion", "Canjea ahora el reinicio",
+			fmt.Sprintf("La semana está agotada y el reinicio sirve hasta el %s.", date(next.UsefulExpiry)),
+			"Cada hora que esperes es tiempo muerto.")
 	}
 	// 2. Capacidad perdiéndose en menos de 24 h.
 	if r.Week.Started && r.Week.Lost >= 1 && r.Week.ResetsAt.Sub(st.Now) <= 24*time.Hour {
-		return Advice{"urgente", fmt.Sprintf("Exprime hasta las %s: se pierden ~%.0f puntos", clock(r.Week.ResetsAt), r.Week.Lost),
-			fmt.Sprintf("La semana va al %s %% y se reinicia a las %s. Caben ~%.0f puntos más; el resto ya no da tiempo.",
-				comma(st.WeeklyUsed), clock(r.Week.ResetsAt), r.Week.Reachable)}
+		return newAdvice("urgente", fmt.Sprintf("Exprime hasta las %s: se pierden ~%.0f puntos", clock(r.Week.ResetsAt), r.Week.Lost),
+			fmt.Sprintf("La semana va al %s %% y se reinicia a las %s.", comma(st.WeeklyUsed), clock(r.Week.ResetsAt)),
+			fmt.Sprintf("Caben ~%.0f puntos más; el resto ya no da tiempo.", r.Week.Reachable))
 	}
 	// 3. Último momento para arrancar la fase de gasto de un reinicio.
 	if next != nil && !next.LatestStart.IsZero() && next.LatestStart.Sub(st.Now) <= 24*time.Hour {
-		return Advice{"urgente", "Empieza a gastar hoy para no perder el reinicio",
-			fmt.Sprintf("Para llegar al 100 %% antes del %s tienes que empezar como tarde el %s.", date(next.UsefulExpiry), date(next.LatestStart))}
+		return newAdvice("urgente", "Empieza a gastar hoy para no perder el reinicio",
+			fmt.Sprintf("Para llegar al 100 %% antes del %s tienes que empezar como tarde el %s.", date(next.UsefulExpiry), date(next.LatestStart)))
 	}
 	// 4. Ventana corta agotada.
 	if st.Session.Started && st.Session.UsedPercent >= 99 && st.Session.ResetsAt.After(st.Now) {
-		return Advice{"espera", "Espera a las " + clock(st.Session.ResetsAt), "La ventana de 5 h está agotada; a esa hora se abre la siguiente."}
+		return newAdvice("espera", "Espera a las "+clock(st.Session.ResetsAt), "La ventana de 5 h está agotada; a esa hora se abre la siguiente.")
 	}
 	// 5. Objetivo de hoy pendiente.
 	pending := r.Today.Target
@@ -506,26 +523,31 @@ func advise(st State, r Report, p Params) Advice {
 		pending -= *r.Today.Done
 	}
 	if pending >= 0.5 {
-		why := "Hoy cabe 1 ventana."
+		reasons := []string{"Hoy cabe 1 ventana."}
 		if count := len(r.Today.Slots); count != 1 {
-			why = fmt.Sprintf("Hoy caben %d ventanas.", count)
+			reasons = []string{fmt.Sprintf("Hoy caben %d ventanas.", count)}
 		}
 		if next != nil && !next.RedeemAt.IsZero() {
-			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
+			// Dos afirmaciones: cuándo se llega al 100 % y hasta cuándo sirve el canje.
+			// Unidas por un espacio forman la frase de siempre.
+			reasons = []string{
+				fmt.Sprintf("Llegando al 100 %% el %s", date(next.RedeemAt)),
+				fmt.Sprintf("canjeas el reinicio antes del %s.", date(next.UsefulExpiry)),
+			}
 		}
 		if r.Week.Stretch && (len(r.Today.Slots) > p.WindowsPerDay || !p.dayAvailable(st.Now.In(p.Location).Weekday())) {
-			why = fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos. %s",
-				len(r.Today.Slots), r.Week.StretchGain, why)
+			reasons = append([]string{fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos.",
+				len(r.Today.Slots), r.Week.StretchGain)}, reasons...)
 		}
-		return Advice{"accion", fmt.Sprintf("Abre sesión: objetivo de hoy %.0f puntos", r.Today.Target), why}
+		return newAdvice("accion", fmt.Sprintf("Abre sesión: objetivo de hoy %.0f puntos", r.Today.Target), reasons...)
 	}
 	if !st.WeeklyStarted {
-		return Advice{"info", "Semana sin empezar", "El reloj semanal no corre hasta el primer uso; no se está perdiendo nada."}
+		return newAdvice("info", "Semana sin empezar", "El reloj semanal no corre hasta el primer uso; no se está perdiendo nada.")
 	}
 	if len(r.Today.Slots) == 0 && r.Today.Target == 0 && st.WeeklyUsed < 100 {
-		return Advice{"ok", "No hay sesiones previstas hoy", "El plan reparte el saldo entre los días que quedan hasta el reinicio."}
+		return newAdvice("ok", "No hay sesiones previstas hoy", "El plan reparte el saldo entre los días que quedan hasta el reinicio.")
 	}
-	return Advice{"ok", "Objetivo de hoy cumplido, para", "Gastar más hoy no adelanta nada: el límite de ventanas del día ya está cubierto."}
+	return newAdvice("ok", "Objetivo de hoy cumplido, para", "Gastar más hoy no adelanta nada: el límite de ventanas del día ya está cubierto.")
 }
 
 func comma(v float64) string {

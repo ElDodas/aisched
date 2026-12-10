@@ -111,6 +111,8 @@ provisional.
 | Qué | Se supone que hace | Cómo lo compruebas | Estado |
 |---|---|---|---|
 | Web local | Calendario de dos o cuatro semanas, con y sin canjear, y resumen de cuatro semanas naturales | `http://127.0.0.1:8742` | hecho |
+| Tarjeta de cuenta | Consejo por líneas, progreso del día en una cifra, procedencia y antigüedad al pie | Una cuenta sin dato de lo hecho hoy no muestra un cero | hecho |
+| Reinicios en riesgo | Franja plegable encima del calendario con cuándo canjear, qué hace falta antes y cuánto salva al ritmo recomendado | Sin reinicios en riesgo no se renderiza nada | hecho |
 | Resumen mensual | Semanas ancladas en lunes, con planificado, **perdido** y heredado a la siguiente. Nunca "disponible", que confundía dos magnitudes | Terminal y web dan las **mismas** cuatro semanas | hecho |
 | App de barra de menús | Cuota a la vista sin abrir nada (ADR-005, Swift, sin dependencias) | El icono en la barra | hecho |
 | Datos servidos | Se recalculan **como mucho cada 5 minutos**; con un minuto, la API de Claude devolvía `429` | `--refresh` lo cambia | hecho |
@@ -133,6 +135,12 @@ respeta el mismo límite.
 Si un reinicio se aprovecha parcialmente, el consejo muestra los puntos estimados al ritmo
 recomendado y al normal cuando difieren. El panel de macOS muestra el rendimiento al ritmo
 recomendado.
+
+El motor publica el consejo como una lista de afirmaciones (`Advice.Reasons`) y, además,
+unidas en una sola cadena (`Advice.Why`) para la terminal y la barra de menús. La web pinta
+una afirmación por línea, funde el objetivo del día y lo hecho en una sola cifra
+(`15 / 48 pts`) y, encima de las tarjetas, lista el objetivo de hoy cuenta por cuenta: es un
+resumen, nunca una suma de cuotas de cuentas distintas.
 
 ---
 

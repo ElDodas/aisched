@@ -2412,7 +2412,7 @@ menús, que tiene su propio panel.
 
 ---
 
-### C-20 · La tarjeta de cuenta se lee por partes, no como un párrafo · prioridad media
+### C-20 · La tarjeta de cuenta se lee por partes, no como un párrafo · prioridad media · en revisión · Claude
 
 Hoy el consejo de cada cuenta es un párrafo corrido, metido entre el titular en color y el
 objetivo del día. Un ejemplo real del 2026-12-10:
