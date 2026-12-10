@@ -2849,7 +2849,7 @@ Pendiente: el texto de la web que sigue diciendo «al llegar al 100 %» pasa a `
 
 ---
 
-### C-26 · La web no dice «al llegar al 100 %» en un canje parcial · prioridad media
+### C-26 · La web no dice «al llegar al 100 %» en un canje parcial · prioridad media · hecha · pendiente de revisión
 
 `cmd/aisched/web/index.html`, en torno a las líneas 635 y 711, escribe «al llegar al 100 %»
 junto a `redeem_at`, también en un canje parcial. Ahí se repite en la web la misma mentira que
@@ -2866,6 +2866,38 @@ hay que justificarlo.
 2. En un canje completo el texto no cambia.
 3. Hay una prueba de la web, o del arnés de node, con los dos casos.
 4. `make check` en verde.
+
+#### Resultado
+
+Hecho el 2026-12-10.
+
+- **Campo nuevo, justificado.** Los campos que ya existían no distinguen «llega al 100 % y
+  canjea» de «canjea antes de llegar»:
+  - `value < 100` (lo que sería `partial`) también se da en el primer reinicio de
+    `personal-codex`, que llega al 100 % el viernes y salva 0 a ritmo normal;
+  - `redeem_at` frente a `useful_expiry` no basta: el canje parcial queda 15 minutos antes, o
+    en «ahora» si ya no hay margen;
+  - `advice.reasons` solo habla del primer reinicio, y solo en una rama del consejo.
+
+  Por eso `Credit.early` pasa a `Credit.Early`, con `json:"early,omitempty"`. Sale solo en
+  `/api/plan` y en `plan --format json`, y solo en un canje parcial. `api/v1` no cambia,
+  porque `v1.Risk` se construye campo a campo. El golden `api-plan.json` tampoco cambia.
+- **Web.** Con `early`:
+  - la tabla escribe «…, antes de que caduque, aunque no hayas llegado al 100 %»;
+  - la franja escribe «Antes hay que: gastar lo que dé: no llegarás al 100 % antes de que
+    caduque».
+
+  El porcentaje ya está en la misma fila (columna Valor) y en el campo «Salva» de la franja.
+  Ese campo usa `value_at_ceiling`, que es la misma cifra que da «Llegarás al ~X %». Sin
+  `early`, el HTML generado es idéntico byte a byte al de `HEAD`.
+- **Pruebas.** Nueva: `TestCreditJSONMarksEarlyRedemption` (parcial y completo).
+- **Arnés de node.** Se ejecutó el `<script>` real con `TZ=Europe/Madrid` y el JSON del
+  binario nuevo, sobre una copia de `aisched.db` y sin colectores de API:
+  - pasan 7 de 7 comprobaciones;
+  - con el `index.html` de `HEAD` fallan las 2 del canje parcial;
+  - `personal-claude` (parcial, ~48) ya no dice «100 %» como llegada;
+  - `personal-codex` (dos canjes completos, uno con valor 0) conserva el texto.
+- `make check` en verde, `gofmt -l .` limpio y `TestServerExtractionRegression` pasa.
 
 ---
 

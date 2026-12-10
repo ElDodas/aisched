@@ -208,7 +208,7 @@ func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params,
 		need := math.Max(0, 100-used)
 		// El canje parcial deja de gastar en RedeemAt, con margen ante la caducidad.
 		spendBy := c.UsefulExpiry
-		if c.early {
+		if c.Early {
 			spendBy = c.RedeemAt
 		}
 		slots := project(t, spendBy, session, need, p, opened, limits)
@@ -227,7 +227,7 @@ func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params,
 		}
 		spent = math.Min(100, used+Total(slots))
 		if !reached || !at.Before(c.UsefulExpiry) {
-			if !c.early || !c.DeclaredExpiry.Before(st.WeeklyReset) {
+			if !c.Early || !c.DeclaredExpiry.Before(st.WeeklyReset) {
 				w.slots = append(w.slots, slots...)
 				return w
 			}

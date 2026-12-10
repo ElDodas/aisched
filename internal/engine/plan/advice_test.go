@@ -1,6 +1,7 @@
 package plan
 
 import (
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"regexp"
@@ -214,7 +215,7 @@ func TestPartialRedemptionAdviceTellsTheTruth(t *testing.T) {
 			st.Credits = []model.ResetCredit{credit("c1", model.Claude, st.Now.Add(-time.Hour), expiry)}
 			r := Analyze(st, tc.p)
 			c := r.Credits[0]
-			if !c.early || c.Value >= 100 || c.Status == Unsalvable {
+			if !c.Early || c.Value >= 100 || c.Status == Unsalvable {
 				t.Fatalf("credit = %+v, want a partial redemption", c)
 			}
 			if limit := c.DeclaredExpiry.Add(-partialRedeemMargin); c.RedeemAt.After(limit) {
@@ -265,5 +266,45 @@ func TestPartialRedemptionAdviceTellsTheTruth(t *testing.T) {
 	want := fmt.Sprintf("Llegarás al ~%.0f %% el jueves 10 a las 22:45.", c.Value)
 	if c.Value != c.ValueAtCeiling || r.Advice.Reasons[0] != want {
 		t.Fatalf("credit = %+v, reasons = %q, want %q first", c, r.Advice.Reasons, want)
+	}
+}
+
+// C-26: la web lee `early` del JSON de /api/plan para no escribir «al llegar al 100 %» junto
+// a un canje parcial. Value < 100 no basta: un canje que llega al 100 % también puede salvar
+// menos de 100. Un canje completo no lleva el campo.
+func TestCreditJSONMarksEarlyRedemption(t *testing.T) {
+	base := State{
+		Now: at("2026-12-10 16:26"), WeeklyStarted: true, WeeklyUsed: 38,
+		WeeklyReset: at("2026-12-17 04:00"),
+		Session:     Session{Started: true, UsedPercent: 94.6, ResetsAt: at("2026-12-10 21:00")},
+	}
+	p := Defaults(model.Claude, madrid)
+	p.PointsPerWindow = 13.548387096774192
+	for _, tc := range []struct {
+		name   string
+		expiry time.Time
+		early  bool
+	}{
+		{"parcial", at("2026-12-10 23:00"), true},
+		{"completo", at("2026-12-31 23:00"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := base
+			st.Credits = []model.ResetCredit{credit("c1", model.Claude, st.Now.Add(-time.Hour), tc.expiry)}
+			c := Analyze(st, p).Credits[0]
+			if c.Early != tc.early || c.Status == Unsalvable || c.RedeemAt.IsZero() {
+				t.Fatalf("credit = %+v, want early = %v", c, tc.early)
+			}
+			b, err := json.Marshal(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), `"early":true`) != tc.early {
+				t.Fatalf("json = %s, want early = %v", b, tc.early)
+			}
+			if !tc.early && strings.Contains(string(b), `"early"`) {
+				t.Fatalf("json = %s, a full redemption must omit early", b)
+			}
+		})
 	}
 }
