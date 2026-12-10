@@ -128,6 +128,22 @@ code{font:12.5px ui-monospace,"SF Mono",Menlo,monospace;background:var(--dead);p
 .week-summary:last-child{border-bottom:0}
 .week-summary span{flex:none;color:var(--month-color)}
 .week-summary .month-dot{margin-right:4px;width:7px;height:7px}
+/* El día del mes se puede abrir: botón de verdad, sin perder el aspecto de celda. */
+button.month-day{appearance:none;-webkit-appearance:none;font:inherit;color:inherit;background:none;
+  border:0;border-bottom:1px solid var(--line);border-right:1px solid var(--line);
+  text-align:left;cursor:pointer}
+button.month-day:focus-visible{outline:2px solid var(--ink);outline-offset:-3px}
+button.month-day[aria-expanded="true"]{box-shadow:inset 0 0 0 2px var(--line)}
+/* El detalle se abre debajo de la semana: con él cerrado la rejilla mide lo mismo que antes. */
+.month-detail{grid-column:1/-1;margin:0;padding:7px 9px;border-bottom:1px solid var(--line);
+  background:color-mix(in srgb,var(--dead) 45%,transparent);font-size:12.5px}
+.month-detail[hidden]{display:none}
+.month-detail-day{display:block;font-size:12px;margin-bottom:4px}
+.month-detail-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:2px 0;
+  color:var(--month-color)}
+.month-detail-row b{min-width:150px}
+.month-detail-row span{color:var(--ink);font-variant-numeric:tabular-nums}
+.month-detail-row .month-marker{color:var(--month-color)}
 .month{min-width:540px}
 .month small{display:block;color:var(--muted)}
 .cell{position:relative;display:flex;flex-direction:column;gap:4px}
@@ -173,6 +189,21 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
 .instr.urgente{color:var(--bad)} .instr.ok{color:var(--ok)} .instr.espera,.instr.info{color:var(--muted)}
 .skip{color:var(--muted);font-size:14px;margin:12px 0}
 .note{font-size:12.5px;color:var(--muted);margin:10px 0 22px}
+
+/* Franja de reinicios en riesgo: encima del calendario y solo cuando hay algo que decir. */
+.riskband{background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);
+  border-radius:12px;padding:9px 12px;margin:24px 0 0}
+.riskband-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:0;border:0;
+  background:none;font:inherit;font-weight:650;color:var(--warn);text-align:left;cursor:pointer}
+.riskband-toggle:focus-visible{outline:2px solid var(--warn);outline-offset:3px;border-radius:4px}
+.riskband-caret{line-height:1}
+.riskband-toggle[aria-expanded="false"] .riskband-caret{transform:rotate(-90deg)}
+.riskband-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:5px;
+  font-size:13.5px}
+.riskband-list[hidden]{display:none}
+.riskband-list li{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap}
+.riskband-list b{min-width:150px}
+.riskband-sep{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -187,6 +218,8 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
 
   <h2>Ahora</h2>
   <div class="cards" id="cards"></div>
+
+  <div id="riskBand"></div>
 
   <h2>Calendario</h2>
   <div class="calhead">
@@ -361,15 +394,22 @@ function monthColors() {
   return colors;
 }
 
+const longDate = date =>
+  date.toLocaleDateString('es-ES', {weekday: 'long', day: 'numeric', month: 'long'});
+
+// monthDay pinta la celda del día y, si hay algo planificado, el detalle que la celda abre.
+// Los `title` se quedan: el detalle añade una forma de leerlos sin el tooltip del navegador.
 function monthDay(date, today, accounts) {
   const isToday = sameDay(date, today);
   const dateKey = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
     .map(n => String(n).padStart(2, '0')).join('-');
   const occursToday = value => value && sameDay(D(value), date);
-  const rows = [], markers = [];
+  const rows = [], markers = [], detail = [];
   for (const {name, color, timeline, credits, deadDates} of accounts) {
     const slots = (timeline.slots || []).filter(slot => occursToday(slot.start));
-    const slotTitle = slot => `${name} · ${hm(D(slot.start))}–${hm(D(slot.end))} · ${num(slot.points)} pts`;
+    const clock = slot => `${hm(D(slot.start))}–${hm(D(slot.end))} · ${num(slot.points)} pts`;
+    const slotTitle = slot => `${name} · ${clock(slot)}`;
+    const lines = [];
     if (slots.length) {
       const dots = slots.slice(0, 4)
         .map(slot => `<span class="month-dot" title="${esc(slotTitle(slot))}"></span>`).join('');
@@ -377,20 +417,54 @@ function monthDay(date, today, accounts) {
       const overflow = extra.length
         ? `<span class="month-extra" title="${esc(extra.map(slotTitle).join('\n'))}">+${extra.length}</span>` : '';
       rows.push(`<div class="month-dots" ${monthColor(color)}>${dots}${overflow}</div>`);
+      lines.push(...slots.map(slot => `<span>${esc(clock(slot))}</span>`));
     }
     const marker = (kind, time) => {
-      const title = `${name} · ${MONTH_MARKERS[kind][1]}${time ? ' · ' + hm(D(time)) : ''}`;
+      const label = MONTH_MARKERS[kind][1];
+      const when = time ? ' · ' + hm(D(time)) : '';
+      const title = `${name} · ${label}${when}`;
       markers.push(monthMarker(kind, `${monthColor(color)} title="${esc(title)}"`));
+      lines.push(`<span>${monthMarker(kind, 'aria-hidden="true"')}${esc(label + when)}</span>`);
     };
     (timeline.redeems || []).filter(occursToday).forEach(time => marker('redeem', time));
     (timeline.resets || []).filter(occursToday).forEach(time => marker('reset', time));
     credits.filter(c => c.status !== 'no_salvable' && occursToday(c.useful_expiry))
       .forEach(c => marker('expiry', c.useful_expiry));
     if (deadDates.has(dateKey)) marker('dead');
+    if (lines.length) {
+      detail.push(`<div class="month-detail-row" ${monthColor(color)}><b>${esc(name)}</b>${lines.join('')}</div>`);
+    }
   }
   const classes = `${weekendClass(date)}${date < today ? ' past' : ''}${isToday ? ' today' : ''}`;
-  return `<div class="cell month-day${classes}"><time class="month-date" datetime="${dateKey}"${isToday ? ' aria-current="date"' : ''}>${date.getDate()}</time>`
-    + rows.join('') + (markers.length ? `<div class="month-markers">${markers.join('')}</div>` : '') + '</div>';
+  const inner = `<time class="month-date" datetime="${dateKey}"${isToday ? ' aria-current="date"' : ''}>${date.getDate()}</time>`
+    + rows.join('') + (markers.length ? `<div class="month-markers">${markers.join('')}</div>` : '');
+  // Un día sin nada planificado no es un control: no recibe foco y no se abre.
+  if (!detail.length) return {cell: `<div class="cell month-day${classes}">${inner}</div>`};
+  const id = `month-detail-${dateKey}`, label = longDate(date);
+  return {
+    cell: `<button type="button" class="cell month-day${classes}" data-day="${dateKey}"`
+      + ` aria-expanded="false" aria-controls="${id}" aria-label="${esc(label)}">${inner}</button>`,
+    detail: `<div class="month-detail" id="${id}" role="group" aria-label="${esc(label)}" hidden>`
+      + `<b class="month-detail-day">${esc(label)}</b>${detail.join('')}</div>`
+  };
+}
+
+let openMonthDay = null;
+const monthDayButtons = () => document.querySelectorAll('.month-day[aria-expanded]');
+
+// Refleja el día abierto en el DOM. Se vuelve a aplicar tras cada repintado del calendario.
+function applyMonthDay() {
+  for (const button of monthDayButtons()) {
+    const open = button.dataset.day === openMonthDay;
+    button.setAttribute('aria-expanded', String(open));
+    const detail = $(button.getAttribute('aria-controls'));
+    if (detail) detail.hidden = !open;
+  }
+}
+
+function setOpenMonthDay(dateKey) {
+  openMonthDay = dateKey;
+  applyMonthDay();
 }
 
 function monthCalendar(days, today, plans, withRedeems) {
@@ -398,7 +472,8 @@ function monthCalendar(days, today, plans, withRedeems) {
   const accounts = plans.map(({account, report}) => {
     const timeline = (withRedeems ? report.calendar_month : report.calendar_month_no_redeem) || {};
     return {
-      name: Object.hasOwn(NAMES, account.id) ? NAMES[account.id] : account.id,
+      // NAMES es un Proxy: `Object.hasOwn` se saltaba el nombre de las cuentas de cliente.
+      name: NAMES[account.id] || account.id,
       color: colors.get(account.id),
       timeline,
       credits: withRedeems ? report.credits || [] : [],
@@ -413,7 +488,9 @@ function monthCalendar(days, today, plans, withRedeems) {
   let html = days.slice(0, 7).map(d =>
     `<div class="month-heading${weekendClass(d)}">${WD[d.getDay()]}</div>`).join('');
   for (let week = 0; week < 4; week++) {
-    const cells = days.slice(week * 7, (week + 1) * 7).map(d => monthDay(d, today, accounts)).join('');
+    const parts = days.slice(week * 7, (week + 1) * 7).map(d => monthDay(d, today, accounts));
+    const cells = parts.map(part => part.cell).join('');
+    const details = parts.map(part => part.detail || '').join('');
     const summary = accounts.map(({name, color, weeks}) => {
       const w = weeks[week];
       const totals = w
@@ -421,7 +498,7 @@ function monthCalendar(days, today, plans, withRedeems) {
         : 'sin resumen';
       return `<span ${monthColor(color)}><i class="month-dot" aria-hidden="true"></i>${esc(name)} ${totals}</span>`;
     }).join('');
-    html += `<div class="month-week">${cells}</div><p class="week-summary">${summary}</p>`;
+    html += `<div class="month-week">${cells}</div>${details}<p class="week-summary">${summary}</p>`;
   }
   return `<div class="month-calendar">${html}</div>`;
 }
@@ -448,6 +525,7 @@ function calendar() {
     new Date(start.getFullYear(), start.getMonth(), start.getDate() + i));
   if (isMonth) {
     cal.innerHTML = monthCalendar(days, today, accounts, withRedeems);
+    applyMonthDay();
     $('gain').innerHTML = 'Resúmenes semanales estimados con los canjes del plan';
     return;
   }
@@ -505,6 +583,76 @@ function credits() {
   $('credits').innerHTML = rows.join('') || '<tr><td colspan="6" style="color:var(--muted)">Sin reinicios disponibles.</td></tr>';
 }
 
+// 72 h: el margen con el que el aviso aún deja tiempo a gastar, canjear y volver a gastar.
+const RISK_SOON = 72 * 3600 * 1000;
+
+// Reinicios con decisión pendiente: en riesgo, o a menos de 72 h de la caducidad útil.
+// Un `no_salvable` no entra: ya no hay nada que decidir.
+function riskyCredits(ap) {
+  const now = Date.now();
+  return (ap.report?.credits || []).filter(c => {
+    if (c.status === 'no_salvable') return false;
+    const expiry = D(c.useful_expiry);
+    const soon = valid(expiry) && expiry - now >= 0 && expiry - now <= RISK_SOON;
+    return c.status === 'en_riesgo' || soon;
+  });
+}
+
+// La cifra hereda la precisión de los puntos por ventana: sin etiqueta no se publica como
+// medida, y un valor ausente no se pinta como cero.
+function creditStake(ap, c) {
+  const confidence = ap.window_points?.confidence;
+  if (c.value == null || (confidence !== 'estimated' && confidence !== 'confirmed')) {
+    return 'puntos en juego: sin dato';
+  }
+  return `${num(c.value, 0)} de 100 puntos en juego` + (confidence === 'estimated' ? ' (estimado)' : '');
+}
+
+const riskBandKey = 'aisched.riskBand';
+let riskBandOpen = true;
+try {
+  if (localStorage.getItem(riskBandKey) === 'collapsed') riskBandOpen = false;
+} catch {
+  // La franja se muestra desplegada cuando el navegador bloquea el almacenamiento.
+}
+
+function setRiskBand(open) {
+  riskBandOpen = open;
+  try { localStorage.setItem(riskBandKey, open ? 'open' : 'collapsed'); } catch {
+    // El pliegue se mantiene en memoria durante esta visita.
+  }
+  const toggle = $('riskToggle');
+  if (!toggle) return;
+  toggle.setAttribute('aria-expanded', String(open));
+  $('riskList').hidden = !open;
+}
+
+function riskBand() {
+  const entries = sortedAccounts().filter(ap => ap.report)
+    .map(ap => ({ap, credits: riskyCredits(ap)})).filter(entry => entry.credits.length);
+  // Sin reinicios en riesgo no se renderiza nada: una franja que siempre está deja de leerse.
+  if (!entries.length) { $('riskBand').innerHTML = ''; return; }
+  const count = entries.reduce((total, entry) => total + entry.credits.length, 0);
+  const lines = entries.map(({ap, credits}) => {
+    const name = esc(NAMES[ap.account.id] || ap.account.id);
+    const items = credits.map(c => {
+      const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
+      const redeem = c.redeem_at
+        ? `canjear ${day(D(c.redeem_at))}, al llegar al 100 %`
+        : 'sin hora de canje todavía';
+      return `<span class="st ${cls}">${label}</span><span>${esc(redeem)}</span>`
+        + `<span>${esc(creditStake(ap, c))}</span>`;
+    }).join('<span class="riskband-sep">·</span>');
+    return `<li><b>${name}</b>${items}</li>`;
+  }).join('');
+  $('riskBand').innerHTML = `<section class="riskband">
+    <button type="button" class="riskband-toggle" id="riskToggle" aria-expanded="${riskBandOpen}" aria-controls="riskList">
+      <span class="riskband-caret" aria-hidden="true">▾</span>${count} ${count === 1 ? 'reinicio' : 'reinicios'} en riesgo</button>
+    <ul class="riskband-list" id="riskList"${riskBandOpen ? '' : ' hidden'}>${lines}</ul>
+  </section>`;
+  $('riskToggle').onclick = () => setRiskBand(!riskBandOpen);
+}
+
 function foot() {
   const items = ['<b>No hay botón de canjear.</b> El canje lo haces tú en claude.ai o en la web de Codex.',
     '"Caduca de verdad" = lo que llegue antes: la caducidad que dice el proveedor o el reinicio natural de la semana en la que se canjea.'];
@@ -526,7 +674,7 @@ function render() {
   if (!data) return;
   const order = sortedAccounts();
   $('cards').innerHTML = order.map((ap, i) => card(ap, i === 0 && order.length > 1)).join('');
-  calendar(); month(); credits(); foot();
+  riskBand(); calendar(); month(); credits(); foot();
   const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
   $('fresh').innerHTML = mins > 6 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
 }
@@ -562,6 +710,22 @@ function setCalendarView(view) {
 }
 $('bTwoWeeks').onclick = () => setCalendarView('twoWeeks');
 $('bMonth').onclick = () => setCalendarView('month');
+
+// Un día del mes se abre al pulsarlo y se cierra con Esc, pulsando fuera o pulsándolo otra vez.
+// La escucha va en el contenedor porque el calendario se repinta cada minuto.
+$('cal').addEventListener('click', event => {
+  const button = event.target.closest('.month-day[aria-expanded]');
+  if (button) setOpenMonthDay(button.dataset.day === openMonthDay ? null : button.dataset.day);
+});
+document.addEventListener('click', event => {
+  if (openMonthDay && !event.target.closest('.month-calendar')) setOpenMonthDay(null);
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !openMonthDay) return;
+  const button = document.querySelector(`.month-day[data-day="${openMonthDay}"]`);
+  setOpenMonthDay(null);
+  if (button) button.focus();
+});
 calendar();
 tick(); setInterval(tick, 30000);
 load(); setInterval(load, 60000);
