@@ -229,7 +229,7 @@ func rescueCredits(st State, p Params) []Credit {
 			continue
 		}
 		extra := fmt.Sprintf("exige hasta %d ventanas al día", sp.WindowsPerDay)
-		if !p.Weekends {
+		if !p.WeekendsAvailable() && sp.WeekendsAvailable() {
 			extra += " y usar el fin de semana"
 		}
 		out[i].Assumption = extra + "; " + out[i].Assumption
@@ -501,7 +501,7 @@ func advise(st State, r Report, p Params) Advice {
 		if next != nil && !next.RedeemAt.IsZero() {
 			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
 		}
-		if r.Week.Stretch && (len(r.Today.Slots) > p.WindowsPerDay || !p.dayAvailable(st.Now.In(p.Location))) {
+		if r.Week.Stretch && (len(r.Today.Slots) > p.WindowsPerDay || !p.dayAvailable(st.Now.In(p.Location).Weekday())) {
 			why = fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos. %s",
 				len(r.Today.Slots), r.Week.StretchGain, why)
 		}

@@ -184,6 +184,15 @@ El fichero de configuración decide qué se consulta. `allow_codex_api` y `allow
 autorizan la lectura de las API de uso; sin ellos solo se leen ficheros locales y el
 planificador funciona igual, con datos algo más antiguos.
 
+La sección opcional `[availability]` define las franjas en hora local y los límites
+diarios de ventanas. Usa `weekdays` y `weekend` para los dos grupos o la clave de un día,
+como `friday`, para sustituir sus franjas. Por omisión, se puede abrir de 09:00 a
+medianoche, con dos ventanas al día y hasta tres cuando hay cuota en riesgo.
+`weekend_mode` admite `at_risk` (por omisión), `always` o `never`. Consulta el
+[ejemplo de configuración](config.example.toml).
+`aisched serve` relee la disponibilidad al reconstruir el plan. Si una edición es
+inválida, conserva la última disponibilidad válida y muestra un aviso.
+
 ### Qué sale de tu equipo
 
 Nada, salvo las consultas de cuota a los propios proveedores. La base de datos es un

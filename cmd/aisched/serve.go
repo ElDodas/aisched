@@ -108,7 +108,19 @@ func newServeHandler(c config.Config, now func() time.Time, refresh time.Duratio
 	}
 	accounts := c.EffectiveAccounts()
 	s := server.New(db, func(ctx context.Context) ([]server.AccountPlan, error) {
-		return buildPlansWithStore(ctx, db, c, now, accounts, o)
-	}, server.Options{Web: web, Now: now, Refresh: refresh, AllowedHosts: c.ServeAllowedHosts, Accounts: accounts})
+		var warning string
+		if availability, err := config.ReadAvailability(c.File); err != nil {
+			warning = fmt.Sprintf("Se conserva la última disponibilidad válida. Revisa config.toml (%v).", err)
+		} else if c.File != "" {
+			c.Availability = availability
+		}
+		plans, err := buildPlansWithStore(ctx, db, c, now, accounts, o)
+		if warning != "" {
+			for i := range plans {
+				plans[i].Warnings = append(plans[i].Warnings, warning)
+			}
+		}
+		return plans, err
+	}, server.Options{Web: web, Now: now, Refresh: min(refresh, 5*time.Minute), AllowedHosts: c.ServeAllowedHosts, Accounts: accounts})
 	return s.Handler(), db, nil
 }

@@ -173,13 +173,18 @@ una observación de "14,3" abarca de verdad de 11,6 a 17,1.
 
 ---
 
+La configuración opcional `[availability]` permite varias franjas por día, excepciones
+por día de la semana, un modo de fin de semana y límites diarios de ventanas.
+`aisched serve` relee las franjas cuando reconstruye el plan y avisa si conserva
+la última configuración válida tras una edición incorrecta.
+
 ## 8. Lo que **no** hace todavía
 
 Lo honesto es que esto esté escrito, no escondido.
 
 | Hueco | Qué pasa por eso | Dónde está |
 |---|---|---|
-| **Disponibilidad por franjas** | El planificador puede proponerte trabajar de 23:54 a 03:30, fuera de tu banda de 09:00 a 00:00, porque no sabe cuándo estás disponible de verdad | Fase 3, lo único que le queda |
+| **Tiempo efectivo en la franja** | Las aperturas respetan las franjas locales de `[availability]`. Todavía se puede calcular gasto después del final de la franja | F3-2 |
 | **Cuenta del cliente sin calibrar** | `cliente-1` planifica sobre la semilla de 13, no sobre su consumo real, por no tener histórico propio | Se corrige solo al acumular muestras |
 | **Predicción por tarea** | No sabe cuánto va a costar una tarea concreta. Ya recibe consumo etiquetado, pero todavía no lo usa para predecir | Fase 5b |
 | **Hueco de 5 minutos al consumir** | Al cerrar una reserva, el margen sube por esos puntos hasta que el proveedor refresca. La factoría debe registrar el consumo **al terminar** la tarea, no al empezarla | Consecuencia de que lo declarado no corrija lo observado |

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -140,4 +141,68 @@ func v1Fixture(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return data
+}
+
+func TestServeReloadsAvailability(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	file, snapshot := filepath.Join(dir, "config.toml"), filepath.Join(dir, "snapshot.json")
+	write := func(path string, value []byte) {
+		t.Helper()
+		if err := os.WriteFile(path, value, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(snapshot, v1Fixture(t, "claude-snapshot.json"))
+	write(file, []byte("[availability]\nweekdays = [\"09:00-20:00\"]\n"))
+	cfg := config.Config{
+		File: file, DB: filepath.Join(dir, "test.db"), Freshness: 24 * time.Hour,
+		Accounts: []model.Account{
+			{ID: "personal", Provider: model.Claude, Plan: "max", Owner: "self", Policy: model.Maximize, Snapshot: snapshot},
+		},
+	}
+	handler, db, err := newServeHandler(cfg, func() time.Time { return at }, time.Hour, options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	check := func(hour int, warning bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8742/api/plan", nil))
+		var result struct {
+			Accounts []struct {
+				Warnings []string
+				Report   struct {
+					Params   struct{ DayStart time.Duration }
+					Calendar plan.Timeline `json:"calendar_no_redeem"`
+				}
+			}
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &result); w.Code != http.StatusOK || err != nil || len(result.Accounts) != 1 {
+			t.Fatalf("plan response status %d, decode error %v", w.Code, err)
+		}
+		got := result.Accounts[0]
+		if got.Report.Params.DayStart != time.Duration(hour)*time.Hour {
+			t.Fatalf("band begins at %v, want %d:00", got.Report.Params.DayStart, hour)
+		}
+		for _, slot := range got.Report.Calendar.Slots {
+			if !slot.Current && slot.Start.Hour() < hour {
+				t.Fatalf("opening before the configured band: %v", slot.Start)
+			}
+		}
+		if has := strings.Contains(strings.Join(got.Warnings, "\n"), "última disponibilidad válida"); has != warning {
+			t.Fatalf("warnings = %v, want availability warning: %v", got.Warnings, warning)
+		}
+	}
+	check(9, false)
+	write(file, []byte("[availability]\nweekdays = [\"12:00-20:00\"]\n"))
+	at = at.Add(5 * time.Minute)
+	check(12, false)
+	write(file, []byte("[availability]\nweekdays = [\"broken\"]\n"))
+	at = at.Add(5 * time.Minute)
+	check(12, true)
 }

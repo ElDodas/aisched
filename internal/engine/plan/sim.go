@@ -19,22 +19,9 @@ type Params struct {
 	WindowDuration time.Duration
 	// FillTime: tiempo de trabajo necesario para agotar una ventana completa. No es la
 	// duración de la ventana: es el tiempo efectivo.
-	FillTime time.Duration
-	// WindowsPerDay: ventanas que el usuario atiende en un día a ritmo normal.
-	WindowsPerDay int
-	// MaxWindowsPerDay: techo de ventanas en un día cuando está en juego perder cuota.
-	// El usuario lo declaró el 2026-12-03: "me da igual hacer tres sesiones al día si
-	// puedo; la cosa es no perder". Tres ventanas de 5 h son 15 horas de reloj.
-	MaxWindowsPerDay int
-	// DayStart: hora local antes de la cual no se planifica abrir una ventana nueva.
-	DayStart time.Duration
-	// DayEnd: hora local a partir de la cual ya no se abren ventanas nuevas, contada desde
-	// la medianoche anterior. 24 h = hasta las 00:00. Declarado por el usuario el
-	// 2026-12-03: de 09:00 a 00:00 entre semana.
-	DayEnd time.Duration
-	// Weekends: planificar también sábado y domingo. El usuario los reserva para cuando hay
-	// cuota en juego, así que el ritmo normal los deja fuera y el techo los usa.
-	Weekends bool
+	FillTime       time.Duration
+	Availability   `json:"-"`
+	useRiskWeekend bool
 	// WeekDuration: duración de la ventana semanal.
 	WeekDuration time.Duration
 	// RedeemRestartsWeek: si canjear un reinicio arranca una semana nueva. Sin verificar;
@@ -80,17 +67,18 @@ func Defaults(p model.Provider, loc *time.Location) Params {
 	if p == model.Claude {
 		pp = 13
 	}
+	availability := Availability{WindowsPerDay: 2, MaxWindowsPerDay: 3, WeekendMode: WeekendAtRisk}
+	for i := range availability.Bands {
+		availability.Bands[i] = []Band{{Start: 9 * time.Hour, End: 24 * time.Hour}}
+	}
 	return Params{
-		PointsPerWindow:  pp,
-		WindowDuration:   5 * time.Hour,
-		FillTime:         5 * time.Hour,
-		WindowsPerDay:    2,
-		MaxWindowsPerDay: 3,
-		DayStart:         9 * time.Hour,
-		DayEnd:           24 * time.Hour,
-		WeekDuration:     7 * 24 * time.Hour,
-		Location:         loc,
-		Mode:             Adaptive,
+		PointsPerWindow: pp,
+		WindowDuration:  5 * time.Hour,
+		FillTime:        5 * time.Hour,
+		Availability:    availability,
+		WeekDuration:    7 * 24 * time.Hour,
+		Location:        loc,
+		Mode:            Adaptive,
 	}
 }
 
@@ -101,34 +89,13 @@ func (p Params) Stretch() Params {
 		p.WindowsPerDay = p.MaxWindowsPerDay
 	}
 	p.DailyCap = 0
-	p.Weekends = true
+	p.useRiskWeekend = true
 	return p
 }
 
 // Stretches indica si el techo deja margen sobre el ritmo normal.
 func (p Params) Stretches() bool {
-	return p.MaxWindowsPerDay > p.WindowsPerDay || p.DailyCap > 0 || !p.Weekends
-}
-
-// opens dice si cabe abrir una ventana nueva en ese instante: dentro de la franja horaria
-// y, si los fines de semana están fuera, en día laborable.
-func (p Params) opens(t time.Time) bool {
-	l := t.In(p.Location)
-	if !p.dayAvailable(l) {
-		return false
-	}
-	// Hora de reloj, no tiempo desde medianoche: los días de cambio de hora duran 23 o 25 h.
-	clock := time.Duration(l.Hour())*time.Hour + time.Duration(l.Minute())*time.Minute +
-		time.Duration(l.Second())*time.Second
-	if clock < p.DayStart {
-		return false
-	}
-	return p.DayEnd <= 0 || p.DayEnd >= 24*time.Hour || clock < p.DayEnd
-}
-
-// dayAvailable: el día admite ventanas (fin de semana solo si Weekends).
-func (p Params) dayAvailable(l time.Time) bool {
-	return p.Weekends || (l.Weekday() != time.Saturday && l.Weekday() != time.Sunday)
+	return p.MaxWindowsPerDay > p.WindowsPerDay || p.DailyCap > 0 || p.WeekendMode == WeekendAtRisk && !p.useRiskWeekend
 }
 
 // clockOn devuelve la hora de reloj d del día local de t, construida con time.Date para
@@ -201,20 +168,21 @@ func project(now, deadline time.Time, s Session, budget float64, p Params, perDa
 	}
 
 	for i := 0; i < 400 && left > 1e-9 && t.Before(deadline); i++ {
-		local := t.In(loc)
-		if dayStart := p.clockOn(t, p.DayStart); local.Before(dayStart) {
-			t = dayStart
-			continue
-		}
-		// Fuera de la franja del día, o día no disponible: al día siguiente.
 		limit := p.WindowsPerDay
 		if limits != nil {
 			limit = limits[day(t)]
 		}
-		if !p.opens(t) || perDay[day(t)] >= limit ||
-			(p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
-			next := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
-			t = p.clockOn(next, p.DayStart)
+		if perDay[day(t)] >= limit || (p.DailyCap > 0 && perDayPts[day(t)] >= p.DailyCap-1e-9) {
+			t = p.nextDay(t)
+			continue
+		}
+		start, ok := p.nextOpening(t)
+		if !ok {
+			t = p.nextDay(t)
+			continue
+		}
+		if start.After(t) {
+			t = start
 			continue
 		}
 		frac := math.Min(1, float64(deadline.Sub(t))/float64(p.FillTime))

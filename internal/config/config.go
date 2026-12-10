@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 )
 
@@ -26,6 +27,7 @@ type Config struct {
 	Timeout           time.Duration
 	Freshness         time.Duration
 	ServeAllowedHosts []string
+	Availability      *plan.Availability
 }
 
 func Load() (Config, error) {
@@ -42,47 +44,8 @@ func Load() (Config, error) {
 	data := env("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	conf := env("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	c := Config{DB: filepath.Join(data, "aisched", "aisched.db"), Snapshot: filepath.Join(data, "aisched", "claude-usage.json"), File: env("AISCHED_CONFIG", filepath.Join(conf, "aisched", "config.toml")), Auth: filepath.Join(home, ".codex", "auth.json"), Sessions: filepath.Join(home, ".codex", "sessions"), Timeout: 30 * time.Second, Freshness: 300000 * time.Millisecond}
-	f, e := os.Open(c.File)
-	if e != nil && !os.IsNotExist(e) {
-		return c, fmt.Errorf("configuration unreadable; check AISCHED_CONFIG")
-	}
-	if e == nil {
-		defer f.Close()
-		sc := bufio.NewScanner(f)
-		var account *model.Account
-		var keys map[string]bool
-		for sc.Scan() {
-			line := strings.TrimSpace(sc.Text())
-			if line == "" || strings.HasPrefix(line, "#") {
-				continue
-			}
-			if line == "[[account]]" {
-				c.Accounts = append(c.Accounts, model.Account{})
-				account = &c.Accounts[len(c.Accounts)-1]
-				keys = make(map[string]bool)
-				continue
-			}
-			parts := strings.SplitN(line, "=", 2)
-			if len(parts) != 2 {
-				return c, fmt.Errorf("configuration expects key = value")
-			}
-			key := strings.TrimSpace(parts[0])
-			value := strings.TrimSpace(stripComment(parts[1]))
-			if account != nil {
-				if keys[key] {
-					return c, fmt.Errorf("duplicate account configuration key %q", key)
-				}
-				keys[key] = true
-				if err := setAccount(account, key, value); err != nil {
-					return c, err
-				}
-			} else if err := c.set(key, value); err != nil {
-				return c, err
-			}
-		}
-		if sc.Err() != nil {
-			return c, fmt.Errorf("configuration read failed")
-		}
+	if err := c.readFile(); err != nil {
+		return c, err
 	}
 	for envKey, key := range map[string]string{"AISCHED_DB": "db", "AISCHED_CLAUDE_SNAPSHOT": "claude_snapshot", "AISCHED_CODEX_AUTH": "codex_auth", "AISCHED_CODEX_SESSIONS": "codex_sessions", "AISCHED_ALLOW_CODEX_API": "allow_codex_api", "AISCHED_ALLOW_CLAUDE_API": "allow_claude_api", "AISCHED_TIMEOUT": "timeout", "AISCHED_FRESHNESS": "freshness"} {
 		if value, ok := os.LookupEnv(envKey); ok {
@@ -96,6 +59,83 @@ func Load() (Config, error) {
 	}
 	c.Accounts = c.EffectiveAccounts()
 	return c, c.prepareAccounts(home)
+}
+
+// ReadAvailability relee el fichero sin aplicar cambios al resto de la configuración.
+func ReadAvailability(path string) (*plan.Availability, error) {
+	c := Config{File: path}
+	err := c.readFile()
+	return c.Availability, err
+}
+
+func (c *Config) readFile() error {
+	if c.File == "" {
+		return nil
+	}
+	f, err := os.Open(c.File)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("configuration unreadable; check AISCHED_CONFIG")
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	var account *model.Account
+	var accountKeys map[string]bool
+	var availability *availabilityConfig
+	inAvailability := false
+	for sc.Scan() {
+		line := strings.TrimSpace(stripComment(sc.Text()))
+		switch line {
+		case "":
+			continue
+		case "[[account]]":
+			c.Accounts = append(c.Accounts, model.Account{})
+			account = &c.Accounts[len(c.Accounts)-1]
+			accountKeys = make(map[string]bool)
+			inAvailability = false
+			continue
+		case "[availability]":
+			if availability != nil {
+				return fmt.Errorf("duplicate [availability] section")
+			}
+			availability = &availabilityConfig{keys: make(map[string]bool)}
+			inAvailability = true
+			account = nil
+			continue
+		}
+		parts := strings.SplitN(line, "=", 2)
+		if len(parts) != 2 {
+			if inAvailability {
+				return fmt.Errorf("[availability] expects key = value")
+			}
+			return fmt.Errorf("configuration expects key = value")
+		}
+		key, value := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+		switch {
+		case inAvailability:
+			err = availability.set(key, value)
+		case account != nil:
+			if accountKeys[key] {
+				return fmt.Errorf("duplicate account configuration key %q", key)
+			}
+			accountKeys[key] = true
+			err = setAccount(account, key, value)
+		default:
+			err = c.set(key, value)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if sc.Err() != nil {
+		return fmt.Errorf("configuration read failed")
+	}
+	if availability != nil {
+		c.Availability, err = availability.resolve()
+	}
+	return err
 }
 
 // Subconjunto deliberado de TOML: claves globales documentadas.

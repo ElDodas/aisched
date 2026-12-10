@@ -89,6 +89,14 @@ The config file decides what gets queried. `allow_codex_api` and `allow_claude_a
 authorise reading the usage APIs; without them only local files are read and the planner
 still works, on slightly older data.
 
+Set the optional `[availability]` section to specify local time bands and daily window
+limits. Use `weekdays` and `weekend` for the two groups, or a day key such as `friday` to
+replace its bands. By default, openings run from 09:00 to midnight with two windows per
+day and up to three when quota is at risk. `weekend_mode` accepts `at_risk` (the default),
+`always`, or `never`. See [the configuration example](config.example.toml).
+`aisched serve` rereads availability whenever it rebuilds the plan. Invalid edits leave
+the last valid availability in effect and add a warning.
+
 ### What leaves your machine
 
 Nothing, beyond the quota queries to the providers themselves. The database is a local

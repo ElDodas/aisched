@@ -145,7 +145,8 @@ Aquí se modela el tiempo disponible, sin distinguir para qué se usa.
 recálculo ante cambios; vista de consumo previsto y presupuesto restante; identificación de
 capacidad en riesgo de perderse; recomendación de cuándo aprovechar un reinicio
 extraordinario. **Ya hechos**: calendario de dos y cuatro semanas, resumen de cuatro semanas naturales y app
-de barra de menús.
+de barra de menús. La disponibilidad configurable y su recarga en caliente están en
+revisión (F3-1).
 
 **Movido a la Fase 7**: la exportación y la sincronización en ambos sentidos con calendarios
 externos, pedida el 2026-12-02. Sigue siendo útil —un compromiso del calendario recorta la

@@ -11,7 +11,7 @@ import (
 func paceWeek(st State, reset time.Time, p Params, openedToday int) (slots []Slot, normal float64, pace Params) {
 	budget := math.Max(0, 100-st.WeeklyUsed)
 	pace = p
-	pace.Weekends, pace.DailyCap = false, 0
+	pace.useRiskWeekend, pace.DailyCap = false, 0
 	available := func() []Slot {
 		opened := map[string]int{st.Now.In(p.Location).Format("2006-01-02"): openedToday}
 		return project(st.Now, reset, st.Session, math.Inf(1), pace, opened, nil)
@@ -22,8 +22,8 @@ func paceWeek(st State, reset time.Time, p Params, openedToday int) (slots []Slo
 		pace.WindowsPerDay = p.Stretch().WindowsPerDay
 		capacity = available()
 	}
-	if Total(capacity) < budget-1e-9 {
-		pace.Weekends = true
+	if Total(capacity) < budget-1e-9 && p.WeekendMode == WeekendAtRisk {
+		pace.useRiskWeekend = true
 		var weekdays, weekend []Slot
 		for _, s := range available() {
 			day := s.Start.In(p.Location).Weekday()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -99,7 +100,7 @@ func buildPlansWithStore(ctx context.Context, db *store.Store, c config.Config, 
 	plans := []server.AccountPlan{}
 	for _, pr := range status.Providers {
 		input := server.PlanInput{
-			Account: pr.Account, Sample: pr.Sample, Inventory: pr.Inventory,
+			Account: pr.Account, Sample: pr.Sample, Inventory: pr.Inventory, Availability: c.Availability,
 			Calibration: learned.pointsPerWindow[pr.Account.ID], Warnings: pr.Warnings, Events: pr.Events,
 			Auth: pr.auth, Fallback: pr.Fallback, Failed: pr.Failed, RedeemRestartsWeek: o.restarts, Mode: o.mode,
 		}
@@ -201,23 +202,48 @@ func writePlan(out io.Writer, plans []server.AccountPlan) {
 			}
 			fmt.Fprintf(out, "  Mes: %s (estimado)\n", strings.Join(weeks, " · "))
 		}
-		franja := time.Time{}.Add(r.Params.DayStart).Format("15:04") + "–" + endHour(r.Params.DayEnd)
 		findes := "findes solo si hay cuota en juego"
-		if r.Params.Weekends {
+		switch {
+		case r.Params.WeekendMode == plan.WeekendNever:
+			findes = "findes excluidos"
+		case r.Params.WeekendsAvailable():
 			findes = "findes incluidos"
 		}
 		fmt.Fprintf(out, "  Ritmo: %d ventanas al día entre %s, hasta %d si hay cuota en juego · %s\n",
-			r.Params.WindowsPerDay, franja, r.Params.MaxWindowsPerDay, findes)
+			r.Params.WindowsPerDay, availabilityHours(r.Params), r.Params.MaxWindowsPerDay, findes)
 	}
 }
 
-// endHour imprime la hora de cierre de la franja; 24 h es medianoche.
-func endHour(d time.Duration) string {
-	if d <= 0 {
-		return "sin límite"
+func availabilityHours(p plan.Params) string {
+	format := func(bands []plan.Band) string {
+		hours := make([]string, 0, len(bands))
+		for _, band := range bands {
+			hours = append(hours, time.Time{}.Add(band.Start).Format("15:04")+"–"+time.Time{}.Add(band.End).Format("15:04"))
+		}
+		return strings.Join(hours, " y ")
 	}
-	if d >= 24*time.Hour {
-		return "00:00"
+	base := p.Bands[time.Monday]
+	names := [...]string{"dom", "lun", "mar", "mié", "jue", "vie", "sáb"}
+	var groups []string
+	var seen [7]bool
+	for i := 0; i < len(names); i++ {
+		day := time.Weekday((i + 1) % len(names))
+		if seen[day] {
+			continue
+		}
+		bands := p.Bands[day]
+		var days []string
+		for j := i; j < len(names); j++ {
+			other := time.Weekday((j + 1) % len(names))
+			if slices.Equal(bands, p.Bands[other]) {
+				seen[other] = true
+				days = append(days, names[other])
+			}
+		}
+		if len(days) == len(names) {
+			return format(base)
+		}
+		groups = append(groups, strings.Join(days, ", ")+" "+format(bands))
 	}
-	return time.Time{}.Add(d).Format("15:04")
+	return strings.Join(groups, " · ")
 }

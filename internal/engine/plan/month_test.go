@@ -91,7 +91,9 @@ func TestMonthSeparatesCarryoverFromExpiredPoints(t *testing.T) {
 	}
 	near(t, "lost after next reset", m.Weeks[1].Lost, 0, 1e-9)
 	st.Now, st.WeeklyReset = at("2026-12-06 22:00"), at("2026-12-07 02:00")
-	p.DayEnd = 21 * time.Hour
+	for i := range p.Bands {
+		p.Bands[i][0].End = 21 * time.Hour
+	}
 	m = ProjectMonth(st, nil, p)
 	if m.Weeks[0].Lost != 0 || m.Weeks[0].Carryover != 80 || m.Weeks[1].Lost != 80 {
 		t.Fatalf("balance should expire in the week of the reset: %+v", m.Weeks[:2])

@@ -41,7 +41,7 @@ func TestWeekPacingAddsWeekdayWindowsBeforeWeekend(t *testing.T) {
 	assertDailyWindows(t, r.Calendar, st.Now, []int{1, 2, 2, 2, 3})
 	near(t, "reachable", r.Week.Reachable, 100, 1e-8)
 	near(t, "stretch gain", r.Week.StretchGain, 10, 1e-8)
-	if !r.Week.Stretch || r.Params.Weekends {
+	if !r.Week.Stretch || r.Params.WeekendsAvailable() {
 		t.Fatalf("expected stretch on weekdays: %+v", r.Week)
 	}
 

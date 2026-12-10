@@ -1,0 +1,82 @@
+package plan
+
+import (
+	"encoding/json"
+	"time"
+)
+
+type WeekendMode string
+
+const (
+	WeekendAlways WeekendMode = "always"
+	WeekendAtRisk WeekendMode = "at_risk"
+	WeekendNever  WeekendMode = "never"
+)
+
+// Band delimita una franja en hora local, desde la medianoche del mismo día.
+type Band struct {
+	Start, End time.Duration
+}
+
+// Availability reúne las franjas ordenadas por día de la semana y el ritmo de aperturas.
+type Availability struct {
+	Bands            [7][]Band
+	WeekendMode      WeekendMode
+	WindowsPerDay    int
+	MaxWindowsPerDay int
+}
+
+// WeekendsAvailable indica si el ritmo efectivo admite aperturas en fin de semana.
+func (p Params) WeekendsAvailable() bool {
+	return p.WeekendMode == WeekendAlways || p.WeekendMode == WeekendAtRisk && p.useRiskWeekend
+}
+
+func (p Params) dayAvailable(day time.Weekday) bool {
+	return day != time.Saturday && day != time.Sunday || p.WeekendsAvailable()
+}
+
+func (p Params) nextDay(t time.Time) time.Time {
+	return p.clockOn(t, 0).AddDate(0, 0, 1)
+}
+
+// nextOpening busca la primera apertura a partir de t en el mismo día local.
+func (p Params) nextOpening(t time.Time) (time.Time, bool) {
+	day := t.In(p.Location).Weekday()
+	if p.dayAvailable(day) {
+		for _, band := range p.Bands[day] {
+			start := maxTime(t, p.clockOn(t, band.Start))
+			if start.Before(p.clockOn(t, band.End)) {
+				return start, true
+			}
+		}
+	}
+	return time.Time{}, false
+}
+
+// MarshalJSON conserva el contrato histórico del plan. Las aperturas concretas
+// del calendario describen la disponibilidad aplicada.
+func (p Params) MarshalJSON() ([]byte, error) {
+	var start, end time.Duration
+	if bands := p.Bands[time.Monday]; len(bands) != 0 {
+		start, end = bands[0].Start, bands[len(bands)-1].End
+	}
+	return json.Marshal(struct {
+		PointsPerWindow    float64
+		WindowDuration     time.Duration
+		FillTime           time.Duration
+		WindowsPerDay      int
+		MaxWindowsPerDay   int
+		DayStart           time.Duration
+		DayEnd             time.Duration
+		Weekends           bool
+		WeekDuration       time.Duration
+		RedeemRestartsWeek bool
+		Location           *time.Location
+		Mode               string
+		DailyCap           float64
+	}{
+		p.PointsPerWindow, p.WindowDuration, p.FillTime, p.WindowsPerDay,
+		p.MaxWindowsPerDay, start, end, p.WeekendsAvailable(), p.WeekDuration,
+		p.RedeemRestartsWeek, p.Location, p.Mode, p.DailyCap,
+	})
+}

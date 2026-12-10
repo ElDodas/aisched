@@ -2100,7 +2100,7 @@ Dos tareas, en este orden: la primera mueve la disponibilidad a la configuració
 nada** de lo que sale; la segunda cambia el comportamiento. Separadas, porque mezclar una
 refactorización con un cambio de resultado impide saber cuál de las dos movió una cifra.
 
-### F3-1 · Disponibilidad en la configuración · lista · Codex
+### F3-1 · Disponibilidad en la configuración · en revisión · Codex
 
 Nueva sección opcional en `config.toml`:
 

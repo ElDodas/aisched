@@ -82,12 +82,13 @@ func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (c
 	needed := math.Ceil(work / p.PointsPerWindow)
 	ceiling := p.Stretch().WindowsPerDay
 	for limit := min(p.WindowsPerDay, ceiling); limit <= ceiling; limit++ {
-		for _, weekends := range []bool{false, true} {
-			if p.Weekends && !weekends {
+		for _, riskWeekend := range []bool{false, true} {
+			if riskWeekend && (p.WeekendMode != WeekendAtRisk || p.useRiskWeekend) {
 				continue
 			}
 			pace := p
-			pace.WindowsPerDay, pace.Weekends, pace.DailyCap = limit, weekends, 0
+			pace.WindowsPerDay, pace.DailyCap = limit, 0
+			pace.useRiskWeekend = p.useRiskWeekend || riskWeekend
 			days, capacity := openingDays(st, deadline, pace)
 			if float64(len(days)*limit) < needed {
 				continue
@@ -110,15 +111,21 @@ func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (c
 func openingDays(st State, deadline time.Time, p Params) ([]string, map[string]int) {
 	var days []string
 	capacity := map[string]int{}
-	for d := st.Now; d.Before(deadline); d = p.clockOn(d, 0).AddDate(0, 0, 1) {
-		start := maxTime(d, p.clockOn(d, p.DayStart))
-		if start.Before(deadline) && p.opens(start) {
-			day := start.In(p.Location).Format("2006-01-02")
-			days = append(days, day)
-			for t := start; capacity[day] < p.WindowsPerDay && t.Before(deadline) &&
-				t.In(p.Location).Format("2006-01-02") == day && p.opens(t); t = t.Add(p.WindowDuration) {
-				capacity[day]++
+	for d := st.Now; d.Before(deadline); d = p.nextDay(d) {
+		day := d.In(p.Location).Format("2006-01-02")
+		for t := d; capacity[day] < p.WindowsPerDay; {
+			start, ok := p.nextOpening(t)
+			if !ok || !start.Before(deadline) {
+				break
 			}
+			capacity[day]++
+			t = start.Add(p.WindowDuration)
+			if t.In(p.Location).Format("2006-01-02") != day {
+				break
+			}
+		}
+		if capacity[day] > 0 {
+			days = append(days, day)
 		}
 	}
 	return days, capacity

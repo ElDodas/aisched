@@ -11,6 +11,16 @@ freshness = "5m"
 # codex_auth = "/ruta/a/auth.json"
 # codex_sessions = "/ruta/a/sessions"
 
+# Disponibilidad opcional en hora local. Se pueden indicar varias franjas por día.
+# 24:00 es medianoche. Las franjas no se solapan ni cruzan la medianoche.
+# [availability]
+# weekdays = ["09:00-24:00"]
+# weekend = ["09:00-24:00"]
+# weekend_mode = "at_risk"  # always, at_risk o never
+# windows_per_day = 2
+# max_windows_per_day = 3
+# friday = ["09:00-14:00", "16:00-21:00"]  # Sustituye a weekdays ese día.
+
 # Al añadir tablas, declara todas las cuentas que quieras consultar.
 # Las rutas de cada cuenta admiten ~/.
 #

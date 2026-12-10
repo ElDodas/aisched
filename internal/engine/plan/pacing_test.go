@@ -91,7 +91,7 @@ func assertCreditWeek(t *testing.T, st State, r Report, p Params) {
 			t.Fatalf("%s has %d windows, ceiling = %d", day, n, p.MaxWindowsPerDay)
 		}
 	}
-	for date := p.clockOn(st.Now, p.DayStart); date.Before(st.WeeklyReset); date = date.AddDate(0, 0, 1) {
+	for date := p.clockOn(st.Now, p.Bands[st.Now.In(p.Location).Weekday()][0].Start); date.Before(st.WeeklyReset); date = date.AddDate(0, 0, 1) {
 		if days[date.Format("2006-01-02")] < 2 {
 			t.Fatalf("fewer than two windows on %s: %v", date, days)
 		}

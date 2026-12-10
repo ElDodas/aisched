@@ -333,8 +333,8 @@ func TestNoStretchWhenNothingIsLost(t *testing.T) {
 // viernes; el techo usa el fin de semana solo cuando hay cuota en juego.
 func TestDayWindowAndWeekends(t *testing.T) {
 	p := Defaults(model.Codex, madrid)
-	if p.DayEnd != 24*time.Hour || p.Weekends {
-		t.Fatalf("defaults: DayEnd %v, Weekends %v", p.DayEnd, p.Weekends)
+	if p.Bands[time.Monday][0].End != 24*time.Hour || p.WeekendsAvailable() {
+		t.Fatalf("defaults: DayEnd %v, Weekends %v", p.Bands[time.Monday][0].End, p.WeekendsAvailable())
 	}
 	// Viernes a las 20:00: a ritmo normal la siguiente ventana no cae en sábado.
 	friday := at("2026-12-04 20:00")

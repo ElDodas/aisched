@@ -43,11 +43,15 @@ type PlanInput struct {
 	Fallback, Failed   bool
 	RedeemRestartsWeek bool
 	Mode               string
+	Availability       *plan.Availability
 }
 
 // BuildAccountPlan calcula el plan a partir del estado y el reloj proporcionados.
 func BuildAccountPlan(now time.Time, location *time.Location, input PlanInput) AccountPlan {
 	p, points := AccountParams(input.Account, input.Calibration, location)
+	if input.Availability != nil {
+		p.Availability = *input.Availability
+	}
 	ap := AccountPlan{
 		Account: input.Account, WindowPoints: points, Redemption: input.Redemption,
 		Warnings: input.Warnings, Fallback: input.Fallback, Events: input.Events,
