@@ -2527,7 +2527,7 @@ y que ninguna de estas tareas introdujo:
 
 ---
 
-### C-22 · Pulido de `C-18`, `C-19` y `C-20` tras su revisión · prioridad media
+### C-22 · Pulido de `C-18`, `C-19` y `C-20` tras su revisión · prioridad media · hecha · pendiente de revisión
 
 Todo en `cmd/aisched/web/index.html`, salvo el punto 1, que toca
 `internal/engine/plan/analyze.go`. **No cambia ningún endpoint ni ningún campo de JSON.**

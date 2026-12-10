@@ -300,23 +300,24 @@ func statusFor(value float64) string {
 type Advice struct {
 	Severity string `json:"severity"` // urgente | accion | espera | ok | info
 	Text     string `json:"text"`
-	// Why es la unión de Reasons separada por un espacio. Se mantiene porque la salida de
-	// texto y la app de barra de menús muestran el motivo como una sola cadena.
+	// Why es el motivo en una sola cadena, como lo muestran la salida de texto y la app de
+	// barra de menús. Su texto no cambia con Reasons: se construye aparte (C-22).
 	Why string `json:"why"`
-	// Reasons: una afirmación completa por elemento, para que la interfaz pueda pintarlas
-	// en líneas distintas en vez de como un párrafo corrido.
+	// Reasons: una frase completa por elemento, con mayúscula inicial y punto final, para
+	// que la interfaz pueda pintarlas en líneas distintas. No tienen por qué unirse en Why.
 	Reasons []string `json:"reasons"`
 }
 
-// newAdvice compone un consejo a partir de sus afirmaciones y deja Why como su unión.
+// newAdvice compone un consejo cuyo Why es la unión de sus frases. Las ramas en las que
+// Why no coincide con esa unión construyen el Advice directamente.
 func newAdvice(severity, text string, reasons ...string) Advice {
 	return Advice{Severity: severity, Text: text, Why: strings.Join(reasons, " "), Reasons: reasons}
 }
 
-// addReason añade una afirmación al final y rehace Why, que sigue siendo su unión.
+// addReason añade una frase al final de Reasons y la misma frase al final de Why.
 func (a *Advice) addReason(reason string) {
 	a.Reasons = append(a.Reasons, reason)
-	a.Why = strings.Join(a.Reasons, " ")
+	a.Why += " " + reason
 }
 
 // Today: objetivo del día y lo que ya se lleva hecho.
@@ -523,23 +524,28 @@ func advise(st State, r Report, p Params) Advice {
 		pending -= *r.Today.Done
 	}
 	if pending >= 0.5 {
-		reasons := []string{"Hoy cabe 1 ventana."}
+		why := "Hoy cabe 1 ventana."
 		if count := len(r.Today.Slots); count != 1 {
-			reasons = []string{fmt.Sprintf("Hoy caben %d ventanas.", count)}
+			why = fmt.Sprintf("Hoy caben %d ventanas.", count)
 		}
+		reasons := []string{why}
 		if next != nil && !next.RedeemAt.IsZero() {
-			// Dos afirmaciones: cuándo se llega al 100 % y hasta cuándo sirve el canje.
-			// Unidas por un espacio forman la frase de siempre.
+			// Why conserva la frase de siempre; Reasons la parte en dos frases completas:
+			// cuándo se llega al 100 % y hasta cuándo sirve el canje.
+			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
 			reasons = []string{
-				fmt.Sprintf("Llegando al 100 %% el %s", date(next.RedeemAt)),
-				fmt.Sprintf("canjeas el reinicio antes del %s.", date(next.UsefulExpiry)),
+				fmt.Sprintf("Llegas al 100 %% el %s.", date(next.RedeemAt)),
+				fmt.Sprintf("El canje sirve hasta el %s.", date(next.UsefulExpiry)),
 			}
 		}
 		if r.Week.Stretch && (len(r.Today.Slots) > p.WindowsPerDay || !p.dayAvailable(st.Now.In(p.Location).Weekday())) {
-			reasons = append([]string{fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos.",
-				len(r.Today.Slots), r.Week.StretchGain)}, reasons...)
+			stretch := fmt.Sprintf("Hacen falta %d sesiones hoy: a ritmo normal se perderían ~%.0f puntos.",
+				len(r.Today.Slots), r.Week.StretchGain)
+			why = stretch + " " + why
+			reasons = append([]string{stretch}, reasons...)
 		}
-		return newAdvice("accion", fmt.Sprintf("Abre sesión: objetivo de hoy %.0f puntos", r.Today.Target), reasons...)
+		return Advice{Severity: "accion", Text: fmt.Sprintf("Abre sesión: objetivo de hoy %.0f puntos", r.Today.Target),
+			Why: why, Reasons: reasons}
 	}
 	if !st.WeeklyStarted {
 		return newAdvice("info", "Semana sin empezar", "El reloj semanal no corre hasta el primer uso; no se está perdiendo nada.")

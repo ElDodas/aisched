@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- Cada elemento de `Advice.Reasons` es ahora una frase completa, con mayúscula y punto; `Why`
+  conserva su texto de siempre y deja de ser la unión de las razones. En la web, la franja de
+  reinicios sube encima de «Ahora» y cuenta los que piden decisión, el repintado devuelve el
+  foco y deja abierto el día del mes, pulsar fuera cierra el detalle, el mes no marca como
+  agotados ni el pasado ni hoy, y el progreso por debajo de 10 lleva un decimal (C-22).
+
 - La calibración de puntos por ventana compara los instantes de reinicio con una tolerancia
   de dos minutos en lugar de por igualdad exacta, y agrupa cada lectura en la ventana conocida
   que encaja. El ruido de microsegundos de `claude-api` tiraba casi todo el histórico de
