@@ -624,6 +624,10 @@ function month() {
   }).join('');
 }
 
+// Un canje parcial (`early`, C-26) se hace antes de la caducidad sin haber llegado al 100 %:
+// decir «al llegar al 100 %» junto a su hora era falso. Lo que salva va en la columna Valor.
+const redeemWhen = c => c.early ? ', antes de que caduque, aunque no hayas llegado al 100 %' : ', al llegar al 100 %';
+
 function credits() {
   const rows = [];
   for (const ap of data.accounts.filter(a => a.report)) for (const c of ap.report.credits || []) {
@@ -632,7 +636,7 @@ function credits() {
     const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
     rows.push(`<tr><td><b>${esc(NAMES[ap.account.id] || ap.account.id)}</b><br><span style="color:var(--muted);font-size:12px">${esc(c.title)}</span></td>
       <td><b>${day(useful)}</b>${differs ? `<br><span class="strike">${day(declared)}</span>` : ''}</td>
-      <td>${c.status === 'no_salvable' || !c.redeem_at ? '—' : day(D(c.redeem_at)) + ', al llegar al 100 %'}</td>
+      <td>${c.status === 'no_salvable' || !c.redeem_at ? '—' : day(D(c.redeem_at)) + esc(redeemWhen(c))}</td>
       <td>${c.status === 'no_salvable' || !c.latest_start ? '—' : day(D(c.latest_start))}</td>
       <td>${num(c.value, 0)}</td><td><span class="st ${cls}">${label}</span></td></tr>`);
   }
@@ -708,7 +712,8 @@ function riskBand() {
     const items = credits.map(c => {
       const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
       const when = c.redeem_at ? day(D(c.redeem_at)) : 'sin fecha todavía';
-      const before = c.redeem_at ? 'llegar al 100 % de la semana' : 'gastar la semana hasta el 100 %';
+      const before = c.early ? 'gastar lo que dé: no llegarás al 100 % antes de que caduque'
+        : c.redeem_at ? 'llegar al 100 % de la semana' : 'gastar la semana hasta el 100 %';
       return `<span class="st ${cls}">${label}</span>`
         + field('Canjear', when) + field('Antes hay que', before)
         + field('Salva', creditStake(ap, c));

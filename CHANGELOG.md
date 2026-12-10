@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- La web ya no dice «al llegar al 100 %» junto a un canje parcial: la tabla y la franja dicen
+  que hay que canjear antes de que caduque sin haber llegado al 100 %, con el nuevo campo
+  `early` del JSON de `/api/plan` (no de `api/v1`) (C-26).
+
 - El reinicio semanal natural ya no reinicia la ventana de 5 h en el plan: la ventana abierta
   sigue hasta su hora, lo gastado después cuenta en la semana nueva y la siguiente se abre al
   cerrarse esa. El supuesto es `WeeklyResetRestartsSession` (falso para Claude y Codex) y un

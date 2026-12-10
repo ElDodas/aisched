@@ -73,11 +73,14 @@ type Credit struct {
 	Status         string  `json:"status"`
 	ApplicableNow  *bool   `json:"applicable_now"`
 	Assumption     string  `json:"assumption"`
-	week           *creditWeek
-	partial        bool
-	// early: el canje se planifica antes de llegar al 100 %, porque la caducidad llega
+	// Early: el canje se planifica antes de llegar al 100 %, porque la caducidad llega
 	// antes. RedeemAt queda entonces partialRedeemMargin antes de la caducidad declarada.
-	early bool
+	// Se exporta para la web (C-26): Value < 100 no lo distingue, porque un canje que llega
+	// al 100 % también puede salvar menos de 100, y RedeemAt no dice si es la hora de llegar
+	// al 100 % o la de cortar antes de la caducidad. No forma parte de api/v1.
+	Early   bool `json:"early,omitempty"`
+	week    *creditWeek
+	partial bool
 }
 
 // partialRedeemMargin separa el canje parcial de la caducidad declarada. Canjear a las
@@ -216,7 +219,7 @@ func selectCreditsAtPace(st State, normal, p Params) []Credit {
 			res.Status, res.UsefulExpiry = Unsalvable, exp
 		} else {
 			res.RedeemAt, res.UsefulExpiry, res.LatestStart, res.Value = best.redeem, best.useful, best.latest, best.value
-			res.early = best.early
+			res.Early = best.early
 			res.ValueAtCeiling = res.Value
 			res.Status = statusFor(best.value)
 			best.after()
@@ -543,7 +546,7 @@ func advise(st State, r Report, p Params) Advice {
 		}
 		reasons := []string{why}
 		switch {
-		case next != nil && next.early:
+		case next != nil && next.Early:
 			// Canje parcial: no se llega al 100 %. Why es la unión de las frases; el texto
 			// anterior decía que se llegaba al 100 % y era falso (C-23).
 			first := "No llegarás al 100 % antes de que caduque."
