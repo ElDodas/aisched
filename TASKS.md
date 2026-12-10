@@ -2709,6 +2709,143 @@ Contra la aceptación:
    14,4–25,8 a 12,6–14,9. La dispersión era ruido de muestreo, no real.
 7. `make check` en verde y `gofmt -l .` limpio.
 
+#### Revisión del 2026-12-10 · Claude
+
+**Se acepta y se fusiona.** Los dos criterios que no se cumplen tienen la misma causa: **dos
+premisas de la especificación eran falsas**, y la implementación hace lo que había que hacer.
+
+- **Criterio 3.** Suponía que `codex-api` no tenía ruido. Lo tiene: un segundo, y la muestra de
+  40 lecturas no lo recogía. Tratar ese ruido igual en los dos proveedores es lo correcto. El
+  plan de Codex solo se mueve por el ratio (45,3 → 45,2 puntos hoy, canje 4 minutos más tarde),
+  y el consejo no cambia.
+- **Criterio 1.** Suponía que la tolerancia bastaba para ver entera la ventana de 04:00 a 08:59.
+  No basta, por dos motivos ajenos a esta tarea:
+  - el tramo de 0 a 5,5 % no se observó nunca;
+  - `comparable` exige la misma `source`, y las lecturas de `claude-hud` intercaladas cortan la
+    cadena de `claude-api`.
+
+  Lo segundo pasa a `C-24`.
+
+**El dato que importa**: el intervalo de `personal-claude` pasa de 14,4–25,8 a **12,6–14,9**, y
+el ratio, de 19,1 a 13,7. Eso cuadra con los 13,3 medidos a mano. La dispersión era ruido de
+muestreo, así que la Fase 5b no tiene que plantearse una dispersión real.
+
+Comprobado en la revisión:
+
+- `sameReset` es simétrica y tiene límites inclusivos.
+- La agrupación recorre las ventanas conocidas en orden y no redondea.
+- Ni el ratio ni el intervalo han cambiado de fórmula.
+- `make check` está en verde después de la fusión.
+
+Corregido al fusionar: el informe nombraba la cuenta de cliente por el nombre de una persona, en
+un repositorio público. Pasa a `cliente-1`, como en el resto de la documentación.
+
+---
+
+### C-23 · El consejo de un canje parcial dice que llegas al 100 % cuando no llegas · prioridad ALTA · defecto
+
+Visto el 2026-12-10 en el plan real de `personal-claude`:
+
+> Llegando al 100 % el jueves 10 a las 23:00 canjeas el reinicio antes del jueves 10 a las
+> 23:00.
+
+El reinicio caduca ese día a las 23:00 y el plan prevé llegar al **~52 %**, no al 100 %. La
+tercera razón del mismo consejo («salvas ~52 de 100») contradice a la primera. **El plan está
+bien**: es `en_riesgo`, `partial = true` y `value = 52,26`. El que miente es el texto, y lo hace
+justo en el caso que el proyecto existe para resolver.
+
+**Causa**: en un canje parcial, `analyze.go` (en torno a la línea 157) fija `RedeemAt = exp`
+porque el 100 % no se alcanza antes de la caducidad. Después, `advise` (en torno a la línea 530)
+lee `RedeemAt` siempre como «el momento de llegar al 100 %».
+
+**Cambio**:
+
+1. Si el canje es parcial, ninguna razón dice «Llegando al 100 %». La razón dice el porcentaje
+   previsto en el momento del canje y la hora límite. Por ejemplo: «Llegarás al ~52 %. Canjea
+   antes del jueves 10 a las 23:00, aunque no hayas llegado al 100 %.»
+2. El consejo nunca presenta como dos momentos distintos («llegas» y «antes de») dos instantes
+   iguales.
+3. **Margen ante la caducidad.** El plan de un canje parcial deja un margen entre el final del
+   gasto previsto y la caducidad declarada. Es una constante documentada de 15 minutos: canjear
+   a las 23:00 en punto un reinicio que caduca a las 23:00 no es una recomendación que se pueda
+   seguir.
+4. En los canjes completos (`value` ≥ 100) el texto no cambia.
+
+**Aceptación**:
+
+1. Hay una prueba con el estado de este caso: ninguna razón contiene «100 %» como llegada, y
+   el porcentaje del texto coincide con `value` redondeado.
+2. `redeem_at ≤ caducidad − margen` en todos los canjes parciales de la prueba.
+3. `plan_test` y `TestServerExtractionRegression` pasan sin tocar ningún valor esperado de un
+   canje completo.
+4. Si `C-22` ya está fusionada, las razones siguen siendo frases completas. **`Why` sí cambia en
+   este caso**: el texto antiguo era falso, y aquí no se exige que salga idéntico.
+
+### C-24 · La calibración encadena lecturas de fuentes distintas de la misma cuenta · prioridad media
+
+Sale de la revisión de `C-21`. `comparable` exige que las dos lecturas tengan la misma `source`.
+En las cuentas de Claude se alternan `claude-api`, con décimas, y `claude-hud`, con enteros. Cada
+cambio de fuente corta la cadena y el consumo de ese tramo se pierde. En la ventana del
+2026-12-10, de 04:00 a 08:59, **se perdió entero el tramo del 49 al 100 %**.
+
+**Decisión de diseño**: no se mezclan fuentes dentro de un mismo par. Por cada cuenta y ventana,
+**se elige una fuente**: la de más resolución que tenga cobertura, es decir, `claude-api` si
+tiene lecturas en esa ventana. Esas lecturas se encadenan saltándose las de la otra fuente.
+Mezclar un 49 entero con un 49,6 decimal crea consumos ficticios de ±1 punto en cada salto, y
+sumados a lo largo de una semana pesan más que el error que se quiere corregir.
+
+**Aceptación**:
+
+1. Sobre una copia de la base, la ventana de `personal-claude` del 2026-12-10, de 04:00 a 08:59,
+   acumula al menos 90 puntos de sesión. El 0→5,5 no se observó y no se inventa.
+2. Una prueba con fuentes que se alternan cada lectura da el mismo resultado que la serie de
+   `claude-api` sola.
+3. Una ventana con solo lecturas de `claude-hud` sigue calibrando con ellas.
+4. `personal-codex`, que tiene una sola fuente, sale idéntica a `HEAD`.
+5. Se informa del antes y el después del ratio y del intervalo de las dos cuentas de Claude.
+6. `make check` en verde.
+
+Pendiente de decidir, **no dentro de esta tarea**: si `full_windows` debe aceptar una ventana
+que no se observó desde el 0. Con la definición actual, la ventana más limpia del proyecto no
+cuenta como completa.
+
+### C-25 · Ventanas solapadas en el reinicio semanal natural · prioridad media · primero verificar
+
+Visto el 2026-12-10 en el plan de `personal-codex` del sábado 12: hay una ventana de 14:00 a
+19:00 y otra de 16:37 a 21:37. A las 16:37 no hay canje: es el **reinicio semanal natural**.
+
+Hoy los puntos no se cuentan dos veces. La ventana de las 14:00 recibe solo lo que cabe hasta las
+16:37, porque `sim.go` recorta el reparto en el plazo, pero su `End` no se recorta.
+
+El defecto de fondo es un supuesto que no figura en `RESEARCH.md`. `timeline.go` (líneas 69 y
+115) descarta la sesión en curso en el reinicio natural: **da por hecho que el reinicio semanal
+natural también reinicia la ventana de 5 h**. Si eso es falso y `FillTime` es menor que la
+duración de la ventana, entran **25,5 puntos en una sola ventana de 5 h cuyo tope es 15,3**.
+`FillTime` se puede configurar.
+
+**Paso 1, antes de tocar el motor.** Buscar en el histórico real algún reinicio semanal natural
+que ocurriera con una sesión empezada, y mirar qué hizo el `resets_at` de la sesión en la lectura
+siguiente. Se anota en `RESEARCH.md` §1 con su nivel de confianza. Si el histórico no tiene
+ningún caso, se dice, y se toma el supuesto conservador: **no reinicia**.
+
+**Paso 2**:
+
+1. El supuesto se convierte en un parámetro explícito de `Params`, con el valor que salga del
+   paso 1.
+2. Un tramo cortado por un canje o por un reinicio natural tiene
+   `End = min(Start + WindowDuration, corte)`.
+3. Si el supuesto es «no reinicia», la ventana siguiente se abre al final de la que está en
+   curso, no en el reinicio.
+
+**Aceptación**:
+
+1. Ningún calendario (`calendar`, `calendar_month` ni sus variantes sin canje) tiene dos tramos
+   con `siguiente.Start < anterior.End`. Hay una prueba que lo recorre.
+2. Con `FillTime` = 3 h, ningún tramo de 5 h de la misma sesión pasa de `PointsPerWindow`.
+3. Con `FillTime` = `WindowDuration` y el supuesto «reinicia», el total de puntos del calendario
+   de hoy no cambia (±0,01).
+4. `RESEARCH.md` recoge el hallazgo con su etiqueta de confianza.
+
 ---
 
 ## Fases 5 y 7
