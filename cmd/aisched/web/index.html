@@ -189,6 +189,21 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
 .instr.urgente{color:var(--bad)} .instr.ok{color:var(--ok)} .instr.espera,.instr.info{color:var(--muted)}
 .skip{color:var(--muted);font-size:14px;margin:12px 0}
 .note{font-size:12.5px;color:var(--muted);margin:10px 0 22px}
+
+/* Franja de reinicios en riesgo: encima del calendario y solo cuando hay algo que decir. */
+.riskband{background:var(--warn-soft);border:1px solid color-mix(in srgb,var(--warn) 40%,transparent);
+  border-radius:12px;padding:9px 12px;margin:24px 0 0}
+.riskband-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:0;border:0;
+  background:none;font:inherit;font-weight:650;color:var(--warn);text-align:left;cursor:pointer}
+.riskband-toggle:focus-visible{outline:2px solid var(--warn);outline-offset:3px;border-radius:4px}
+.riskband-caret{line-height:1}
+.riskband-toggle[aria-expanded="false"] .riskband-caret{transform:rotate(-90deg)}
+.riskband-list{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:5px;
+  font-size:13.5px}
+.riskband-list[hidden]{display:none}
+.riskband-list li{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap}
+.riskband-list b{min-width:150px}
+.riskband-sep{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -203,6 +218,8 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
 
   <h2>Ahora</h2>
   <div class="cards" id="cards"></div>
+
+  <div id="riskBand"></div>
 
   <h2>Calendario</h2>
   <div class="calhead">
@@ -565,6 +582,76 @@ function credits() {
   $('credits').innerHTML = rows.join('') || '<tr><td colspan="6" style="color:var(--muted)">Sin reinicios disponibles.</td></tr>';
 }
 
+// 72 h: el margen con el que el aviso aún deja tiempo a gastar, canjear y volver a gastar.
+const RISK_SOON = 72 * 3600 * 1000;
+
+// Reinicios con decisión pendiente: en riesgo, o a menos de 72 h de la caducidad útil.
+// Un `no_salvable` no entra: ya no hay nada que decidir.
+function riskyCredits(ap) {
+  const now = Date.now();
+  return (ap.report?.credits || []).filter(c => {
+    if (c.status === 'no_salvable') return false;
+    const expiry = D(c.useful_expiry);
+    const soon = valid(expiry) && expiry - now >= 0 && expiry - now <= RISK_SOON;
+    return c.status === 'en_riesgo' || soon;
+  });
+}
+
+// La cifra hereda la precisión de los puntos por ventana: sin etiqueta no se publica como
+// medida, y un valor ausente no se pinta como cero.
+function creditStake(ap, c) {
+  const confidence = ap.window_points?.confidence;
+  if (c.value == null || (confidence !== 'estimated' && confidence !== 'confirmed')) {
+    return 'puntos en juego: sin dato';
+  }
+  return `${num(c.value, 0)} de 100 puntos en juego` + (confidence === 'estimated' ? ' (estimado)' : '');
+}
+
+const riskBandKey = 'aisched.riskBand';
+let riskBandOpen = true;
+try {
+  if (localStorage.getItem(riskBandKey) === 'collapsed') riskBandOpen = false;
+} catch {
+  // La franja se muestra desplegada cuando el navegador bloquea el almacenamiento.
+}
+
+function setRiskBand(open) {
+  riskBandOpen = open;
+  try { localStorage.setItem(riskBandKey, open ? 'open' : 'collapsed'); } catch {
+    // El pliegue se mantiene en memoria durante esta visita.
+  }
+  const toggle = $('riskToggle');
+  if (!toggle) return;
+  toggle.setAttribute('aria-expanded', String(open));
+  $('riskList').hidden = !open;
+}
+
+function riskBand() {
+  const entries = sortedAccounts().filter(ap => ap.report)
+    .map(ap => ({ap, credits: riskyCredits(ap)})).filter(entry => entry.credits.length);
+  // Sin reinicios en riesgo no se renderiza nada: una franja que siempre está deja de leerse.
+  if (!entries.length) { $('riskBand').innerHTML = ''; return; }
+  const count = entries.reduce((total, entry) => total + entry.credits.length, 0);
+  const lines = entries.map(({ap, credits}) => {
+    const name = esc(NAMES[ap.account.id] || ap.account.id);
+    const items = credits.map(c => {
+      const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
+      const redeem = c.redeem_at
+        ? `canjear ${day(D(c.redeem_at))}, al llegar al 100 %`
+        : 'sin hora de canje todavía';
+      return `<span class="st ${cls}">${label}</span><span>${esc(redeem)}</span>`
+        + `<span>${esc(creditStake(ap, c))}</span>`;
+    }).join('<span class="riskband-sep">·</span>');
+    return `<li><b>${name}</b>${items}</li>`;
+  }).join('');
+  $('riskBand').innerHTML = `<section class="riskband">
+    <button type="button" class="riskband-toggle" id="riskToggle" aria-expanded="${riskBandOpen}" aria-controls="riskList">
+      <span class="riskband-caret" aria-hidden="true">▾</span>${count} ${count === 1 ? 'reinicio' : 'reinicios'} en riesgo</button>
+    <ul class="riskband-list" id="riskList"${riskBandOpen ? '' : ' hidden'}>${lines}</ul>
+  </section>`;
+  $('riskToggle').onclick = () => setRiskBand(!riskBandOpen);
+}
+
 function foot() {
   const items = ['<b>No hay botón de canjear.</b> El canje lo haces tú en claude.ai o en la web de Codex.',
     '"Caduca de verdad" = lo que llegue antes: la caducidad que dice el proveedor o el reinicio natural de la semana en la que se canjea.'];
@@ -586,7 +673,7 @@ function render() {
   if (!data) return;
   const order = sortedAccounts();
   $('cards').innerHTML = order.map((ap, i) => card(ap, i === 0 && order.length > 1)).join('');
-  calendar(); month(); credits(); foot();
+  riskBand(); calendar(); month(); credits(); foot();
   const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
   $('fresh').innerHTML = mins > 6 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
 }
