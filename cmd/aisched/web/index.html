@@ -472,7 +472,8 @@ function monthCalendar(days, today, plans, withRedeems) {
   const accounts = plans.map(({account, report}) => {
     const timeline = (withRedeems ? report.calendar_month : report.calendar_month_no_redeem) || {};
     return {
-      name: Object.hasOwn(NAMES, account.id) ? NAMES[account.id] : account.id,
+      // NAMES es un Proxy: `Object.hasOwn` se saltaba el nombre de las cuentas de cliente.
+      name: NAMES[account.id] || account.id,
       color: colors.get(account.id),
       timeline,
       credits: withRedeems ? report.credits || [] : [],
