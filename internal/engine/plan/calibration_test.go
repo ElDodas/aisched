@@ -44,7 +44,7 @@ func TestCalibratePointsPerWindow(t *testing.T) {
 			sample(later.Add(7*time.Hour), later.Add(11*time.Hour), week, 100, 29),
 		}, state: ObservedSignal, points: 3, confidence: model.Estimated, count: 3, full: 3, zeros: 2},
 		{name: "cambio de ancla semanal con consumo creciente", history: []model.Sample{
-			partial, sample(now.Add(2*time.Hour), session, week.Add(time.Minute), 75, 28),
+			partial, sample(now.Add(2*time.Hour), session, week.Add(resetTolerance+time.Second), 75, 28),
 		}, state: NoConsumption, confidence: model.Unknown},
 		{name: "cambio de sesión sin un cero observado", history: []model.Sample{
 			partial, sample(later, later.Add(time.Hour), week, 75, 35),
@@ -109,5 +109,112 @@ func TestCalibrationIntervalFromResearch(t *testing.T) {
 	if got.Confidence != model.Estimated || got.Interval == nil || got.Interval.Max == nil ||
 		math.Round(got.Interval.Min*10) != 116 || math.Round(*got.Interval.Max*10) != 171 {
 		t.Fatalf("unexpected calibration: %+v, interval %+v", got, got.Interval)
+	}
+}
+
+// TestCalibrationResetTolerance fija C-21: el ruido de microsegundos de claude-api en
+// resets_at no descarta lecturas ni parte ventanas, y un reinicio anticipado sigue
+// abriendo una ventana nueva.
+func TestCalibrationResetTolerance(t *testing.T) {
+	start := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	session := start.Add(5 * time.Hour)
+	week := start.Add(7*24*time.Hour - time.Second)
+	type reading struct {
+		at                        time.Duration
+		sessionReset, weeklyReset time.Time
+		sessionUsed, weeklyUsed   float64
+		started                   bool
+	}
+	build := func(provider model.Provider, source string, readings []reading) []model.Sample {
+		out := make([]model.Sample, 0, len(readings))
+		for _, r := range readings {
+			out = append(out, model.Sample{
+				Provider: provider, CapturedAt: start.Add(r.at), Source: source, Confidence: model.Confirmed,
+				Windows: []model.Window{
+					model.NewWindow(model.Session, "all", r.sessionUsed, 5*time.Hour, r.sessionReset, r.started),
+					model.NewWindow(model.Weekly, "all", r.weeklyUsed, 7*24*time.Hour, r.weeklyReset, true),
+				},
+			})
+		}
+		return out
+	}
+	us := func(t time.Time, micros int) time.Time { return t.Add(time.Duration(micros) * time.Microsecond) }
+	// Una ventana entera de 0 a 100 con 13 puntos semanales, como la del 2026-12-10.
+	used := [][2]float64{{0, 0}, {20, 3}, {45, 6}, {70, 9}, {100, 13}}
+	jitter := []int{-392663, -281943, 66979, 422588, -102511}
+	var noisy, boundary []reading
+	for i, u := range used {
+		at := time.Duration(i) * 25 * time.Minute
+		noisy = append(noisy, reading{at, us(session, jitter[i]), us(week, -jitter[i]), u[0], u[1], true})
+		// 07:59:59.9 y 08:00:00.1 alternos: redondear a minutos los separaría.
+		offset := []int{-100000, 100000}[i%2]
+		boundary = append(boundary, reading{at, us(session, offset), us(week, offset), u[0], u[1], true})
+	}
+	// El proveedor adelanta horas el reinicio de sesión a mitad de ventana.
+	earlySession := []reading{
+		{0, session, week, 0, 0, true},
+		{time.Hour, session, week, 40, 5, true},
+		{90 * time.Minute, session.Add(-3 * time.Hour), week, 60, 8, true},
+		{105 * time.Minute, session.Add(-3 * time.Hour), week, 80, 10, true},
+	}
+	// Y lo mismo con el semanal: el par que cruza el cambio no se compara.
+	earlyWeekly := []reading{
+		{0, session, week, 0, 0, true},
+		{time.Hour, session, week, 40, 5, true},
+		{90 * time.Minute, session, week.Add(-6 * time.Hour), 60, 8, true},
+		{105 * time.Minute, session, week.Add(-6 * time.Hour), 80, 10, true},
+	}
+	// Serie limpia tipo Codex: dos ventanas enteras, una inactiva entre medias y una parcial.
+	second, third := start.Add(6*time.Hour), start.Add(12*time.Hour)
+	codex := []reading{
+		{0, session, week, 0, 10, true},
+		{time.Hour, session, week, 30, 15, true},
+		{2 * time.Hour, session, week, 70, 20, true},
+		{4 * time.Hour, session, week, 100, 26, true},
+		{6 * time.Hour, time.Time{}, week, 0, 26, false},
+		{7 * time.Hour, second.Add(5 * time.Hour), week, 50, 33, true},
+		{9 * time.Hour, second.Add(5 * time.Hour), week, 100, 41, true},
+		{12 * time.Hour, time.Time{}, week, 0, 41, false},
+		{13 * time.Hour, third.Add(5 * time.Hour), week, 40, 47, true},
+	}
+	// Intervalo de la serie de Codex con la comparación exacta anterior a C-21.
+	const codexIntervalMin, codexIntervalMax = 14.76337448559671, 16.142951042130484
+	ptr := func(v float64) *float64 { return &v }
+	for _, tt := range []struct {
+		name     string
+		history  []model.Sample
+		want     WindowCalibration
+		interval bool
+	}{
+		{name: "ruido de microsegundos en el mismo instante", history: build(model.Claude, "claude-api", noisy),
+			want: WindowCalibration{State: ObservedSignal, Points: ptr(13), Confidence: model.Estimated,
+				Windows: 1, FullWindows: 1, Since: start, CapturedAt: start.Add(100 * time.Minute)}},
+		{name: "ruido que cruza el límite de un minuto", history: build(model.Claude, "claude-api", boundary),
+			want: WindowCalibration{State: ObservedSignal, Points: ptr(13), Confidence: model.Estimated,
+				Windows: 1, FullWindows: 1, Since: start, CapturedAt: start.Add(100 * time.Minute)}},
+		{name: "reinicio de sesión anticipado horas", history: build(model.Claude, "claude-api", earlySession),
+			want: WindowCalibration{State: ObservedSignal, Points: ptr(7.0 / 0.6), Confidence: model.Estimated,
+				Windows: 2, Since: start, CapturedAt: start.Add(105 * time.Minute)}},
+		{name: "reinicio semanal anticipado horas", history: build(model.Claude, "claude-api", earlyWeekly),
+			want: WindowCalibration{State: ObservedSignal, Points: ptr(7.0 / 0.6), Confidence: model.Estimated,
+				Windows: 2, Since: start, CapturedAt: start.Add(105 * time.Minute)}},
+		// Valores obtenidos con la comparación exacta anterior a C-21: no deben moverse.
+		{name: "serie limpia de Codex sin cambios", history: build(model.Codex, "codex-api", codex),
+			want: WindowCalibration{State: ObservedSignal, Points: ptr(37.0 / 2.4), Confidence: model.Estimated,
+				Windows: 3, FullWindows: 2, Since: start, CapturedAt: start.Add(13 * time.Hour)}, interval: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := CalibratePointsPerWindow(tt.history)
+			if got.State != tt.want.State || got.Confidence != tt.want.Confidence || got.Windows != tt.want.Windows ||
+				got.FullWindows != tt.want.FullWindows || got.ZeroWeeklyWindows != tt.want.ZeroWeeklyWindows ||
+				!got.Since.Equal(tt.want.Since) || !got.CapturedAt.Equal(tt.want.CapturedAt) ||
+				got.Points == nil || math.Abs(*got.Points-*tt.want.Points) > 1e-9 {
+				t.Fatalf("unexpected calibration: %+v", got)
+			}
+			if tt.interval && (got.Interval == nil || got.Interval.Max == nil ||
+				math.Abs(got.Interval.Min-codexIntervalMin) > 1e-9 || math.Abs(*got.Interval.Max-codexIntervalMax) > 1e-9) {
+				t.Fatalf("unexpected interval: %+v", got.Interval)
+			}
+		})
 	}
 }

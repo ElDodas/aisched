@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- La calibración de puntos por ventana compara los instantes de reinicio con una tolerancia
+  de dos minutos en lugar de por igualdad exacta, y agrupa cada lectura en la ventana conocida
+  que encaja. El ruido de microsegundos de `claude-api` tiraba casi todo el histórico de
+  Claude: `personal-claude` pasa de 5 a 16 ventanas y de 19,1 a 13,7 puntos, y `cliente-1`
+  deja la semilla heredada. Un reinicio anticipado sigue abriendo ventana nueva (C-21).
+
 - El consejo del motor se publica además como `Advice.Reasons`, una afirmación por
   elemento; `Why` sigue siendo su unión separada por espacios y no cambia. La web pinta
   una línea por razón, funde el objetivo del día y lo hecho en `15 / 48 pts` —y dice que
