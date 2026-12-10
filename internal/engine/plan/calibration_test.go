@@ -55,6 +55,19 @@ func TestCalibratePointsPerWindow(t *testing.T) {
 		{name: "completa con varias lecturas", history: []model.Sample{
 			sample(now.Add(2*time.Hour), session, week, 100, 28), baseline, partial,
 		}, state: ObservedSignal, points: 8, confidence: model.Estimated, count: 1, full: 1},
+		// C-27: la primera lectura de una ventana rara vez marca el 0 exacto. Una ventana que
+		// llega al 100 % y se ha visto al menos en un 90 % cuenta como completa.
+		{name: "completa sin ver el cero", history: []model.Sample{
+			sample(now, session, week, 5, 20),
+			sample(now.Add(time.Hour), session, week, 100, 39),
+		}, state: ObservedSignal, points: 20, confidence: model.Estimated, count: 1, full: 1},
+		{name: "llega al 100 pero vista en menos del 90", history: []model.Sample{
+			sample(now, session, week, 20, 20),
+			sample(now.Add(time.Hour), session, week, 100, 36),
+		}, state: ObservedSignal, points: 20, confidence: model.Estimated, count: 1},
+		{name: "vista desde el cero sin llegar al 100", history: []model.Sample{
+			baseline, sample(now.Add(time.Hour), session, week, 95, 39),
+		}, state: ObservedSignal, points: 20, confidence: model.Estimated, count: 1},
 		{name: "la parcial pesa según su fracción", history: []model.Sample{
 			baseline, sample(now.Add(time.Hour), session, week, 100, 29),
 			sample(later, time.Time{}, week, 0, 29),

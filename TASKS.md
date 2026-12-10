@@ -3115,6 +3115,48 @@ antes de tocar nada.
 
 ---
 
+### C-27 · Una ventana gastada entera cuenta como completa aunque no se viera el 0 · prioridad baja · hecha · Claude
+
+Es lo que quedó pendiente del criterio 1 de `C-21` y de `C-24`. `full_windows` exigía que la
+sesión observada sumara **exactamente** 100 puntos, es decir, haber visto la ventana desde el 0
+exacto. Eso casi nunca pasa: la primera lectura tras abrirse una ventana ya marca algo. La
+ventana más limpia del proyecto, la de `personal-claude` del 2026-12-10 de 04:00 a 08:59, fue
+del 0 al 100, pero se observó del 5,5 al 100 y seguía sin contar como completa.
+
+**Decisión**: una ventana es completa si **llegó al 100 %** y se observó **al menos el 90 %** de
+ella. Es la constante `fullWindowMinObserved` en `calibration.go`, documentada. Lo que no se vio
+no sesga el ratio, porque lo semanal se mide sobre el mismo tramo observado. Lo único que cambia
+es si la ventana se cuenta como completa.
+
+**Alcance**: `full_windows` solo interviene en la regla de confianza, que exige que todas las
+ventanas sean completas además de un intervalo de ±1 punto. **Ni el ratio, ni el intervalo, ni el
+plan cambian.**
+
+**Pruebas nuevas** en `TestCalibratePointsPerWindow`:
+- «completa sin ver el cero», de 5 a 100: cuenta. Falla con el código anterior.
+- «llega al 100 pero vista en menos del 90», de 20 a 100: no cuenta.
+- «vista desde el cero sin llegar al 100», de 0 a 95: no cuenta.
+
+**Resultado sobre la base real** (copia de la base del 2026-12-10, sobre las 21:40; binario
+anterior y nuevo, con una ejecución de control idéntica byte a byte):
+
+| Cuenta | `full_windows` antes → después | Lo demás |
+|---|---|---|
+| `personal-claude` | 1 → **6** de 19 | ratio 13,31, intervalo 12,41–14,43 y confianza `estimated`, idénticos |
+| `cliente-1` | 0 → 0 de 5 | idéntico |
+| `personal-codex` | 1 → 1 de 10 | idéntico |
+
+La ventana de 04:00 a 08:59, calibrada sola, pasa de `full_windows: 0` a `1`, con ratio 13,49.
+Esto **cierra el criterio 1 de `C-21`**.
+
+La confianza sigue siendo `estimated` en las tres cuentas. Para llegar a `confirmed` harían falta
+todas las ventanas completas, y la mayoría son ventanas que no se gastaron enteras. Si eso es
+demasiado estricto es una pregunta de la Fase 5b, no de esta tarea.
+
+`make check` en verde y `gofmt` limpio.
+
+---
+
 ## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta

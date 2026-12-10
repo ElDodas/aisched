@@ -50,10 +50,25 @@ func sameReset(a, b time.Time) bool {
 	return d >= -resetTolerance && d <= resetTolerance
 }
 
+// fullWindowMinObserved es la parte mínima de una sesión, en puntos de sesión, que hay que
+// haber observado para contar como completa una ventana que llegó al 100 % (C-27). Una ventana
+// rara vez se ve desde el 0 exacto: la primera lectura tras abrirse ya suele marcar algo
+// (el 2026-12-10, un 5,5 %). Exigir el 0 dejaba sin ventanas completas a la cuenta que más se
+// usa. Con 90, lo no observado es como mucho una décima parte de la ventana; el ratio no se
+// sesga por ello, porque se calcula con lo semanal del mismo tramo observado.
+const fullWindowMinObserved = 90.0
+
 // sourceSignal acumula los pares de una sola fuente dentro de una ventana.
 type sourceSignal struct {
 	session, weekly float64
-	since, until    time.Time
+	// top es el mayor porcentaje de sesión leído en la ventana: dice si llegó al 100 %.
+	top          float64
+	since, until time.Time
+}
+
+// full indica si la ventana se gastó entera y se observó lo bastante para contarla así.
+func (s sourceSignal) full() bool {
+	return s.top >= 100-1e-9 && s.session >= fullWindowMinObserved-1e-9
 }
 
 type quotaReading struct {
@@ -123,6 +138,7 @@ func CalibratePointsPerWindow(history []model.Sample, rank SourceRank) WindowCal
 		}
 		src.session += session
 		src.weekly += weekly
+		src.top = max(src.top, after.session.UsedPercent)
 		src.until = sample.CapturedAt
 	}
 
@@ -135,7 +151,7 @@ func CalibratePointsPerWindow(history []model.Sample, rank SourceRank) WindowCal
 			continue
 		}
 		result.Windows++
-		if math.Abs(s.session-100) < 1e-9 {
+		if s.full() {
 			result.FullWindows++
 		}
 		if result.Since.IsZero() || s.since.Before(result.Since) {

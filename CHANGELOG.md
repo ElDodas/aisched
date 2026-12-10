@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- Una ventana que llega al 100 % cuenta como completa si se observó al menos el 90 % de
+  ella, sin exigir haber visto el 0 exacto. `personal-claude` pasa de 1 a 6 ventanas
+  completas; el ratio, el intervalo y la confianza no cambian (C-27).
+
 - La web ya no dice «al llegar al 100 %» junto a un canje parcial: la tabla y la franja dicen
   que hay que canjear antes de que caduque sin haber llegado al 100 %, con el nuevo campo
   `early` del JSON de `/api/plan` (no de `api/v1`) (C-26).
