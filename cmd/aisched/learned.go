@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 
+	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
@@ -84,7 +85,7 @@ func updateLearned(path string, accounts []model.Account, history func(string) (
 		if err != nil {
 			return learnedData{}, err
 		}
-		calibration := plan.CalibratePointsPerWindow(samples)
+		calibration := plan.CalibratePointsPerWindow(samples, collect.CalibrationRank)
 		if calibration.Interval != nil {
 			prior := learned.pointsPerWindow[account.ID]
 			if !reflect.DeepEqual(prior.Points, calibration.Points) ||

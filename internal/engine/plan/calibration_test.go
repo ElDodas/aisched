@@ -2,6 +2,7 @@ package plan
 
 import (
 	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -71,7 +72,7 @@ func TestCalibratePointsPerWindow(t *testing.T) {
 		}, state: ObservedSignal, points: 99.5, confidence: model.Estimated, count: 2, full: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CalibratePointsPerWindow(tt.history)
+			got := CalibratePointsPerWindow(tt.history, nil)
 			if got.State != tt.state || got.Confidence != tt.confidence || got.Windows != tt.count ||
 				got.FullWindows != tt.full || got.ZeroWeeklyWindows != tt.zeros {
 				t.Fatalf("unexpected calibration: %+v", got)
@@ -105,7 +106,7 @@ func TestCalibrationIntervalFromResearch(t *testing.T) {
 	}
 	got := CalibratePointsPerWindow([]model.Sample{
 		reading(now, 0, 0, false), reading(now.Add(time.Hour), 21, 3, true),
-	})
+	}, nil)
 	if got.Confidence != model.Estimated || got.Interval == nil || got.Interval.Max == nil ||
 		math.Round(got.Interval.Min*10) != 116 || math.Round(*got.Interval.Max*10) != 171 {
 		t.Fatalf("unexpected calibration: %+v, interval %+v", got, got.Interval)
@@ -204,7 +205,7 @@ func TestCalibrationResetTolerance(t *testing.T) {
 				Windows: 3, FullWindows: 2, Since: start, CapturedAt: start.Add(13 * time.Hour)}, interval: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CalibratePointsPerWindow(tt.history)
+			got := CalibratePointsPerWindow(tt.history, nil)
 			if got.State != tt.want.State || got.Confidence != tt.want.Confidence || got.Windows != tt.want.Windows ||
 				got.FullWindows != tt.want.FullWindows || got.ZeroWeeklyWindows != tt.want.ZeroWeeklyWindows ||
 				!got.Since.Equal(tt.want.Since) || !got.CapturedAt.Equal(tt.want.CapturedAt) ||
@@ -217,4 +218,94 @@ func TestCalibrationResetTolerance(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestCalibrationOneSourcePerWindow fija C-24: cada fuente se encadena saltándose las lecturas
+// de la otra, y cada ventana se calibra con una sola fuente, claude-api si la cubre.
+func TestCalibrationOneSourcePerWindow(t *testing.T) {
+	start := time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC)
+	week := start.Add(7*24*time.Hour - time.Second)
+	first, second := start.Add(5*time.Hour), start.Add(11*time.Hour)
+	type reading struct {
+		at                      time.Duration
+		source                  string
+		sessionReset            time.Time
+		sessionUsed, weeklyUsed float64
+	}
+	build := func(readings []reading) []model.Sample {
+		out := make([]model.Sample, 0, len(readings))
+		for _, r := range readings {
+			sessionReset, weeklyReset := r.sessionReset, week
+			if r.source == "claude-api" && !sessionReset.IsZero() {
+				// Ruido de claude-api por debajo del segundo; claude-hud informa el instante limpio.
+				jitter := time.Duration(int(r.at/time.Minute)%3) * 300 * time.Millisecond
+				sessionReset, weeklyReset = sessionReset.Add(jitter), week.Add(-jitter)
+			}
+			out = append(out, model.Sample{
+				Provider: model.Claude, AccountID: model.PersonalClaude, CapturedAt: start.Add(r.at),
+				Source: r.source, Confidence: model.Confirmed, Windows: []model.Window{
+					model.NewWindow(model.Session, "all", r.sessionUsed, 5*time.Hour, sessionReset, !sessionReset.IsZero()),
+					model.NewWindow(model.Weekly, "all", r.weeklyUsed, 7*24*time.Hour, weeklyReset, true),
+				},
+			})
+		}
+		return out
+	}
+	// El orden lo da quien llama; aquí, la fuente con décimas antes que la de enteros.
+	rank := func(source string) int {
+		if source == "claude-api" {
+			return 1
+		}
+		return 0
+	}
+	// Una ventana entera con décimas: 100 de sesión y 13 semanales. Empieza inactiva.
+	api := []reading{
+		{0, "claude-api", time.Time{}, 0, 10},
+		{30 * time.Minute, "claude-api", first, 24.6, 13.1},
+		{60 * time.Minute, "claude-api", first, 49.6, 16.4},
+		{90 * time.Minute, "claude-api", first, 74.4, 19.6},
+		{120 * time.Minute, "claude-api", first, 100, 23},
+	}
+	// claude-hud intercalada con enteros: su cadena sola daría 51 de sesión y 7 semanales,
+	// y la mezcla con claude-api, saltos ficticios de décimas en cada cambio de fuente.
+	hud := []reading{
+		{time.Minute, "claude-hud", time.Time{}, 0, 10},
+		{45 * time.Minute, "claude-hud", first, 37, 15},
+		{75 * time.Minute, "claude-hud", first, 62, 18},
+		{105 * time.Minute, "claude-hud", first, 87, 21},
+		{110 * time.Minute, "claude-hud", first, 88, 22},
+	}
+	var alternating []reading
+	for i := range api {
+		alternating = append(alternating, api[i], hud[i])
+	}
+	// Una segunda ventana que solo vio claude-hud: 80 de sesión y 10 semanales.
+	hudOnly := []reading{
+		{6 * time.Hour, "claude-hud", time.Time{}, 0, 23},
+		{7 * time.Hour, "claude-hud", second, 40, 28},
+		{8 * time.Hour, "claude-hud", second, 80, 33},
+	}
+
+	t.Run("fuentes alternas dan lo mismo que claude-api sola", func(t *testing.T) {
+		want := CalibratePointsPerWindow(build(api), rank)
+		got := CalibratePointsPerWindow(build(alternating), rank)
+		if want.Points == nil || math.Abs(*want.Points-13) > 1e-9 || want.Windows != 1 || want.FullWindows != 1 {
+			t.Fatalf("unexpected claude-api baseline: %+v", want)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("alternating sources: got %+v, interval %+v; want %+v, interval %+v", got, got.Interval, want, want.Interval)
+		}
+	})
+	t.Run("una ventana con solo claude-hud calibra con ella", func(t *testing.T) {
+		got := CalibratePointsPerWindow(build(append(append([]reading(nil), alternating...), hudOnly...)), rank)
+		if got.State != ObservedSignal || got.Points == nil || math.Abs(*got.Points-23.0/1.8) > 1e-9 ||
+			got.Windows != 2 || got.FullWindows != 1 || !got.Since.Equal(start) ||
+			!got.CapturedAt.Equal(start.Add(8*time.Hour)) {
+			t.Fatalf("unexpected calibration: %+v", got)
+		}
+		hudAlone := CalibratePointsPerWindow(build(hudOnly), rank)
+		if hudAlone.Points == nil || math.Abs(*hudAlone.Points-12.5) > 1e-9 || hudAlone.Windows != 1 {
+			t.Fatalf("unexpected claude-hud alone: %+v", hudAlone)
+		}
+	})
 }

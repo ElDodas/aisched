@@ -50,6 +50,12 @@ func sameReset(a, b time.Time) bool {
 	return d >= -resetTolerance && d <= resetTolerance
 }
 
+// sourceSignal acumula los pares de una sola fuente dentro de una ventana.
+type sourceSignal struct {
+	session, weekly float64
+	since, until    time.Time
+}
+
 type quotaReading struct {
 	sample       model.Sample
 	session      model.Window
@@ -59,8 +65,10 @@ type quotaReading struct {
 }
 
 // CalibratePointsPerWindow deriva puntos semanales por sesión completa del histórico
-// de una cuenta. Pondera cada ventana por la fracción de sesión observada.
-func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
+// de una cuenta. Pondera cada ventana por la fracción de sesión observada. Cada fuente se
+// encadena por separado y cada ventana se calibra con una sola, la preferida según rank que la
+// cubre.
+func CalibratePointsPerWindow(history []model.Sample, rank SourceRank) WindowCalibration {
 	result := WindowCalibration{State: NoSamples, Confidence: model.Unknown}
 	if len(history) == 0 {
 		return result
@@ -73,18 +81,19 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	type signal struct {
 		// Instantes de reinicio de la primera lectura que abrió la ventana.
 		sessionReset, weeklyReset time.Time
-		session, weekly           float64
-		since, until              time.Time
+		bySource                  map[string]*sourceSignal
 	}
 	var ordered []*signal
-	var before quotaReading
+	// Cada fuente encadena sus propias lecturas y se salta las de las demás (C-24): una
+	// lectura de otra fuente intercalada ya no corta la cadena.
+	before := map[string]quotaReading{}
 	for _, sample := range samples {
 		after, ok := readQuota(sample)
 		if !ok {
 			continue
 		}
-		previous := before
-		before = after
+		previous := before[sample.Source]
+		before[sample.Source] = after
 		if !after.comparable(previous) {
 			continue
 		}
@@ -104,16 +113,23 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 			}
 		}
 		if s == nil {
-			s = &signal{sessionReset: after.sessionReset, weeklyReset: after.weeklyReset, since: previous.sample.CapturedAt}
+			s = &signal{sessionReset: after.sessionReset, weeklyReset: after.weeklyReset, bySource: map[string]*sourceSignal{}}
 			ordered = append(ordered, s)
 		}
-		s.session += session
-		s.weekly += weekly
-		s.until = sample.CapturedAt
+		src := s.bySource[sample.Source]
+		if src == nil {
+			src = &sourceSignal{since: previous.sample.CapturedAt}
+			s.bySource[sample.Source] = src
+		}
+		src.session += session
+		src.weekly += weekly
+		src.until = sample.CapturedAt
 	}
 
 	var session, weekly, weightedMin, weightedMax float64
-	for _, s := range ordered {
+	for _, window := range ordered {
+		// Dentro de una ventana no se mezclan fuentes: cuenta solo la preferida.
+		s := window.bySource[preferredSource(window.bySource, rank)]
 		ratio := s.weekly / (s.session / 100)
 		if !(ratio >= 0 && ratio < math.Inf(1)) {
 			continue
@@ -162,6 +178,32 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 		}
 	}
 	return result
+}
+
+// SourceRank ordena las fuentes de una misma cuenta para la calibración (C-24): en cada ventana
+// cuenta solo la fuente de mayor valor que haya observado consumo en ella. El motor no sabe de
+// dónde vienen los datos, así que el orden lo da quien llama; collect.CalibrationRank es el de
+// los colectores. Un SourceRank nil vale lo mismo para todas las fuentes.
+type SourceRank func(source string) int
+
+// preferredSource elige la fuente de una ventana según rank; entre fuentes del mismo valor
+// decide el nombre, para que el resultado no dependa del orden de un mapa. Solo llegan fuentes
+// con al menos un par con consumo: una fuente con lecturas pero sin consumo observado en la
+// ventana no la cubre y no desplaza a otra que sí lo observó.
+func preferredSource(bySource map[string]*sourceSignal, rank SourceRank) string {
+	value := func(source string) int {
+		if rank == nil {
+			return 0
+		}
+		return rank(source)
+	}
+	best := ""
+	for source := range bySource {
+		if best == "" || value(source) > value(best) || (value(source) == value(best) && source < best) {
+			best = source
+		}
+	}
+	return best
 }
 
 func readQuota(s model.Sample) (quotaReading, bool) {

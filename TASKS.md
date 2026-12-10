@@ -2527,7 +2527,7 @@ y que ninguna de estas tareas introdujo:
 
 ---
 
-### C-22 · Pulido de `C-18`, `C-19` y `C-20` tras su revisión · prioridad media · hecha · pendiente de revisión
+### C-22 · Pulido de `C-18`, `C-19` y `C-20` tras su revisión · prioridad media · hecha
 
 Todo en `cmd/aisched/web/index.html`, salvo el punto 1, que toca
 `internal/engine/plan/analyze.go`. **No cambia ningún endpoint ni ningún campo de JSON.**
@@ -2573,6 +2573,21 @@ Todo en `cmd/aisched/web/index.html`, salvo el punto 1, que toca
 
 Fuera de alcance: los dos comportamientos del motor de la revisión anterior, que esperan a la
 investigación.
+
+#### Revisión del 2026-12-10 · Claude
+
+Se acepta y se fusiona. `Why` se construye aparte y solo cambiaba una rama, la de llegar al
+100 % y canjear. `advice_test.go` fija los 14 casos: las 8 ramas de `advise`, las variantes y
+las dos frases que añade `Analyze`. Los valores esperados salieron de `HEAD` antes del cambio.
+
+La salida de texto es idéntica byte a byte. Se comprobó con dos binarios, ejecuciones alternas
+y un control; el SHA-1 coincide en las cuatro salidas de cada pasada.
+
+El JavaScript se probó en node con el JSON real: pasan 22 de 22 comprobaciones, y con el
+`index.html` anterior fallan 9.
+
+Sin verificar en un navegador real: el criterio 4 (1440×900 sin scroll) y la gestión del foco
+con `preventScroll`. Por el orden de la maquetación, la franja ocupa de unos 110 a 210 px.
 
 ---
 
@@ -2781,7 +2796,7 @@ lee `RedeemAt` siempre como «el momento de llegar al 100 %».
 4. Si `C-22` ya está fusionada, las razones siguen siendo frases completas. **`Why` sí cambia en
    este caso**: el texto antiguo era falso, y aquí no se exige que salga idéntico.
 
-### C-24 · La calibración encadena lecturas de fuentes distintas de la misma cuenta · prioridad media
+### C-24 · La calibración encadena lecturas de fuentes distintas de la misma cuenta · prioridad media · hecha
 
 Sale de la revisión de `C-21`. `comparable` exige que las dos lecturas tengan la misma `source`.
 En las cuentas de Claude se alternan `claude-api`, con décimas, y `claude-hud`, con enteros. Cada
@@ -2808,6 +2823,80 @@ sumados a lo largo de una semana pesan más que el error que se quiere corregir.
 Pendiente de decidir, **no dentro de esta tarea**: si `full_windows` debe aceptar una ventana
 que no se observó desde el 0. Con la definición actual, la ventana más limpia del proyecto no
 cuenta como completa.
+
+#### Resultado sobre la base real
+
+Hecho el 2026-12-10. En `calibration.go`, cada fuente guarda su propia lectura anterior y se
+encadena saltándose las demás; cada ventana acumula los pares por fuente y al final cuenta solo
+la preferida según `collect.CalibrationRank`: `claude-api` (2) antes que `claude-hud` (1), y
+`codex-api` (2) antes que `codex-rollout` (1), las dos con enteros pero `codex-api` con cadencia
+regular. Una fuente desconocida vale 0 y los empates se deciden por nombre. **Cobertura** es
+haber observado consumo en la ventana: una fuente con lecturas pero sin ningún par con consumo
+no desplaza a otra que sí lo vio. `resetTolerance` y `sameReset` no cambian. Pruebas nuevas en
+`TestCalibrationOneSourcePerWindow`; las dos fallan con `HEAD`.
+
+Corregido tras la revisión: el motor no nombra fuentes. `CalibratePointsPerWindow` recibe el
+orden como `plan.SourceRank` (nil = todas iguales, desempate por nombre) y el orden con su
+justificación vive en `collect.CalibrationRank`, que pasa `cmd/aisched/learned.go`. Las cifras
+de abajo salen idénticas byte a byte tras el cambio.
+
+Medido sobre una copia de `aisched.db` (2026-12-10 16:18), con el arnés de `C-21`
+(`CalibratePointsPerWindow` y `server.BuildAccountPlan`, reloj congelado a las 16:20). La
+ejecución de control con el binario de `HEAD` sale idéntica byte a byte. El «antes» no coincide
+con la tabla de `C-21` porque la copia es posterior.
+
+| Cuenta | | Ratio | Intervalo | Ventanas | Completas |
+|---|---|---|---|---|---|
+| `personal-claude` | antes | 13,57 | 12,52–14,76 | 17 | 0 |
+| | después | **13,27** | **12,34–14,38** | **18** | 0 |
+| `cliente-1` | antes | 16,43 | 13,68–20,45 | 5 | 0 |
+| | después | 16,43 | 13,68–20,45 | 5 | 0 |
+| `personal-codex` | antes | 15,19 | 14,16–16,28 | 10 | 1 |
+| | después | 15,38 | 14,36–16,47 | 10 | 1 |
+
+Ventana de `personal-claude` del 2026-12-10 de 04:00 a 08:59: **40,9 → 94,5 puntos de sesión**,
+5,8 → 12,8 semanales, ratio 14,2 → 13,5. En las tres cuentas, el resultado nuevo es idéntico al
+de calibrar solo con `claude-api` o `codex-api`.
+
+Contra la aceptación:
+
+1. Se cumple: 94,5 puntos de sesión. El 0→5,5 no se inventa. Sigue sin contar como completa:
+   es lo que queda pendiente de decidir.
+2. y 3. Se cumplen con las pruebas citadas.
+4. **No se cumple, y la premisa era incorrecta.** `personal-codex` no tiene una sola fuente:
+   tiene 7 muestras de `codex-rollout`, 5 válidas el 2026-12-03 de 02:04 a 02:31 UTC,
+   intercaladas con `codex-api` en la ventana que cerraba a las 07:02:20 UTC. Antes cortaban la
+   cadena de `codex-api` y esa ventana se calibraba con trozos de las dos fuentes (ratio 12,8);
+   ahora cuenta `codex-api` sola desde el 0 de las 01:55 (ratio 15,6). Fuera de ese tramo la
+   calibración sale idéntica byte a byte, y con solo `codex-api` también. En el plan:
+   objetivo de hoy 45,2 → 45,4, canje del viernes 12:13 → 12:07 y el segundo canje del
+   calendario pasa del martes 15 a las 16:55 al miércoles 16 a las 11:30. El consejo solo
+   cambia la hora.
+5. Se cumple: tabla de arriba. `cliente-1` no cambia: sus lecturas de `claude-hud` no cortaban
+   ningún tramo con consumo. El objetivo de hoy de `personal-claude` pasa de 44,4 a 44,1.
+6. `make check` en verde y `gofmt -l .` limpio.
+
+#### Revisión del 2026-12-10 · Claude
+
+Se acepta y se fusiona, tras una corrección. La primera versión rompía la regla 2 de
+`AGENTS.md`: el motor escribía los nombres de los colectores. El orden de fuentes y su
+justificación pasan a `collect.CalibrationRank`, y el motor recibe `plan.SourceRank` como
+parámetro. Las cifras salen idénticas byte a byte tras el arreglo.
+
+La decisión de que **cobertura** sea haber observado consumo, y no tener lecturas, es correcta y
+se mantiene. Así, una lectura suelta no tapa a la fuente que sí vio el consumo.
+
+**El criterio 4 falló por la especificación**, no por la implementación. Suponía que Codex
+tenía una sola fuente, y tiene dos: `codex-api` y `codex-rollout`. La única ventana afectada es
+la del 2026-12-03.
+
+**Pendiente de explicar.** El ratio de Codex sube un 1 % y el segundo canje se mueve **casi un
+día más tarde**: del martes 15 a las 16:55 al miércoles 16 a las 11:30. Con más puntos por
+ventana se llega al 100 % antes, no después, así que la dirección no es la esperada. Puede ser
+un salto discreto de las franjas de disponibilidad, pero no está comprobado. `C-25` va a mover
+ese mismo calendario: hay que mirarlo en su revisión, no antes.
+
+---
 
 ### C-25 · Ventanas solapadas en el reinicio semanal natural · prioridad media
 
