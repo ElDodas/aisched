@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- Cada elemento de `Advice.Reasons` es ahora una frase completa, con mayúscula y punto; `Why`
+  conserva su texto de siempre y deja de ser la unión de las razones. En la web, la franja de
+  reinicios sube encima de «Ahora» y cuenta los que piden decisión, el repintado devuelve el
+  foco y deja abierto el día del mes, pulsar fuera cierra el detalle, el mes no marca como
+  agotados ni el pasado ni hoy, y el progreso por debajo de 10 lleva un decimal (C-22).
+
 - El consejo del motor se publica además como `Advice.Reasons`, una afirmación por
   elemento; `Why` sigue siendo su unión separada por espacios y no cambia. La web pinta
   una línea por razón, funde el objetivo del día y lo hecho en `15 / 48 pts` —y dice que
