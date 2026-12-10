@@ -2809,7 +2809,7 @@ Pendiente de decidir, **no dentro de esta tarea**: si `full_windows` debe acepta
 que no se observó desde el 0. Con la definición actual, la ventana más limpia del proyecto no
 cuenta como completa.
 
-### C-25 · Ventanas solapadas en el reinicio semanal natural · prioridad media · primero verificar
+### C-25 · Ventanas solapadas en el reinicio semanal natural · prioridad media
 
 Visto el 2026-12-10 en el plan de `personal-codex` del sábado 12: hay una ventana de 14:00 a
 19:00 y otra de 16:37 a 21:37. A las 16:37 no hay canje: es el **reinicio semanal natural**.
@@ -2827,6 +2827,15 @@ duración de la ventana, entran **25,5 puntos en una sola ventana de 5 h cuyo to
 que ocurriera con una sesión empezada, y mirar qué hizo el `resets_at` de la sesión en la lectura
 siguiente. Se anota en `RESEARCH.md` §1 con su nivel de confianza. Si el histórico no tiene
 ningún caso, se dice, y se toma el supuesto conservador: **no reinicia**.
+
+**Resultado del paso 1 (2026-12-10)**, en `RESEARCH.md` §2.7:
+
+- **Claude no reinicia la sesión** en el reinicio semanal natural. Está confirmado con una
+  observación.
+- **Codex no tiene casos**, así que se toma el supuesto conservador: tampoco la reinicia.
+
+Por tanto, **el parámetro vale «no reinicia» para los dos proveedores**, y el supuesto actual
+de `timeline.go` es falso para Claude.
 
 **Paso 2**:
 

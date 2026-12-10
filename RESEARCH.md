@@ -427,6 +427,34 @@ trabajo.
 incidente. No se especula: queda registrado como comportamiento observado una vez. Si vuelve a
 ocurrir, hay que anotar la fecha aquí y revisar si es periódico.
 
+### 2.7 El reinicio semanal natural no reinicia la ventana de 5 h (verificado el 2026-12-10)
+
+Pregunta de `C-25`: cuando la semanal se reinicia a su hora con una sesión de 5 h en curso,
+¿se reinicia también la sesión? Hasta ahora el motor suponía que sí (`timeline.go`), y ese
+supuesto no estaba en ningún sitio.
+
+Se revisó una copia de solo lectura de `aisched.db` (del 2 al 10 de diciembre, todas las
+cuentas) y los rollouts de Codex (del 30 de noviembre al 10 de diciembre, 2.746 bloques
+`rate_limits`). Horas en UTC.
+
+- **Claude: no la reinicia. CONFIRMADO, con una sola observación.** El 2026-12-03 a las 03:00,
+  la semanal de `personal-claude` se reinició a su hora: pasó de 50,4 % a 0 y su `resets_at`
+  saltó al 10-dic a las 03:00. La sesión estaba al 85 % con `resets_at` a las 03:40, y en la
+  lectura siguiente (03:00:27) seguía al 86,4 % con el **mismo** `resets_at`. Subió hasta el
+  98,2 % y volvió a 0 a las 03:40, a su hora. Lo consumido después de las 03:00 ya contó en la
+  semana nueva. No hay canjes de Claude en el inventario que lo expliquen. El otro reinicio
+  natural observado, el 2026-12-10 a las 03:00, coincidió con el vencimiento de la sesión y no
+  permite distinguir.
+- **Codex: DESCONOCIDO.** El histórico no tiene ningún reinicio semanal natural. Todos fueron
+  anticipados (§2.6) o son compatibles con un canje, así que ninguna semana de Codex ha llegado
+  a su fecha anunciada. Mientras no se observe uno, se toma el supuesto conservador: **no la
+  reinicia**.
+- **Pendiente:** volver a comprobarlo en el primer reinicio natural de Codex con una sesión
+  empezada. El de `personal-codex` está previsto para el 2026-12-12 a las 15:37 UTC.
+
+**Consecuencia.** Si `FillTime` es menor que la duración de la ventana, el supuesto antiguo
+deja meter más puntos en una ventana de 5 h de los que caben. Se corrige en `C-25`.
+
 ---
 
 ## 3. Limitaciones técnicas de cada proveedor
