@@ -31,7 +31,7 @@ func TestCreditPacingSpreadsWorkUntilNaturalReset(t *testing.T) {
 				t.Fatalf("mode = %s, credit = %+v", r.Mode, c)
 			}
 			near(t, "credit value", c.Value, 100, 1e-8)
-			if c.ValueAtCeiling != c.Value || r.Advice != advise(st, r, p) {
+			if c.ValueAtCeiling != c.Value || !reflect.DeepEqual(r.Advice, advise(st, r, p)) {
 				t.Fatalf("balanced credit = %+v, advice = %+v", c, r.Advice)
 			}
 			if len(r.Today.Slots) != 2 || !reflect.DeepEqual(r.Today.Slots, r.Calendar.Slots[:2]) {
