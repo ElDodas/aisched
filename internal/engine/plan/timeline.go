@@ -66,7 +66,7 @@ func projectTimeline(st State, credits []Credit, to time.Time, p, creditPace Par
 				break
 			}
 			tl.Resets = append(tl.Resets, reset)
-			t, used, sess, reset = reset, 0, Session{}, reset.Add(p.WeekDuration)
+			t, used, sess, reset = reset, 0, week.carry(p), reset.Add(p.WeekDuration)
 			continue
 		}
 		end := reset
@@ -76,28 +76,14 @@ func projectTimeline(st State, credits []Credit, to time.Time, p, creditPace Par
 			r := redeems[0]
 			redeem, end = &r, r
 		}
+		var slots []Slot
 		if redeem != nil || redeemed {
-			tl.addSlots(Project(t, end, sess, math.Max(0, 100-used), creditPace), p)
+			slots = Project(t, end, sess, math.Max(0, 100-used), creditPace)
 		} else {
 			week := State{Now: t, Session: sess, WeeklyUsed: used, WeeklyStarted: st.WeeklyStarted || !t.Equal(st.Now)}
-			// Si el reinicio cae en mitad del día, siguen contando las aperturas
-			// de la semana anterior que ya se planificaron ese día.
-			openedToday := 0
-			day := t.In(p.Location).Format("2006-01-02")
-			for i := len(tl.Slots) - 1; i >= 0; i-- {
-				s := tl.Slots[i]
-				opened := s.Start
-				if s.Current {
-					opened = st.Session.ResetsAt.Add(-p.WindowDuration)
-				}
-				if opened.In(p.Location).Format("2006-01-02") != day {
-					break
-				}
-				openedToday++
-			}
-			slots, _, _ := paceWeek(week, reset, p, openedToday)
-			tl.addSlots(slots, p)
+			slots = paceNaturalWeek(week, reset, tl.Slots, p)
 		}
+		tl.addSlots(slots, p)
 		if redeem != nil && !redeem.After(to) {
 			tl.Redeems = append(tl.Redeems, *redeem)
 			redeems = redeems[1:]
@@ -112,7 +98,7 @@ func projectTimeline(st State, credits []Credit, to time.Time, p, creditPace Par
 			break
 		}
 		tl.Resets = append(tl.Resets, reset)
-		t, used, sess = reset, 0, Session{}
+		t, used, sess = reset, 0, carrySession(sess, slots, reset, p)
 		reset = reset.Add(p.WeekDuration)
 		redeemed = false
 	}
@@ -130,8 +116,73 @@ func (tl *Timeline) addSlots(slots []Slot, p Params) {
 		if !s.Start.Before(tl.To) {
 			break
 		}
+		// Current marca la ventana en curso ahora. La continuación de una ventana tras
+		// un reinicio natural futuro sale como un tramo planificado más.
+		if s.Current && !s.Start.Equal(tl.From) {
+			s.Current = false
+		}
 		s.Points = math.Min(s.Points, p.PointsPerWindow*float64(tl.To.Sub(s.Start))/float64(p.FillTime))
 		tl.Slots = append(tl.Slots, s)
 		tl.Points += s.Points
 	}
+}
+
+// paceNaturalWeek reparte una semana sin canjes como la pinta el calendario. prior son los
+// tramos ya proyectados: si el reinicio cae a media jornada, siguen contando las aperturas
+// de la semana anterior de ese día.
+func paceNaturalWeek(week State, reset time.Time, prior []Slot, p Params) []Slot {
+	slots, _, _ := paceWeek(week, reset, p, openedOn(prior, week.Now, week.Session, p))
+	return slots
+}
+
+// openedOn cuenta las ventanas de 5 h de slots abiertas el día local de t. No cuenta la
+// que sigue abierta en sess: project ya la apunta en su día de apertura.
+func openedOn(slots []Slot, t time.Time, sess Session, p Params) int {
+	day := t.In(p.Location).Format("2006-01-02")
+	var carried, last time.Time
+	if sess.Started {
+		carried = sess.ResetsAt.Add(-p.WindowDuration)
+	}
+	count := 0
+	for i := len(slots) - 1; i >= 0; i-- {
+		opened := slots[i].openedAt()
+		if opened.In(p.Location).Format("2006-01-02") != day {
+			break
+		}
+		// Los tramos de una misma ventana, antes y después del reinicio, son una apertura.
+		if !opened.Equal(last) && !opened.Equal(carried) {
+			count++
+		}
+		last = opened
+	}
+	return count
+}
+
+// carrySession devuelve la ventana de 5 h que sigue abierta en el reinicio natural cut.
+// start es la sesión con la que empezó el tramo de semana y slots sus tramos, sin canjes
+// por medio. Lo gastado en ella cuenta para su tope: entre los dos lados del reinicio no
+// pasa de PointsPerWindow. Con WeeklyResetRestartsSession, el reinicio la cierra.
+func carrySession(start Session, slots []Slot, cut time.Time, p Params) Session {
+	if p.WeeklyResetRestartsSession {
+		return Session{}
+	}
+	var sess Session
+	if start.Started {
+		sess = start
+	}
+	for _, s := range slots {
+		if !s.Start.Before(cut) {
+			break
+		}
+		opened := s.openedAt()
+		if !sess.Started || !opened.Equal(sess.ResetsAt.Add(-p.WindowDuration)) {
+			sess = Session{Started: true, ResetsAt: opened.Add(p.WindowDuration)}
+		}
+		sess.UsedPercent += s.Points / p.PointsPerWindow * 100
+	}
+	if !sess.Started || !sess.ResetsAt.After(cut) {
+		return Session{}
+	}
+	sess.UsedPercent, sess.OpenedToday, sess.carried = math.Min(100, sess.UsedPercent), false, true
+	return sess
 }

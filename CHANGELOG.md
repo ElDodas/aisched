@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El reinicio semanal natural ya no reinicia la ventana de 5 h en el plan: la ventana abierta
+  sigue hasta su hora, lo gastado después cuenta en la semana nueva y la siguiente se abre al
+  cerrarse esa. El supuesto es `WeeklyResetRestartsSession` (falso para Claude y Codex) y un
+  tramo cortado por un canje o un reinicio acaba en el corte, así que el calendario ya no pinta
+  ventanas solapadas (C-25).
+
 - El consejo de un canje parcial ya no dice que se llega al 100 %: da el porcentaje previsto
   y la hora límite, y el plan deja de gastar y canjea 15 minutos antes de la caducidad
   declarada (`partialRedeemMargin`). Los canjes completos no cambian (C-23).

@@ -94,7 +94,11 @@ func TestMonthPacesNaturalWeeksAfterCredit(t *testing.T) {
 func assertDailyWindows(t *testing.T, tl Timeline, from time.Time, want []int) {
 	t.Helper()
 	counts := make(map[string]int)
-	for _, s := range tl.Slots {
+	for i, s := range tl.Slots {
+		// El tramo que sigue a un reinicio natural continúa la misma ventana: no es otra apertura.
+		if i > 0 && s.openedAt().Equal(tl.Slots[i-1].openedAt()) {
+			continue
+		}
 		counts[s.Start.In(madrid).Format("2006-01-02")]++
 	}
 	for i, n := range want {

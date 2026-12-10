@@ -2,16 +2,33 @@ package plan
 
 import (
 	"math"
+	"sort"
 	"time"
 )
 
 type creditWeek struct {
 	from    time.Time
 	reset   time.Time
+	session Session
 	even    bool
 	slots   []Slot
 	redeems []time.Time
 	values  []float64
+}
+
+// carry devuelve la ventana de 5 h que sigue abierta en el reinicio natural de la semana.
+// Un canje cierra la ventana en curso: solo cuentan los tramos posteriores al último.
+func (w *creditWeek) carry(p Params) Session {
+	start, slots := w.session, w.slots
+	for _, r := range w.redeems {
+		if r.IsZero() {
+			continue
+		}
+		start = Session{}
+		i := sort.Search(len(slots), func(i int) bool { return !slots[i].Start.Before(r) })
+		slots = slots[i:]
+	}
+	return carrySession(start, slots, w.reset, p)
 }
 
 func paceCredits(st State, credits []Credit, p Params) {
@@ -27,14 +44,32 @@ func paceCredits(st State, credits []Credit, p Params) {
 		}
 		reset = first[0].Start.Add(p.WeekDuration)
 	}
+	// Semanas ya repartidas, por reinicio: el calendario usa estas en lugar de paceWeek.
+	schedules := map[time.Time]*creditWeek{}
 	for i := 0; i < len(credits); {
 		if credits[i].Status == Unsalvable {
 			i++
 			continue
 		}
 		week := State{Now: st.Now, Session: st.Session, WeeklyUsed: st.WeeklyUsed, WeeklyReset: reset}
+		var prior []Slot
 		for !credits[i].RedeemAt.Before(week.WeeklyReset) {
-			week = State{Now: week.WeeklyReset, WeeklyReset: week.WeeklyReset.Add(p.WeekDuration)}
+			// La semana siguiente empieza con la ventana que siga abierta en el reinicio,
+			// calculada como la proyecta el calendario.
+			var carried Session
+			if !p.WeeklyResetRestartsSession {
+				var slots []Slot
+				if done := schedules[week.WeeklyReset.UTC()]; done != nil {
+					slots, carried = done.slots, done.carry(p)
+				} else {
+					natural := week
+					natural.WeeklyStarted = st.WeeklyStarted || !week.Now.Equal(st.Now)
+					slots = paceNaturalWeek(natural, week.WeeklyReset, prior, p)
+					carried = carrySession(week.Session, slots, week.WeeklyReset, p)
+				}
+				prior = append(prior, slots...)
+			}
+			week = State{Now: week.WeeklyReset, Session: carried, WeeklyReset: week.WeeklyReset.Add(p.WeekDuration)}
 		}
 		var indices []int
 		var group []Credit
@@ -74,6 +109,7 @@ func paceCredits(st State, credits []Credit, p Params) {
 			}
 			c.week = &schedule
 		}
+		schedules[schedule.reset.UTC()] = &schedule
 		i = j
 	}
 }
@@ -163,7 +199,7 @@ func spreadWindows(days []string, capacity map[string]int, count int) map[string
 }
 
 func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params, limits map[string]int) creditWeek {
-	w := creditWeek{from: st.Now, reset: st.WeeklyReset, redeems: make([]time.Time, len(credits)), values: make([]float64, len(credits))}
+	w := creditWeek{from: st.Now, reset: st.WeeklyReset, session: st.Session, redeems: make([]time.Time, len(credits)), values: make([]float64, len(credits))}
 	t, session, used := st.Now, st.Session, st.WeeklyUsed
 	opened := map[string]int{}
 	spent := 100.0
