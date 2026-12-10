@@ -2247,6 +2247,102 @@ que se usan los valores por omisión, que son los que declaraste el 2026-12-03.
 
 ---
 
+## Correcciones del 2026-12-10 · el valor de un reinicio se estaba subestimando
+
+Las dos salieron de una pregunta del usuario a las 04:26 del 2026-12-10, con el reinicio
+«One full limit reset (November 2026)» caducando ese mismo día a las 23:00 y la semana recién
+reiniciada. `aisched plan` anunciaba «a tu ritmo normal salvas ~37 de 100 puntos». La cuenta a
+mano daba entre 55 y 98 según el ritmo, y la diferencia venía de dos sitios distintos.
+
+### C-16 · Techo de ventanas al día ajustable sin editar la configuración · prioridad media · Codex
+
+`[availability].max_windows_per_day` es el techo de ventanas que una persona puede supervisar en
+un día. Por omisión 3, y es el valor bueno **para un día normal**. El día que caduca un reinicio
+no es un día normal: ahí el límite que manda es el reloj, no el aguante.
+
+El caso real: el 2026-12-10 la ventana en curso iba de 04:00 a 08:59, así que las cuatro
+ventanas 04:00, 09:00, 14:00 y 19:00 caben **sin salirse de la franja** (la de 19:00 acaba a las
+23:59, y la primera está ya abierta, que `F3-2` deja fuera de la regla). El motor solo propuso
+tres: el techo cortó la de las 19:00, que son 19 puntos de reinicio tirados.
+
+Cambiar el techo en `config.toml` para un día y volverlo a bajar al siguiente es la forma
+equivocada: lo que es excepcional queda escrito como permanente, y si se olvida, el motor
+planifica el resto del mes con un aguante que el usuario no tiene.
+
+**Cambio**: `--max-windows-per-day <n>` en `plan` y en `notify`, que sustituye el valor de la
+configuración **solo en esa ejecución** y para todas las cuentas.
+
+1. Validación igual que la de la clave de configuración: entero, al menos 1, y no menor que
+   `windows_per_day` efectivo. El mensaje de error nombra la bandera, no la clave.
+2. La línea `Ritmo:` de la salida imprime el valor **efectivo**, para que una captura no sea
+   ambigua. Hoy dice «hasta 3 si hay cuota en juego» leyendo la configuración.
+3. `serve` no la lleva: la web y la factoría leen el plan nominal. Si hiciera falta por petición,
+   es una tarea aparte con su propia decisión sobre el contrato.
+
+**Aceptación**:
+
+1. Reproducción del caso real sobre una copia de la base: con el reloj en el 2026-12-10 a las
+   04:26 y `personal-claude`, `--max-windows-per-day 4` propone una cuarta ventana a las 19:00 y
+   el valor del reinicio sube; sin la bandera, la salida es **idéntica** a la de hoy.
+2. `--max-windows-per-day 3` no cambia nada respecto a no pasarla.
+3. `--max-windows-per-day 0` y `--max-windows-per-day x` fallan con un error que nombra la
+   bandera y no dejan correr el plan a medias.
+4. Una cuarta ventana que **no** quepa en la franja sigue sin proponerse: la bandera sube el
+   techo de aguante, no relaja `F3-2`.
+5. `FEATURES.md`, `CHANGELOG.md` y la ayuda de los dos comandos actualizados. `make check` en
+   verde y `gofmt` limpio.
+
+Fuera de alcance: un techo por día de la semana en la configuración, y calibrar el aguante a
+partir del histórico. Las dos son Fase 5.
+
+### C-17 · El valor de un reinicio se muestra al ritmo que el plan recomienda · prioridad media · Codex
+
+En `internal/engine/plan/pacing.go`, cuando un reinicio sale parcial, el valor que se publica se
+sustituye por el del **ritmo normal**:
+
+```go
+if !even && c.Value < 100-1e-9 {
+    c.partial = true
+    if c.Status == Salvable { c.Status = AtRisk }
+    c.Value = normal.values[k]   // se descarta schedule.values[k], el del techo
+}
+```
+
+`schedule.values[k]`, que es lo que se salva apretando hasta el techo, se calcula y se tira. Y el
+consejo de `analyze.go` lo imprime como «A tu ritmo normal salvas ~37 de 100 puntos» **mientras
+el propio plan está recomendando modo intensivo**. El texto es literalmente cierto y aun así
+engaña: da la cifra del ritmo que el motor acaba de descartar, no la del que propone. En el caso
+del 2026-12-10 eso es la mitad del reinicio.
+
+**Cambio**:
+
+1. `Credit` gana `ValueAtCeiling float64` (`json:"value_at_ceiling"`): lo que se salva al ritmo
+   del techo. `Value` **no cambia de significado** — sigue siendo la cifra conservadora del ritmo
+   normal, porque está en el contrato público (`api/v1/types.go`, `Value` en `Reset`, `Credit` y
+   `Risk`) y la factoría ya la lee.
+2. El consejo da las dos: «Apretando salvas ~73 de 100 puntos del reinicio «…»; a tu ritmo
+   normal, ~37.» Cuando las dos coinciden, una sola frase, como hoy.
+3. La app de barra de menús (`desktop/macos/main.swift`, `creditLine`) usa `value_at_ceiling`
+   para el «rinde el X %», porque el panel muestra el plan recomendado.
+4. `Status` no se toca: ya se deriva del valor del techo, antes de la sustitución.
+
+**Aceptación**:
+
+1. Una prueba del motor con un reinicio que caduca el mismo día y techo de 3 ventanas comprueba
+   `ValueAtCeiling > Value` y que el consejo trae las dos cifras.
+2. Cuando el reparto equilibrado llega al 100 % (`even`), `ValueAtCeiling == Value` y el consejo
+   no cambia respecto a hoy.
+3. **Los ficheros dorados de `api/v1/v1test` no cambian en el campo `value`.** Si cambia, el
+   contrato se movió y la tarea está mal hecha. El campo nuevo sí aparece.
+4. Reproducción del caso real sobre una copia de la base: `personal-claude` el 2026-12-10,
+   las dos cifras en la salida y la del techo por encima de 37.
+5. `FEATURES.md` y `CHANGELOG.md` actualizados. `make check` en verde y `gofmt` limpio.
+
+Fuera de alcance: cambiar qué ritmo recomienda el motor, y tocar `redeemValue`. La valoración no
+está mal; lo que estaba mal es cuál de las dos se enseña.
+
+---
+
 ## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta
