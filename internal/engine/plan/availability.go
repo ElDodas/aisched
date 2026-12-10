@@ -43,14 +43,20 @@ func (p Params) nextDay(t time.Time) time.Time {
 
 // openingBand devuelve la primera apertura y el cierre de su franja en el mismo día local.
 func (p Params) openingBand(t time.Time) (time.Time, time.Time, bool) {
-	day := t.In(p.Location).Weekday()
-	if p.dayAvailable(day) {
-		for _, band := range p.Bands[day] {
-			start := maxTime(t, p.clockOn(t, band.Start))
-			end := p.clockOn(t, band.End)
-			if start.Before(end) {
-				return start, end, true
-			}
+	if p.dayAvailable(t.In(p.Location).Weekday()) {
+		return p.bandFrom(t)
+	}
+	return time.Time{}, time.Time{}, false
+}
+
+// bandFrom devuelve la primera franja del día local de t que acaba después de t, sin mirar
+// si el ritmo admite ese día. La continuación de una ventana ya abierta no es una apertura.
+func (p Params) bandFrom(t time.Time) (time.Time, time.Time, bool) {
+	for _, band := range p.Bands[t.In(p.Location).Weekday()] {
+		start := maxTime(t, p.clockOn(t, band.Start))
+		end := p.clockOn(t, band.End)
+		if start.Before(end) {
+			return start, end, true
 		}
 	}
 	return time.Time{}, time.Time{}, false

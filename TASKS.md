@@ -2809,7 +2809,7 @@ Pendiente de decidir, **no dentro de esta tarea**: si `full_windows` debe acepta
 que no se observó desde el 0. Con la definición actual, la ventana más limpia del proyecto no
 cuenta como completa.
 
-### C-25 · Ventanas solapadas en el reinicio semanal natural · prioridad media
+### C-25 · Ventanas solapadas en el reinicio semanal natural · prioridad media · hecha · pendiente de revisión
 
 Visto el 2026-12-10 en el plan de `personal-codex` del sábado 12: hay una ventana de 14:00 a
 19:00 y otra de 16:37 a 21:37. A las 16:37 no hay canje: es el **reinicio semanal natural**.
@@ -2854,6 +2854,39 @@ de `timeline.go` es falso para Claude.
 3. Con `FillTime` = `WindowDuration` y el supuesto «reinicia», el total de puntos del calendario
    de hoy no cambia (±0,01).
 4. `RESEARCH.md` recoge el hallazgo con su etiqueta de confianza.
+
+**Resultado del paso 2 (2026-12-10)**:
+
+- `Params.WeeklyResetRestartsSession` (falso por omisión en los dos proveedores) recoge el
+  supuesto. Con falso, la ventana abierta antes del reinicio natural sigue hasta su hora: su
+  tramo previo acaba en el reinicio, la continuación cuenta en la semana nueva hasta completar
+  el tope de la ventana y la siguiente se abre al cerrarse esa. La continuación de una ventana
+  planificada solo gasta dentro de las franjas. `project` recorta `End` en el plazo, y el
+  calendario y `paceCredits` arrastran la sesión con la misma función (`carrySession`), de modo
+  que las semanas de canje ya repartidas también empiezan con la ventana abierta.
+- Caso real (`personal-codex`, estado del 10-dic a las 16:10, `FillTime` = 5 h): el sábado 12
+  pasa de `09:00–14:00 15,31 · 14:00–19:00 8,03 · 16:37–21:37 15,31` a `09:00–14:00 15,31 ·
+  14:00–16:37 8,03 · 16:37–19:00 7,28 · 19:00–00:00 15,31`. Los totales no cambian en ninguna
+  cuenta (`personal-codex` 278,96 / 125 / 478,96 / 325; `cliente-1` 184,5 / 184,5 / 384,5 /
+  384,5; `personal-claude` 162,66 / 110,40 / 362,66 / 310,40), ni el objetivo ni el consejo de
+  hoy. El segundo canje de `personal-codex` se adelanta del martes 15 a las 16:39 al martes 15
+  a las 14:16, porque el sábado 12 cabe más trabajo en la semana nueva.
+- Aceptación 1: cumple. `TestCalendarSlotsNeverOverlap` recorre los cuatro calendarios del
+  caso real y de dos casos sintéticos (reinicio a media franja y sesión vigente que cruza el
+  reinicio), con los dos valores del supuesto, `FillTime` de 5 h y 3 h y canje con y sin semana
+  nueva. Sin el recorte de `End` falla.
+- Aceptación 2: cumple. Con `FillTime` = 3 h, la ventana de las 14:00 del caso real suma 15,31
+  (antes 28,69). `TestSessionCapHoldsAcrossNaturalReset` falla con el supuesto antiguo.
+- Aceptación 3: cumple. Con el supuesto «reinicia», los totales del caso real coinciden con los
+  de antes y el sábado queda `14:00–16:37 · 16:37–21:37`
+  (`TestRestartingSessionKeepsCalendarTotals`).
+- Aceptación 4: hecha en el paso 1.
+- Límite conocido: `rescueCredits` (`analyze.go`) sigue suponiendo una ventana nueva en el
+  reinicio natural al elegir la semana de cada canje. Solo elige la semana: el reparto y el
+  valor salen de `paceCredits`, que ya arrastra la sesión. Cambiarlo movía el segundo canje de
+  `personal-codex` a la semana del 21 con un ratio un 1 % mayor, por el desempate por días
+  muertos, así que no se tocó sin una especificación propia.
+- `assertDailyWindows` cuenta aperturas, no tramos: la continuación no es otra ventana.
 
 ---
 

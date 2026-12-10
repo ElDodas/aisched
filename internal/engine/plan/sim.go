@@ -25,6 +25,13 @@ type Params struct {
 	// el valor conservador es false. Ver RESEARCH.md §8.4.
 	RedeemRestartsWeek         bool
 	RedeemRestartsWeekVerified time.Time `json:"-"`
+	// WeeklyResetRestartsSession: si el reinicio semanal natural reinicia también la ventana
+	// de 5 h en curso. Con false, la ventana abierta antes del reinicio sigue hasta su hora,
+	// lo que se gasta en ella después cuenta en la semana nueva y la ventana siguiente no se
+	// abre hasta que esa termina. Es false para los dos proveedores: en Claude está
+	// confirmado y en Codex es el supuesto conservador, sin casos observados. Ver
+	// RESEARCH.md §2.7 y C-25.
+	WeeklyResetRestartsSession bool
 	// Location: zona horaria para contar días.
 	Location *time.Location
 	// Mode: modo solicitado por el cliente. Analyze indica el ritmo efectivo.
@@ -73,8 +80,10 @@ func Defaults(p model.Provider, loc *time.Location) Params {
 		WindowDuration:  5 * time.Hour,
 		Availability:    availability,
 		WeekDuration:    7 * 24 * time.Hour,
-		Location:        loc,
-		Mode:            Adaptive,
+		// Claude: confirmado el 2026-12-03. Codex: sin casos, supuesto conservador.
+		WeeklyResetRestartsSession: false,
+		Location:                   loc,
+		Mode:                       Adaptive,
 	}
 }
 
@@ -101,12 +110,24 @@ func (p Params) clockOn(t time.Time, d time.Duration) time.Time {
 	return time.Date(l.Year(), l.Month(), l.Day(), int(d/time.Hour), int(d%time.Hour/time.Minute), 0, 0, p.Location)
 }
 
-// Slot es una ventana de trabajo proyectada.
+// Slot es un tramo de trabajo proyectado dentro de una ventana de 5 h. Un tramo cortado
+// por un canje o por un reinicio natural acaba en el corte, no al cerrar la ventana.
 type Slot struct {
 	Start   time.Time `json:"start"`
 	End     time.Time `json:"end"`
 	Points  float64   `json:"points"`
 	Current bool      `json:"current"`
+	// opened: apertura de la ventana de 5 h a la que pertenece el tramo, si no es Start.
+	// Lo tienen la sesión vigente y su continuación tras un reinicio natural.
+	opened time.Time
+}
+
+// openedAt devuelve cuándo se abrió la ventana de 5 h del tramo.
+func (s Slot) openedAt() time.Time {
+	if s.opened.IsZero() {
+		return s.Start
+	}
+	return s.opened
 }
 
 // Session describe la ventana corta vigente. Zero value = sin iniciar o desconocida.
@@ -116,6 +137,9 @@ type Session struct {
 	ResetsAt    time.Time
 	// OpenedToday: la ventana vigente cuenta como una de las del día.
 	OpenedToday bool
+	// carried: es la continuación, tras un reinicio natural proyectado, de una ventana
+	// abierta en la semana anterior. Se gasta dentro de las franjas, como las planificadas.
+	carried bool
 }
 
 // Project simula, a partir de now, las ventanas que el usuario puede atender antes de
@@ -139,20 +163,28 @@ func project(now, deadline time.Time, s Session, budget float64, p Params, perDa
 
 	if s.Started && s.ResetsAt.After(now) {
 		rem := math.Max(0, 100-s.UsedPercent) / 100
-		if rem > 0 {
-			end := minTime(s.ResetsAt, deadline)
+		from, end := now, minTime(s.ResetsAt, deadline)
+		if s.carried {
+			if start, bandEnd, ok := p.bandFrom(now); ok {
+				from, end = start, minTime(end, bandEnd)
+			} else {
+				end = from
+			}
+		}
+		if rem > 0 && end.After(from) {
 			need := time.Duration(rem * float64(p.FillTime))
 			frac := 1.0
 			if need > 0 {
-				frac = math.Min(1, float64(end.Sub(now))/float64(need))
+				frac = math.Min(1, float64(end.Sub(from))/float64(need))
 			}
 			pts := math.Min(left, rem*p.PointsPerWindow*frac)
 			if p.DailyCap > 0 {
 				pts = math.Min(pts, p.DailyCap)
 			}
 			if pts > 0 {
-				perDayPts[day(now)] += pts
-				slots = append(slots, Slot{Start: now, End: s.ResetsAt, Points: pts, Current: true})
+				perDayPts[day(from)] += pts
+				slots = append(slots, Slot{Start: from, End: minTime(s.ResetsAt, deadline), Points: pts, Current: true,
+					opened: s.ResetsAt.Add(-p.WindowDuration)})
 				left -= pts
 			}
 		}
@@ -190,7 +222,7 @@ func project(now, deadline time.Time, s Session, budget float64, p Params, perDa
 			t = bandEnd
 			continue
 		}
-		slots = append(slots, Slot{Start: t, End: t.Add(p.WindowDuration), Points: pts})
+		slots = append(slots, Slot{Start: t, End: minTime(t.Add(p.WindowDuration), deadline), Points: pts})
 		perDay[day(t)]++
 		perDayPts[day(t)] += pts
 		left -= pts

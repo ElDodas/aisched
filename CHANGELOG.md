@@ -7,6 +7,12 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El reinicio semanal natural ya no reinicia la ventana de 5 h en el plan: la ventana abierta
+  sigue hasta su hora, lo gastado después cuenta en la semana nueva y la siguiente se abre al
+  cerrarse esa. El supuesto es `WeeklyResetRestartsSession` (falso para Claude y Codex) y un
+  tramo cortado por un canje o un reinicio acaba en el corte, así que el calendario ya no pinta
+  ventanas solapadas (C-25).
+
 - La calibración de puntos por ventana compara los instantes de reinicio con una tolerancia
   de dos minutos en lugar de por igualdad exacta, y agrupa cada lectura en la ventana conocida
   que encaja. El ruido de microsegundos de `claude-api` tiraba casi todo el histórico de
