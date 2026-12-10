@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 func planCommand(now func() time.Time, format *string) *cobra.Command {
 	var accountID, mode string
 	var restarts bool
+	var maxWindows string
 	cmd := &cobra.Command{
 		Use:   "plan",
 		Short: "Qué hacer ahora: objetivo del día, capacidad en riesgo y reinicios",
@@ -36,13 +38,43 @@ func planCommand(now func() time.Time, format *string) *cobra.Command {
 			if err := validMode(mode); err != nil {
 				return err
 			}
+			if err := applyMaxWindowsPerDay(cmd, &c, maxWindows); err != nil {
+				return err
+			}
 			return runPlan(cmd.Context(), cmd.OutOrStdout(), c, now, *format, accountID, options{restarts: restarts, restartsExplicit: cmd.Flags().Changed("redeem-restarts-week"), mode: mode})
 		},
 	}
 	cmd.Flags().StringVar(&accountID, "account", "", "Planificar solo esta cuenta")
 	cmd.Flags().BoolVar(&restarts, "redeem-restarts-week", false, "Fijar si canjear un reinicio arranca una semana nueva")
 	cmd.Flags().StringVar(&mode, "mode", plan.Adaptive, "Ritmo: adaptativo, intensivo o equilibrado")
+	addMaxWindowsPerDayFlag(cmd, &maxWindows)
 	return cmd
+}
+
+const maxWindowsPerDayFlag = "max-windows-per-day"
+
+func addMaxWindowsPerDayFlag(cmd *cobra.Command, value *string) {
+	cmd.Flags().StringVar(value, maxWindowsPerDayFlag, "", "Fijar en `n` el techo diario de ventanas para esta ejecución y todas las cuentas")
+}
+
+func applyMaxWindowsPerDay(cmd *cobra.Command, c *config.Config, raw string) error {
+	if !cmd.Flags().Changed(maxWindowsPerDayFlag) {
+		return nil
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		return fmt.Errorf("--%s: expected an integer of at least 1", maxWindowsPerDayFlag)
+	}
+	availability := plan.Defaults(model.Codex, time.Local).Availability
+	if c.Availability != nil {
+		availability = *c.Availability
+	}
+	if value < availability.WindowsPerDay {
+		return fmt.Errorf("--%s: must be at least the effective windows_per_day (%d)", maxWindowsPerDayFlag, availability.WindowsPerDay)
+	}
+	availability.MaxWindowsPerDay = value
+	c.Availability = &availability
+	return nil
 }
 
 // options son los ajustes del motor elegidos por el usuario.

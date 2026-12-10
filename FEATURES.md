@@ -45,6 +45,7 @@ no "% de cuota consumida". Gastar por gastar no cuenta.
 | `aisched collect` | Acumula una muestra. **Idempotente**: dos ejecuciones seguidas no duplican nada | `aisched collect` dos veces; la segunda no añade muestra | hecho |
 | `aisched collect --since` | Importa rollouts de Codex desde una fecha, para recuperar histórico pasado | `aisched collect --since 2026-12-01T00:00:00Z` | hecho |
 | `aisched notify` | Calcula el plan y manda **como mucho un aviso**, el más importante que no se haya mandado ya | `aisched notify --dry-run` muestra el aviso sin mandarlo ni registrarlo | hecho |
+| `--max-windows-per-day <n>` en `plan` y `notify` | Cambia el techo para todas las cuentas durante esa ejecución. Debe ser un entero positivo y al menos igual a `windows_per_day` | `aisched plan --max-windows-per-day 4` muestra el techo efectivo en «Ritmo» | hecho |
 | `aisched serve` | Sirve la web y la API en este equipo | `aisched serve` y abrir `http://127.0.0.1:8742` | hecho |
 | `aisched --format json` | Cualquier comando en JSON, para encadenarlo con otra herramienta | `aisched status --format json` | hecho |
 | `aisched --log-file` | Manda salida y errores a un fichero con **rotación a 1 MiB** y una copia de respaldo: nunca pasa de 2 MiB en total | `ls -l ~/.local/share/aisched/serve.log*` | hecho |
@@ -65,7 +66,7 @@ provisional.
 | `GET /v1/accounts` | Las cuentas con su plan, su política y su estado de sesión | `curl -s localhost:8742/v1/accounts` | hecho |
 | `GET /v1/capacity` | Ventanas de cada cuenta, los puntos por ventana con su intervalo, y los puntos retenidos por reservas | `curl -s localhost:8742/v1/capacity` | hecho |
 | `GET /v1/resets` | Inventario de reinicios extraordinarios con caducidad y si es aplicable ahora | `curl -s localhost:8742/v1/resets` | hecho |
-| `GET /v1/risk` | Qué se está perdiendo: puntos en riesgo por semana y por reinicio sin salvar | `curl -s localhost:8742/v1/risk` | hecho |
+| `GET /v1/risk` | Puntos en riesgo por semana y por reinicio. Cada crédito incluye su estimación conservadora (`value`) y la del plan recomendado (`value_at_ceiling`) | `curl -s localhost:8742/v1/risk` | hecho |
 | `POST /v1/fit` | "¿Cabe este consumo estimado?" Responde con margen **e intervalo**, y `fits` nulo si la decisión es honestamente incierta | Mandar un consumo pequeño y otro enorme; el segundo da `fits: false` | hecho |
 | `POST /v1/reservations` | Retiene capacidad. Dos peticiones simultáneas **no conceden la misma cuota dos veces** | Lanzar dos a la vez con puntos que solo caben una vez: una da `201` y la otra `409` | hecho |
 | `GET /v1/reservations` | Lista lo retenido. Es cómo la factoría recupera el hilo tras reiniciarse | `curl -s localhost:8742/v1/reservations` | hecho |
@@ -128,6 +129,10 @@ Una apertura nueva requiere que el tiempo efectivo del gasto previsto quepa en s
 Una ventana completa cabe hasta las 19:00 si la franja termina a medianoche. Una
 fracción del 40 % cabe hasta las 22:00. El último arranque para aprovechar un reinicio
 respeta el mismo límite.
+
+Si un reinicio se aprovecha parcialmente, el consejo muestra los puntos estimados al ritmo
+recomendado y al normal cuando difieren. El panel de macOS muestra el rendimiento al ritmo
+recomendado.
 
 ---
 

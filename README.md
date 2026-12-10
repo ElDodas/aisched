@@ -99,6 +99,10 @@ within one band. See [the configuration example](config.example.toml).
 `aisched serve` rereads availability whenever it rebuilds the plan. Invalid edits leave
 the last valid availability in effect and add a warning.
 
+Use `aisched plan --max-windows-per-day 4` or `aisched notify --max-windows-per-day 4` to
+set the daily ceiling for all accounts for one run. The ceiling must be a positive
+integer at least as large as the effective `windows_per_day`.
+
 ### What leaves your machine
 
 Nothing, beyond the quota queries to the providers themselves. The database is a local
@@ -166,6 +170,8 @@ tailnet, open the HTTPS URL with that exact hostname and port, for example
 ## HTTP API
 
 `aisched serve` serves `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` and `/v1/risk`.
+Each credit in `/v1/risk` includes the conservative estimate (`value`) and the estimate
+at the recommended pace (`value_at_ceiling`).
 Each account includes its last known authentication status and the time it changed.
 The `auth` field is null until an authentication status has been observed.
 Dates in `/v1` responses use UTC with `Z`. Inherited window point seeds have a null `observed_at`.

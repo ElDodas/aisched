@@ -224,15 +224,16 @@ type ResetInventory struct {
 	Provenance
 }
 
-// Risk conserva los puntos que salvaría el crédito (Value) y expresa su complemento
-// sobre una ventana semanal completa en AtRiskPercent.
+// Risk conserva la estimación conservadora del crédito (Value) y su complemento
+// semanal (AtRiskPercent). ValueAtCeiling refleja la estimación del plan recomendado.
 type Risk struct {
-	AtRiskPercent float64    `json:"at_risk_percent"`
-	LatestStart   *time.Time `json:"latest_start"`
-	UsefulExpiry  time.Time  `json:"useful_expiry"`
-	CreditID      string     `json:"credit_id"`
-	Status        string     `json:"status"`
-	Value         float64    `json:"value"`
+	AtRiskPercent  float64    `json:"at_risk_percent"`
+	LatestStart    *time.Time `json:"latest_start"`
+	UsefulExpiry   time.Time  `json:"useful_expiry"`
+	CreditID       string     `json:"credit_id"`
+	Status         string     `json:"status"`
+	Value          float64    `json:"value"`
+	ValueAtCeiling float64    `json:"value_at_ceiling"`
 	Provenance
 }
 

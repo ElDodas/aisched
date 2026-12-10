@@ -226,7 +226,7 @@ func TestV1ReadContract(t *testing.T) {
 	for i, credit := range report.Credits {
 		got := risk[0].Credits[i]
 		if got.CreditID != credit.ID || got.Status != credit.Status || got.Value != credit.Value ||
-			got.AtRiskPercent != 100-credit.Value || !got.UsefulExpiry.Equal(credit.UsefulExpiry) ||
+			got.AtRiskPercent != 100-credit.Value || got.ValueAtCeiling != credit.ValueAtCeiling || !got.UsefulExpiry.Equal(credit.UsefulExpiry) ||
 			(credit.LatestStart.IsZero() && got.LatestStart != nil) ||
 			(!credit.LatestStart.IsZero() && (got.LatestStart == nil || !got.LatestStart.Equal(credit.LatestStart))) || got.Validate() != nil {
 			t.Fatalf("risk credit: %+v / %+v", got, credit)

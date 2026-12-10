@@ -2,7 +2,9 @@ package v1test
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -126,6 +128,47 @@ func TestRiskUsesEngineAndUpdate(t *testing.T) {
 	s.Update(func(state *State) { state.Accounts[0].Windows[0].UsedPercent = 50 })
 	if got := fitMargin(t, client, "codex", 0, requestProof(s)); got != [3]float64{10, 10, 10} {
 		t.Fatalf("margin after update at the same clock time = %v", got)
+	}
+}
+
+func TestRiskKeepsConservativeValueAndReportsCeiling(t *testing.T) {
+	state := fixtureState()
+	state.Now = time.Date(2026, 12, 10, 4, 26, 0, 0, time.UTC)
+	state.Accounts = state.Accounts[:1]
+	a := &state.Accounts[0]
+	a.WindowPoints.Value = 20
+	a.Windows[0].Started = true
+	a.Windows[0].UsedPercent = 20
+	a.Windows[0].ResetAt = ptr(state.Now.Add(4*time.Hour + 34*time.Minute))
+	a.Windows[1].UsedPercent = 2
+	a.Windows[1].ResetAt = ptr(state.Now.AddDate(0, 0, 7))
+	a.Inventory = &v1.ResetInventory{Provenance: a.Windows[0].Provenance, Credits: []v1.ResetCredit{
+		{ID: "expiry-day", Status: "available", GrantedAt: state.Now.Add(-time.Hour),
+			ExpiresAt: time.Date(2026, 12, 10, 23, 0, 0, 0, time.UTC)},
+	}}
+	s := New(t, state)
+	client := s.Client()
+	risk, err := client.Risk(t.Context())
+	if err != nil || len(risk) != 1 || len(risk[0].Credits) != 1 {
+		t.Fatalf("risk = %+v, %v", risk, err)
+	}
+	got := risk[0].Credits[0]
+	if math.Abs(got.Value-38) > 1e-9 || got.AtRiskPercent != 100-got.Value || math.Abs(got.ValueAtCeiling-58) > 1e-9 {
+		t.Fatalf("credit risk = %+v", got)
+	}
+	res, err := client.HTTPClient.Get(client.BaseURL + "/v1/risk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var raw []struct {
+		Credits []map[string]json.RawMessage `json:"credits"`
+	}
+	if err := json.NewDecoder(res.Body).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK || len(raw) != 1 || len(raw[0].Credits) != 1 || raw[0].Credits[0]["value_at_ceiling"] == nil {
+		t.Fatalf("status = %d, risk JSON = %v", res.StatusCode, raw)
 	}
 }
 

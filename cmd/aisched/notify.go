@@ -62,6 +62,7 @@ func (log *sentLog) record(n *note, now time.Time) {
 
 func notifyCommand(now func() time.Time) *cobra.Command {
 	var dry bool
+	var maxWindows string
 	cmd := &cobra.Command{
 		Use:   "notify",
 		Short: "Calcular el plan y mandar como mucho un aviso del sistema (para launchd)",
@@ -69,6 +70,9 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := config.Load()
 			if err != nil {
+				return err
+			}
+			if err := applyMaxWindowsPerDay(cmd, &c, maxWindows); err != nil {
 				return err
 			}
 			plans, err := buildPlans(cmd.Context(), c, now, "", options{mode: "adaptativo"})
@@ -95,6 +99,7 @@ func notifyCommand(now func() time.Time) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "Mostrar el aviso sin mandarlo ni registrarlo")
+	addMaxWindowsPerDayFlag(cmd, &maxWindows)
 	return cmd
 }
 

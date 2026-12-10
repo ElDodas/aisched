@@ -237,7 +237,8 @@ func riskV1(ap AccountPlan, observation planObservation) (v1.AccountRisk, error)
 			for _, c := range ap.Report.Credits {
 				out.Credits = append(out.Credits, v1.Risk{
 					CreditID: c.ID, Status: c.Status, Value: c.Value, AtRiskPercent: 100 - c.Value,
-					LatestStart: timeOrNil(c.LatestStart), UsefulExpiry: c.UsefulExpiry.UTC(), Provenance: p,
+					ValueAtCeiling: c.ValueAtCeiling,
+					LatestStart:    timeOrNil(c.LatestStart), UsefulExpiry: c.UsefulExpiry.UTC(), Provenance: p,
 				})
 			}
 		}

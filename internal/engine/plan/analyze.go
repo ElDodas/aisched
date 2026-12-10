@@ -66,13 +66,15 @@ type Credit struct {
 	RedeemAt     time.Time `json:"redeem_at,omitzero"`
 	// LatestStart: último momento para empezar a gastar y llegar al 100 % antes de
 	// UsefulExpiry. Cero si ya pasó.
-	LatestStart   time.Time `json:"latest_start,omitzero"`
-	Value         float64   `json:"value"`
-	Status        string    `json:"status"`
-	ApplicableNow *bool     `json:"applicable_now"`
-	Assumption    string    `json:"assumption"`
-	week          *creditWeek
-	partial       bool
+	LatestStart time.Time `json:"latest_start,omitzero"`
+	Value       float64   `json:"value"`
+	// ValueAtCeiling conserva el valor del plan recomendado cuando exige apretar.
+	ValueAtCeiling float64 `json:"value_at_ceiling"`
+	Status         string  `json:"status"`
+	ApplicableNow  *bool   `json:"applicable_now"`
+	Assumption     string  `json:"assumption"`
+	week           *creditWeek
+	partial        bool
 }
 
 const (
@@ -202,6 +204,7 @@ func selectCreditsAtPace(st State, normal, p Params) []Credit {
 			res.Status, res.UsefulExpiry = Unsalvable, exp
 		} else {
 			res.RedeemAt, res.UsefulExpiry, res.LatestStart, res.Value = best.redeem, best.useful, best.latest, best.value
+			res.ValueAtCeiling = res.Value
 			res.Status = statusFor(best.value)
 			best.after()
 		}
@@ -394,7 +397,11 @@ func Analyze(st State, p Params) Report {
 	r.Advice = advise(st, r, p)
 	for _, c := range r.Credits {
 		if c.partial {
-			r.Advice.Why += fmt.Sprintf(" A tu ritmo normal salvas ~%.0f de 100 puntos del reinicio «%s».", c.Value, c.Title)
+			if math.Abs(c.ValueAtCeiling-c.Value) > 1e-9 {
+				r.Advice.Why += fmt.Sprintf(" Apretando salvas ~%.0f de 100 puntos del reinicio «%s»; a tu ritmo normal, ~%.0f.", c.ValueAtCeiling, c.Title, c.Value)
+			} else {
+				r.Advice.Why += fmt.Sprintf(" A tu ritmo normal salvas ~%.0f de 100 puntos del reinicio «%s».", c.Value, c.Title)
+			}
 		}
 	}
 	r.Params = pace

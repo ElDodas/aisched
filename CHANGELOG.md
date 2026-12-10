@@ -7,6 +7,13 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- `aisched plan` y `aisched notify` aceptan `--max-windows-per-day` para ajustar el techo
+  diario de todas las cuentas durante esa ejecución. `plan` muestra el techo efectivo (C-16).
+
+- El consejo de un reinicio parcial muestra los puntos estimados al ritmo recomendado y al
+  normal cuando difieren. El panel de macOS usa `value_at_ceiling` y `/v1/risk` lo incluye
+  junto al valor conservador (C-17).
+
 - Las aperturas nuevas y el último arranque de un reinicio respetan el cierre de su
   franja según el gasto previsto y el tiempo efectivo configurable (F3-2).
 

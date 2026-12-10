@@ -8,3 +8,8 @@ con la semana sin iniciar y los mismos dos créditos disponibles.
 Se conservan la ventana semanal, su hora de captura y el inventario. Se
 sustituyen los identificadores de cuenta y de créditos y se omiten los datos
 ajenos al episodio.
+
+`claude-expiring-reset.json` recoge la observación normalizada de `claude-api` de
+las 04:26 del 10 de diciembre de 2026 (hora de Madrid). Se conserva la cuota de
+ambas ventanas y el reinicio que caducaba a las 23:00. Se sustituye el identificador
+del crédito y se omite el desglose de uso ajeno al episodio.

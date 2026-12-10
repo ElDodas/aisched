@@ -195,6 +195,10 @@ apertura propuesta, el gasto previsto debe caber dentro de una franja. Consulta 
 `aisched serve` relee la disponibilidad al reconstruir el plan. Si una edición es
 inválida, conserva la última disponibilidad válida y muestra un aviso.
 
+Usa `aisched plan --max-windows-per-day 4` o `aisched notify --max-windows-per-day 4`
+para ajustar el techo diario de todas las cuentas durante esa ejecución. El techo debe
+ser un entero positivo y al menos igual a `windows_per_day` efectivo.
+
 ### Qué sale de tu equipo
 
 Nada, salvo las consultas de cuota a los propios proveedores. La base de datos es un
@@ -260,6 +264,8 @@ exactos, por ejemplo `https://mac.example.ts.net:8742`.
 ## API HTTP
 
 `aisched serve` expone `GET /v1/accounts`, `/v1/capacity`, `/v1/resets` y `/v1/risk`.
+Cada crédito de `/v1/risk` incluye la estimación conservadora (`value`) y la estimación
+al ritmo recomendado (`value_at_ceiling`).
 Cada cuenta incluye el último estado de autenticación conocido y la fecha en que cambió.
 El campo `auth` es nulo hasta que se observa un estado de autenticación.
 Las fechas de `/v1` van en UTC con `Z`. Las semillas heredadas de puntos por ventana llevan `observed_at` nulo.

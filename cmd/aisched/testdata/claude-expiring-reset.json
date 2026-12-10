@@ -1,0 +1,59 @@
+{
+  "account_id": "personal-claude",
+  "provider": "claude",
+  "captured_at": "2026-12-10T03:26:13.663766Z",
+  "source": "claude-api",
+  "confidence": "confirmed",
+  "plan": "pro",
+  "windows": [
+    {
+      "account_id": "personal-claude",
+      "kind": "session",
+      "scope": "all",
+      "used_percent": 15.4,
+      "duration": 18000000000000,
+      "started": true,
+      "source": "claude-api",
+      "captured_at": "2026-12-10T03:26:13.663766Z",
+      "resets_at": "2026-12-10T07:59:59.818598Z"
+    },
+    {
+      "account_id": "personal-claude",
+      "kind": "weekly",
+      "scope": "all",
+      "used_percent": 2.1,
+      "duration": 604800000000000,
+      "started": true,
+      "source": "claude-api",
+      "captured_at": "2026-12-10T03:26:13.663766Z",
+      "resets_at": "2026-12-17T02:59:59.818626Z"
+    }
+  ],
+  "reset_credits": [
+    {
+      "account_id": "personal-claude",
+      "id": "sample-credit",
+      "provider": "claude",
+      "title": "One full limit reset (November 2026)",
+      "scope": [
+        "session",
+        "weekly"
+      ],
+      "status": "available",
+      "granted_at": "2026-11-10T21:30:00Z",
+      "expires_at": "2026-12-10T22:00:00Z",
+      "applicable_now": true,
+      "supported_by_plan": true,
+      "usable_now": true,
+      "use_requires_limit": false,
+      "resets_total": 1,
+      "resets_left": 1,
+      "paused": false
+    }
+  ],
+  "inventory_known": true,
+  "available_count": 1,
+  "applicable_available_count": null,
+  "stale": false,
+  "pending_weekly_reset": false
+}

@@ -60,6 +60,7 @@ func paceCredits(st State, credits []Credit, p Params) {
 		for k, index := range indices {
 			c := &credits[index]
 			c.RedeemAt, c.Value = schedule.redeems[k], schedule.values[k]
+			c.ValueAtCeiling = c.Value
 			c.Status = statusFor(c.Value)
 			if !even && c.Value < 100-1e-9 {
 				c.partial = true
@@ -80,8 +81,14 @@ func paceCredits(st State, credits []Credit, p Params) {
 func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (creditWeek, bool) {
 	work := math.Max(0, 100-st.WeeklyUsed) + 100*float64(len(credits))
 	needed := math.Ceil(work / p.PointsPerWindow)
-	ceiling := p.Stretch().WindowsPerDay
-	for limit := min(p.WindowsPerDay, ceiling); limit <= ceiling; limit++ {
+	// Probar un límite mayor que las aperturas posibles repetiría el mismo reparto.
+	stretched := p.Stretch()
+	_, maxCapacity := openingDays(st, deadline, stretched)
+	ceiling := 0
+	for _, count := range maxCapacity {
+		ceiling = max(ceiling, count)
+	}
+	for limit := min(p.WindowsPerDay, ceiling); limit > 0 && limit <= ceiling; limit++ {
 		for _, riskWeekend := range []bool{false, true} {
 			if riskWeekend && (p.WeekendMode != WeekendAtRisk || p.useRiskWeekend) {
 				continue
@@ -90,12 +97,16 @@ func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (c
 			pace.WindowsPerDay, pace.DailyCap = limit, 0
 			pace.useRiskWeekend = p.useRiskWeekend || riskWeekend
 			days, capacity := openingDays(st, deadline, pace)
-			if float64(len(days)*limit) < needed {
+			openings := 0
+			for _, count := range capacity {
+				openings += count
+			}
+			if float64(openings) < needed {
 				continue
 			}
 			// Una ventana parcial al canjear o al cerrar el plazo puede requerir
 			// una apertura más que la división de puntos entre días.
-			for count := int(needed); count <= len(days)*limit; count++ {
+			for count := int(needed); count <= openings; count++ {
 				limits := spreadWindows(days, capacity, count)
 				schedule := projectCreditWeek(st, credits, deadline, pace, limits)
 				if Total(schedule.slots) >= work-1e-9 {

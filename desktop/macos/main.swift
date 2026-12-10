@@ -60,6 +60,7 @@ struct Credit: Decodable, Identifiable {
     let title: String
     let status: String
     let value: Double?
+    let valueAtCeiling: Double?
     let redeemAt: Date?
     let usefulExpiry: Date?
     let latestStart: Date?
@@ -396,8 +397,9 @@ struct AccountCard: View {
     private func creditLine(_ c: Credit) -> String {
         if c.status == "no_salvable" { return "Reinicio sin salvar: ya no da tiempo" }
         guard let r = c.redeemAt, let e = c.usefulExpiry else { return c.title }
-        let value = (c.value ?? 100) < 95 ? " · rinde el \(Fmt.pts(c.value ?? 0)) %" : ""
-        return "Canjear \(Fmt.day(r)) · sirve hasta \(Fmt.dayHour(e))\(value)"
+        let points = c.valueAtCeiling ?? c.value ?? 100
+        let yieldText = points < 95 ? " · rinde el \(Fmt.pts(points)) %" : ""
+        return "Canjear \(Fmt.day(r)) · sirve hasta \(Fmt.dayHour(e))\(yieldText)"
     }
 
     // Los avisos del colector vienen en inglés y con detalle técnico. En el panel se
