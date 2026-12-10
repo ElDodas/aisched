@@ -107,14 +107,15 @@ func evenCreditWeek(st State, credits []Credit, deadline time.Time, p Params) (c
 	return creditWeek{}, false
 }
 
-// openingDays cuenta días con aperturas posibles y su capacidad hasta el plazo.
+// openingDays calcula un techo de aperturas hasta el plazo. El gasto de una apertura
+// puede ser parcial junto al canje. projectCreditWeek comprueba el tiempo real de cada una.
 func openingDays(st State, deadline time.Time, p Params) ([]string, map[string]int) {
 	var days []string
 	capacity := map[string]int{}
 	for d := st.Now; d.Before(deadline); d = p.nextDay(d) {
 		day := d.In(p.Location).Format("2006-01-02")
 		for t := d; capacity[day] < p.WindowsPerDay; {
-			start, ok := p.nextOpening(t)
+			start, _, ok := p.openingBand(t)
 			if !ok || !start.Before(deadline) {
 				break
 			}

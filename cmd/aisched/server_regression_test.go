@@ -122,6 +122,8 @@ func TestServerExtractionRegression(t *testing.T) {
 		"plan.txt":          planText.Bytes(),
 		"status.txt":        status.Bytes(),
 	}
+	// Las salidas del plan excluyen la apertura de las 21:50: cinco horas de
+	// gasto efectivo no caben antes de medianoche. También sube la pérdida de cuota.
 	for name, got := range outputs {
 		path := filepath.Join("testdata", "server-regression", name)
 		want, err := os.ReadFile(path)
@@ -157,7 +159,7 @@ func TestServeReloadsAvailability(t *testing.T) {
 		}
 	}
 	write(snapshot, v1Fixture(t, "claude-snapshot.json"))
-	write(file, []byte("[availability]\nweekdays = [\"09:00-20:00\"]\n"))
+	write(file, []byte("[availability]\nweekdays = [\"09:00-20:00\"]\nweekend_mode = \"never\"\n"))
 	cfg := config.Config{
 		File: file, DB: filepath.Join(dir, "test.db"), Freshness: 24 * time.Hour,
 		Accounts: []model.Account{
@@ -169,7 +171,7 @@ func TestServeReloadsAvailability(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	check := func(hour int, warning bool) {
+	check := func(hour int, fillTime time.Duration, warning bool) {
 		t.Helper()
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8742/api/plan", nil))
@@ -177,7 +179,7 @@ func TestServeReloadsAvailability(t *testing.T) {
 			Accounts []struct {
 				Warnings []string
 				Report   struct {
-					Params   struct{ DayStart time.Duration }
+					Params   struct{ DayStart, FillTime time.Duration }
 					Calendar plan.Timeline `json:"calendar_no_redeem"`
 				}
 			}
@@ -189,6 +191,9 @@ func TestServeReloadsAvailability(t *testing.T) {
 		if got.Report.Params.DayStart != time.Duration(hour)*time.Hour {
 			t.Fatalf("band begins at %v, want %d:00", got.Report.Params.DayStart, hour)
 		}
+		if got.Report.Params.FillTime != fillTime {
+			t.Fatalf("effective fill time = %v, want %v", got.Report.Params.FillTime, fillTime)
+		}
 		for _, slot := range got.Report.Calendar.Slots {
 			if !slot.Current && slot.Start.Hour() < hour {
 				t.Fatalf("opening before the configured band: %v", slot.Start)
@@ -198,11 +203,11 @@ func TestServeReloadsAvailability(t *testing.T) {
 			t.Fatalf("warnings = %v, want availability warning: %v", got.Warnings, warning)
 		}
 	}
-	check(9, false)
-	write(file, []byte("[availability]\nweekdays = [\"12:00-20:00\"]\n"))
+	check(9, 5*time.Hour, false)
+	write(file, []byte("[availability]\nweekdays = [\"12:00-20:00\"]\nweekend_mode = \"never\"\nfill_time = \"4h\"\n"))
 	at = at.Add(5 * time.Minute)
-	check(12, false)
+	check(12, 4*time.Hour, false)
 	write(file, []byte("[availability]\nweekdays = [\"broken\"]\n"))
 	at = at.Add(5 * time.Minute)
-	check(12, true)
+	check(12, 4*time.Hour, true)
 }

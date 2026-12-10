@@ -12,20 +12,35 @@ func paceWeek(st State, reset time.Time, p Params, openedToday int) (slots []Slo
 	budget := math.Max(0, 100-st.WeeklyUsed)
 	pace = p
 	pace.useRiskWeekend, pace.DailyCap = false, 0
-	available := func() []Slot {
+	available := func(budget float64) []Slot {
 		opened := map[string]int{st.Now.In(p.Location).Format("2006-01-02"): openedToday}
-		return project(st.Now, reset, st.Session, math.Inf(1), pace, opened, nil)
+		return project(st.Now, reset, st.Session, budget, pace, opened, nil)
 	}
-	capacity := available()
-	normal = math.Min(budget, Total(capacity))
-	if normal < budget-1e-9 {
-		pace.WindowsPerDay = p.Stretch().WindowsPerDay
-		capacity = available()
+	// La proyección sin límite ofrece aperturas para repartir el saldo. La
+	// proyección con saldo puede aprovechar una última fracción en una franja
+	// donde la apertura completa no cabe.
+	choose := func(spread []Slot) []Slot {
+		if Total(spread) >= budget-1e-9 {
+			return spread
+		}
+		greedy := available(budget)
+		if Total(greedy) > Total(spread)+1e-9 {
+			return greedy
+		}
+		return spread
 	}
-	if Total(capacity) < budget-1e-9 && p.WeekendMode == WeekendAtRisk {
+	capacity := available(math.Inf(1))
+	slots = choose(spreadWeek(capacity, budget, pace, !st.WeeklyStarted))
+	normal = Total(slots)
+	if normal < budget-1e-9 && pace.WindowsPerDay < p.MaxWindowsPerDay {
+		pace.WindowsPerDay = p.MaxWindowsPerDay
+		capacity = available(math.Inf(1))
+		slots = choose(spreadWeek(capacity, budget, pace, !st.WeeklyStarted))
+	}
+	if Total(slots) < budget-1e-9 && p.WeekendMode == WeekendAtRisk {
 		pace.useRiskWeekend = true
 		var weekdays, weekend []Slot
-		for _, s := range available() {
+		for _, s := range available(math.Inf(1)) {
 			day := s.Start.In(p.Location).Weekday()
 			if !s.Current && (day == time.Saturday || day == time.Sunday) {
 				weekend = append(weekend, s)
@@ -35,9 +50,9 @@ func paceWeek(st State, reset time.Time, p Params, openedToday int) (slots []Slo
 		}
 		slots = append(weekdays, spreadWeek(weekend, budget-Total(weekdays), pace, false)...)
 		slices.SortFunc(slots, func(a, b Slot) int { return a.Start.Compare(b.Start) })
-		return slots, normal, pace
+		slots = choose(slots)
 	}
-	return spreadWeek(capacity, budget, pace, !st.WeeklyStarted), normal, pace
+	return slots, normal, pace
 }
 
 // spreadWeek usa las aperturas que caben de verdad, incluidas las parciales justo

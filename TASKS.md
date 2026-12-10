@@ -2164,7 +2164,7 @@ Fuera de alcance: exponer la disponibilidad por `/v1` (Fase 7), sincronizar cale
 externos (Fase 7), franjas que crucen la medianoche, y cualquier cambio de resultado (es
 `F3-2`).
 
-### F3-2 · Una ventana solo se planifica si cabe gastarla dentro de la franja · bloqueada por F3-1 · Codex
+### F3-2 · Una ventana solo se planifica si cabe gastarla dentro de la franja · en revisión · Codex
 
 **La regla**: una ventana nueva solo se propone en un instante desde el que **el tiempo efectivo
 de lo que se planifica gastar en ella cabe antes del final de su franja**. Es la distinción del

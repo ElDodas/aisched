@@ -17,9 +17,6 @@ type Params struct {
 	PointsPerWindow float64
 	// WindowDuration: duración de reloj de la ventana corta.
 	WindowDuration time.Duration
-	// FillTime: tiempo de trabajo necesario para agotar una ventana completa. No es la
-	// duración de la ventana: es el tiempo efectivo.
-	FillTime       time.Duration
 	Availability   `json:"-"`
 	useRiskWeekend bool
 	// WeekDuration: duración de la ventana semanal.
@@ -67,14 +64,13 @@ func Defaults(p model.Provider, loc *time.Location) Params {
 	if p == model.Claude {
 		pp = 13
 	}
-	availability := Availability{WindowsPerDay: 2, MaxWindowsPerDay: 3, WeekendMode: WeekendAtRisk}
+	availability := Availability{WindowsPerDay: 2, MaxWindowsPerDay: 3, WeekendMode: WeekendAtRisk, FillTime: 5 * time.Hour}
 	for i := range availability.Bands {
 		availability.Bands[i] = []Band{{Start: 9 * time.Hour, End: 24 * time.Hour}}
 	}
 	return Params{
 		PointsPerWindow: pp,
 		WindowDuration:  5 * time.Hour,
-		FillTime:        5 * time.Hour,
 		Availability:    availability,
 		WeekDuration:    7 * 24 * time.Hour,
 		Location:        loc,
@@ -176,19 +172,23 @@ func project(now, deadline time.Time, s Session, budget float64, p Params, perDa
 			t = p.nextDay(t)
 			continue
 		}
-		start, ok := p.nextOpening(t)
+		start, bandEnd, ok := p.openingBand(t)
 		if !ok {
 			t = p.nextDay(t)
 			continue
 		}
-		if start.After(t) {
-			t = start
-			continue
+		if !start.Before(deadline) {
+			break
 		}
+		t = start
 		frac := math.Min(1, float64(deadline.Sub(t))/float64(p.FillTime))
 		pts := math.Min(left, p.PointsPerWindow*frac)
 		if p.DailyCap > 0 {
 			pts = math.Min(pts, p.DailyCap-perDayPts[day(t)])
+		}
+		if t.Add(p.fillDuration(pts)).After(bandEnd) {
+			t = bandEnd
+			continue
 		}
 		slots = append(slots, Slot{Start: t, End: t.Add(p.WindowDuration), Points: pts})
 		perDay[day(t)]++
@@ -220,12 +220,15 @@ func ReachAt(slots []Slot, target float64, p Params) (time.Time, bool) {
 	acc := 0.0
 	for _, s := range slots {
 		if acc+s.Points >= target-1e-9 {
-			frac := (target - acc) / p.PointsPerWindow
-			return s.Start.Add(time.Duration(frac * float64(p.FillTime))), true
+			return s.Start.Add(p.fillDuration(target - acc)), true
 		}
 		acc += s.Points
 	}
 	return time.Time{}, false
+}
+
+func (p Params) fillDuration(points float64) time.Duration {
+	return time.Duration(points / p.PointsPerWindow * float64(p.FillTime))
 }
 
 func minTime(a, b time.Time) time.Time {

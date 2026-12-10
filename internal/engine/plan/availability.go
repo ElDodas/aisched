@@ -24,6 +24,8 @@ type Availability struct {
 	WeekendMode      WeekendMode
 	WindowsPerDay    int
 	MaxWindowsPerDay int
+	// FillTime es el tiempo efectivo que requiere agotar una ventana completa.
+	FillTime time.Duration
 }
 
 // WeekendsAvailable indica si el ritmo efectivo admite aperturas en fin de semana.
@@ -39,18 +41,19 @@ func (p Params) nextDay(t time.Time) time.Time {
 	return p.clockOn(t, 0).AddDate(0, 0, 1)
 }
 
-// nextOpening busca la primera apertura a partir de t en el mismo día local.
-func (p Params) nextOpening(t time.Time) (time.Time, bool) {
+// openingBand devuelve la primera apertura y el cierre de su franja en el mismo día local.
+func (p Params) openingBand(t time.Time) (time.Time, time.Time, bool) {
 	day := t.In(p.Location).Weekday()
 	if p.dayAvailable(day) {
 		for _, band := range p.Bands[day] {
 			start := maxTime(t, p.clockOn(t, band.Start))
-			if start.Before(p.clockOn(t, band.End)) {
-				return start, true
+			end := p.clockOn(t, band.End)
+			if start.Before(end) {
+				return start, end, true
 			}
 		}
 	}
-	return time.Time{}, false
+	return time.Time{}, time.Time{}, false
 }
 
 // MarshalJSON conserva el contrato histórico del plan. Las aperturas concretas

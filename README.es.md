@@ -188,7 +188,9 @@ La sección opcional `[availability]` define las franjas en hora local y los lí
 diarios de ventanas. Usa `weekdays` y `weekend` para los dos grupos o la clave de un día,
 como `friday`, para sustituir sus franjas. Por omisión, se puede abrir de 09:00 a
 medianoche, con dos ventanas al día y hasta tres cuando hay cuota en riesgo.
-`weekend_mode` admite `at_risk` (por omisión), `always` o `never`. Consulta el
+`weekend_mode` admite `at_risk` (por omisión), `always` o `never`. Define con `fill_time`
+el tiempo efectivo para gastar una ventana entera (cinco horas por omisión). Para cada
+apertura propuesta, el gasto previsto debe caber dentro de una franja. Consulta el
 [ejemplo de configuración](config.example.toml).
 `aisched serve` relee la disponibilidad al reconstruir el plan. Si una edición es
 inválida, conserva la última disponibilidad válida y muestra un aviso.

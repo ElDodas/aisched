@@ -254,6 +254,9 @@ func redeemValue(a, reset time.Time, spent float64, p Params) float64 {
 // tiempo para volver a gastarlo). Búsqueda binaria con resolución de un minuto.
 func latestStart(from, deadline, reset time.Time, used float64, p Params) time.Time {
 	need := math.Max(0, 100-used)
+	if need <= 1e-9 {
+		return time.Time{}
+	}
 	ok := func(x time.Time) bool {
 		slots := Project(x, deadline, Session{}, need, p)
 		a, reached := ReachAt(slots, need, p)
@@ -274,7 +277,9 @@ func latestStart(from, deadline, reset time.Time, used float64, p Params) time.T
 			hi = mid
 		}
 	}
-	return lo
+	// La búsqueda admite esperar hasta la próxima apertura. Devuelve esa
+	// apertura si el límite de la búsqueda cae en un hueco.
+	return Project(lo, deadline, Session{}, need, p)[0].Start
 }
 
 func statusFor(value float64) string {

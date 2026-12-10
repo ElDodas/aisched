@@ -35,21 +35,23 @@ func TestNaturalWeekPacing(t *testing.T) {
 func TestWeekPacingAddsWeekdayWindowsBeforeWeekend(t *testing.T) {
 	p := Defaults(model.Claude, madrid)
 	p.PointsPerWindow = 10
-	// El lunes solo cabe una apertura y el reinicio llega antes de abrir el sábado.
+	// Con cinco horas efectivas ya no cabe abrir el lunes a las 20:00. El reparto
+	// pasa esa apertura al jueves y el ritmo normal rescata diez puntos menos.
 	st := State{Now: at("2026-12-07 20:00"), WeeklyStarted: true, WeeklyReset: at("2026-12-12 04:00")}
 	r := Analyze(st, p)
-	assertDailyWindows(t, r.Calendar, st.Now, []int{1, 2, 2, 2, 3})
+	assertDailyWindows(t, r.Calendar, st.Now, []int{0, 2, 2, 3, 3})
 	near(t, "reachable", r.Week.Reachable, 100, 1e-8)
-	near(t, "stretch gain", r.Week.StretchGain, 10, 1e-8)
+	near(t, "stretch gain", r.Week.StretchGain, 20, 1e-8)
 	if !r.Week.Stretch || r.Params.WeekendsAvailable() {
 		t.Fatalf("expected stretch on weekdays: %+v", r.Week)
 	}
 
-	// Con algo menos de rendimiento, el mismo tramo sí necesita el fin de semana.
+	// Con menos puntos por ventana, la apertura que ya no cabe el lunes se
+	// traslada al sábado y allí hacen falta las tres.
 	p.PointsPerWindow = 7
 	st.WeeklyReset = at("2026-12-13 04:00")
 	r = Analyze(st, p)
-	assertDailyWindows(t, r.Calendar, st.Now, []int{1, 3, 3, 3, 3, 2})
+	assertDailyWindows(t, r.Calendar, st.Now, []int{0, 3, 3, 3, 3, 3})
 	near(t, "reachable with weekend", r.Week.Reachable, 100, 1e-8)
 }
 

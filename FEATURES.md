@@ -118,6 +118,17 @@ provisional.
 | `notify` en launchd | Cada 15 minutos | Igual | hecho |
 | Puerto ocupado | `serve` **reintenta** en vez de rendirse, esperando de 1 a 60 segundos | Arrancar dos veces y mirar el log | hecho |
 
+La configuración opcional `[availability]` permite varias franjas por día, excepciones
+por día de la semana, un modo de fin de semana y límites diarios de ventanas.
+`aisched serve` relee las franjas cuando reconstruye el plan y avisa si conserva
+la última configuración válida tras una edición incorrecta.
+
+Una apertura nueva requiere que el tiempo efectivo del gasto previsto quepa en su franja.
+`fill_time` fija el tiempo efectivo de una ventana completa (cinco horas por omisión).
+Una ventana completa cabe hasta las 19:00 si la franja termina a medianoche. Una
+fracción del 40 % cabe hasta las 22:00. El último arranque para aprovechar un reinicio
+respeta el mismo límite.
+
 ---
 
 ## 6. Datos: las reglas que no se rompen
@@ -173,18 +184,12 @@ una observación de "14,3" abarca de verdad de 11,6 a 17,1.
 
 ---
 
-La configuración opcional `[availability]` permite varias franjas por día, excepciones
-por día de la semana, un modo de fin de semana y límites diarios de ventanas.
-`aisched serve` relee las franjas cuando reconstruye el plan y avisa si conserva
-la última configuración válida tras una edición incorrecta.
-
 ## 8. Lo que **no** hace todavía
 
 Lo honesto es que esto esté escrito, no escondido.
 
 | Hueco | Qué pasa por eso | Dónde está |
 |---|---|---|
-| **Tiempo efectivo en la franja** | Las aperturas respetan las franjas locales de `[availability]`. Todavía se puede calcular gasto después del final de la franja | F3-2 |
 | **Cuenta del cliente sin calibrar** | `cliente-1` planifica sobre la semilla de 13, no sobre su consumo real, por no tener histórico propio | Se corrige solo al acumular muestras |
 | **Predicción por tarea** | No sabe cuánto va a costar una tarea concreta. Ya recibe consumo etiquetado, pero todavía no lo usa para predecir | Fase 5b |
 | **Hueco de 5 minutos al consumir** | Al cerrar una reserva, el margen sube por esos puntos hasta que el proveedor refresca. La factoría debe registrar el consumo **al terminar** la tarea, no al empezarla | Consecuencia de que lo declarado no corrija lo observado |

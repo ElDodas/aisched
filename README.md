@@ -93,7 +93,9 @@ Set the optional `[availability]` section to specify local time bands and daily 
 limits. Use `weekdays` and `weekend` for the two groups, or a day key such as `friday` to
 replace its bands. By default, openings run from 09:00 to midnight with two windows per
 day and up to three when quota is at risk. `weekend_mode` accepts `at_risk` (the default),
-`always`, or `never`. See [the configuration example](config.example.toml).
+`always`, or `never`. Set `fill_time` to the effective time it takes you to use a full
+window (five hours by default). For each proposed opening, the planned work must fit
+within one band. See [the configuration example](config.example.toml).
 `aisched serve` rereads availability whenever it rebuilds the plan. Invalid edits leave
 the last valid availability in effect and add a warning.
 

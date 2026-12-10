@@ -7,6 +7,9 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- Las aperturas nuevas y el último arranque de un reinicio respetan el cierre de su
+  franja según el gasto previsto y el tiempo efectivo configurable (F3-2).
+
 - Disponibilidad configurable por franjas, días y modo de fin de semana (F3-1).
   La web conserva y señala la última disponibilidad válida si una edición falla.
 

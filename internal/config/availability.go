@@ -17,6 +17,7 @@ type availabilityConfig struct {
 	bands            map[string][]plan.Band
 	mode             plan.WeekendMode
 	windows, ceiling int
+	fillTime         time.Duration
 }
 
 func availabilityError(key, issue string) error {
@@ -29,6 +30,13 @@ func (a *availabilityConfig) set(key, value string) error {
 	}
 	a.keys[key] = true
 	switch key {
+	case "fill_time":
+		raw, _ := strconv.Unquote(value)
+		duration, err := time.ParseDuration(raw)
+		if err != nil || duration <= 0 {
+			return availabilityError(key, "expected a positive duration such as 5h")
+		}
+		a.fillTime = duration
 	case "windows_per_day", "max_windows_per_day":
 		count, err := strconv.Atoi(value)
 		if err != nil || count < 1 {
@@ -63,7 +71,14 @@ func (a *availabilityConfig) set(key, value string) error {
 }
 
 func (a *availabilityConfig) resolve() (*plan.Availability, error) {
-	resolved := plan.Defaults(model.Codex, time.Local).Availability
+	defaults := plan.Defaults(model.Codex, time.Local)
+	resolved := defaults.Availability
+	if a.keys["fill_time"] {
+		if a.fillTime > defaults.WindowDuration {
+			return nil, availabilityError("fill_time", "must not exceed the short window duration")
+		}
+		resolved.FillTime = a.fillTime
+	}
 	if a.keys["windows_per_day"] {
 		resolved.WindowsPerDay = a.windows
 	}

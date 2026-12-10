@@ -81,8 +81,9 @@ func TestClaudeRescueBeforeNaturalReset(t *testing.T) {
 	}
 	r := Analyze(st, p)
 	near(t, "remaining", r.Week.Remaining, 69.6, 0.01)
-	near(t, "reachable", r.Week.Reachable, 23, 3)
-	near(t, "lost", r.Week.Lost, 46.6, 3)
+	// Antes contaba una ventana nueva a las 22:50. Solo cabe gastar la vigente.
+	near(t, "reachable", r.Week.Reachable, 9.932, 0.001)
+	near(t, "lost", r.Week.Lost, 59.668, 0.001)
 	if r.Advice.Severity != "urgente" || !strings.Contains(r.Advice.Text, "se pierden") {
 		t.Fatalf("advice = %+v", r.Advice)
 	}

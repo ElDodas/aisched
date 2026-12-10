@@ -19,6 +19,7 @@ freshness = "5m"
 # weekend_mode = "at_risk"  # always, at_risk o never
 # windows_per_day = 2
 # max_windows_per_day = 3
+# fill_time = "5h"  # Tiempo efectivo para gastar una ventana completa.
 # friday = ["09:00-14:00", "16:00-21:00"]  # Sustituye a weekdays ese día.
 
 # Al añadir tablas, declara todas las cuentas que quieras consultar.

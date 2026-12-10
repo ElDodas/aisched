@@ -18,6 +18,7 @@ weekend = ["10:00-20:00"]
 weekend_mode = "always"
 windows_per_day = 1
 max_windows_per_day = 2
+fill_time = "2h30m"
 `
 	if err := os.WriteFile(file, []byte(data), 0600); err != nil {
 		t.Fatal(err)
@@ -27,7 +28,7 @@ max_windows_per_day = 2
 		t.Fatal(err)
 	}
 	a := cfg.Availability
-	if a == nil || a.WindowsPerDay != 1 || a.MaxWindowsPerDay != 2 || a.WeekendMode != "always" {
+	if a == nil || a.WindowsPerDay != 1 || a.MaxWindowsPerDay != 2 || a.WeekendMode != "always" || a.FillTime != 150*time.Minute {
 		t.Fatalf("availability = %+v", a)
 	}
 	for day, hours := range map[time.Weekday][]time.Duration{
@@ -58,6 +59,10 @@ func TestAvailabilityValidation(t *testing.T) {
 		{"weekend_mode", `"sometimes"`, "at_risk"},
 		{"windows_per_day", "0", "at least 1"},
 		{"max_windows_per_day", "1", "at least windows_per_day"},
+		{"fill_time", `"zero"`, "positive duration"},
+		{"fill_time", `"0s"`, "positive duration"},
+		{"fill_time", `"-1h"`, "positive duration"},
+		{"fill_time", `"5h1s"`, "short window duration"},
 	} {
 		t.Run(tt.key+tt.value, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "config.toml")
