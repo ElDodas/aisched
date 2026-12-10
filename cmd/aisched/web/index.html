@@ -50,6 +50,13 @@ h1{font-size:20px;margin:0;letter-spacing:-.01em}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
   margin:30px 0 12px;font-weight:600}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:14px}
+/* Resumen global: lista el objetivo de hoy cuenta por cuenta. No agrega, porque las cuotas
+   de cuentas distintas no se suman nunca. */
+.todaysum{display:flex;flex-wrap:wrap;align-items:baseline;gap:3px 14px;margin:0 0 12px;
+  font-size:13px;color:var(--muted)}
+.todaysum[hidden]{display:none}
+.todaysum-item{font-variant-numeric:tabular-nums}
+.todaysum-item b{color:var(--ink)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 16px 14px;
   border-top:4px solid var(--acc);overflow-wrap:anywhere}
 .card.lead{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc),0 6px 22px -14px var(--acc)}
@@ -64,9 +71,19 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--mute
 .instr{font-size:21px;font-weight:650;line-height:1.25;margin:12px 0 4px;letter-spacing:-.01em}
 .instr.bad{color:var(--bad)} .instr.ok{color:var(--ok)} .instr.idle{color:var(--muted)}
 .why{color:var(--muted);font-size:13.5px;margin:0 0 14px}
-.target{display:flex;align-items:center;gap:10px;background:var(--acc-soft);border-radius:10px;
-  padding:9px 12px;margin-bottom:14px;font-size:13.5px}
+/* El consejo se lee por partes: una afirmación por línea, con una marca discreta y sin
+   vocabulario de color propio; los estados ya los llevan STATUS y SEV. */
+.why-list{list-style:none;margin:0 0 14px;padding:0;display:flex;flex-direction:column;gap:3px;
+  color:var(--muted);font-size:13.5px}
+.why-list li{display:flex;gap:7px}
+.why-list li::before{content:"–";flex:none;color:var(--line);font-weight:700}
+.target{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;background:var(--acc-soft);
+  border-radius:10px;padding:9px 12px;margin-bottom:14px;font-size:13.5px}
+.target .lbl,.target .big{flex:none;white-space:nowrap}
 .target .big{font-size:19px;font-weight:700;color:var(--acc);font-variant-numeric:tabular-nums}
+/* Lo hecho sin dato no se pinta como una cifra medida. */
+.target .big .unk{font-size:13.5px;font-weight:600;color:var(--muted)}
+.target .sub{color:var(--muted);font-size:12.5px}
 .dots{margin-left:auto;display:flex;gap:4px}
 .dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--acc)}
 .dot.full{background:var(--acc)} .dot.half{background:linear-gradient(90deg,var(--acc) 50%,transparent 50%)}
@@ -203,7 +220,11 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
 .riskband-list[hidden]{display:none}
 .riskband-list li{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap}
 .riskband-list b{min-width:150px}
-.riskband-sep{color:var(--muted)}
+/* Tres campos etiquetados por reinicio: cuándo canjear, qué hace falta antes y cuánto salva. */
+.riskband-field{display:inline-flex;align-items:baseline;gap:5px}
+.riskband-field em{font-style:normal;font-size:11px;text-transform:uppercase;letter-spacing:.06em;
+  color:var(--muted);font-weight:600}
+.riskband-field span{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -217,6 +238,7 @@ td .strike{color:var(--muted);text-decoration:line-through;font-size:12px}
   <p class="note">Instrucciones calculadas por el motor. Las semillas de puntos por ventana son estimadas; los supuestos están al final.</p>
 
   <h2>Ahora</h2>
+  <p class="todaysum" id="todaySum" hidden></p>
   <div class="cards" id="cards"></div>
 
   <div id="riskBand"></div>
@@ -303,6 +325,38 @@ const sortedAccounts = () => [...data.accounts].sort(byPriority);
 
 function win(ap, kind) { return (ap.windows || []).find(w => w.kind === kind && w.scope === 'all'); }
 
+// whyList pinta el consejo como lista, una afirmación de `reasons` por línea. `why` es la
+// unión de esas afirmaciones: sirve de respaldo si el motor no las manda sueltas.
+function whyList(adv) {
+  const reasons = (adv.reasons || []).filter(reason => reason);
+  const lines = reasons.length ? reasons : (adv.why ? [adv.why] : []);
+  if (!lines.length) return '';
+  return `<ul class="why-list">${lines.map(line => `<li><span>${esc(line)}</span></li>`).join('')}</ul>`;
+}
+
+// todayProgress junta el objetivo y lo hecho en una sola cifra: `15 / 48 pts`. Sin dato de
+// lo hecho no se escribe un cero, porque un dato ausente no es un cero: se dice que no se sabe.
+function todayProgress(today) {
+  const target = `${num(today.target, 0)} pts`;
+  if (today.done == null) {
+    return {big: `<span class="unk">sin dato</span> / ${target}`, sub: 'no consta cuánto llevas hoy'};
+  }
+  const since = D(today.done_since);
+  return {big: `${num(today.done, 0)} / ${target}`,
+    sub: valid(since) ? `desde las ${hm(since)}` : 'desde la primera lectura de hoy'};
+}
+
+// todaySummary resume el objetivo de hoy cuenta por cuenta. Lista, no suma: las cuotas de
+// cuentas distintas no se agregan. Con una sola cuenta no aporta nada y no se pinta.
+function todaySummary() {
+  const entries = sortedAccounts().filter(ap => ap.report);
+  const summary = $('todaySum');
+  summary.hidden = entries.length < 2;
+  if (summary.hidden) { summary.innerHTML = ''; return; }
+  summary.innerHTML = '<span>Objetivo de hoy por cuenta (no se suman):</span>' + entries.map(ap =>
+    `<span class="todaysum-item"><b>${num(ap.report.today.target, 0)} pts</b> ${esc(NAMES[ap.account.id] || ap.account.id)}</span>`).join('');
+}
+
 function card(ap, lead = false) {
   const a = ap.account, cls = esc(rowClass(a)) + (lead ? ' lead' : '');
   const head = `<div class="who"><b>${esc(NAMES[a.id] || a.id)}</b><span class="pill">${esc(a.plan || '—')}</span><span class="pill">${esc(POLICY[a.policy] || a.policy)}</span>${lead ? '<span class="pill lead-tag">atiende esto primero</span>' : ''}</div>`;
@@ -313,7 +367,7 @@ function card(ap, lead = false) {
   if (!ap.report) return `<section class="card ${cls}">${head}${resetNotes}<p class="skip">${esc(ap.skipped)}</p></section>`;
   const r = ap.report, adv = r.advice;
   const s = win(ap, 'session'), w = win(ap, 'weekly');
-  const done = r.today.done != null ? ` · llevas ${num(r.today.done)} desde las ${hm(D(r.today.done_since))}` : '';
+  const progress = todayProgress(r.today);
   const dots = (r.today.slots || []).map(sl => `<span class="dot ${sl.current ? 'half' : ''}"></span>`).join('');
   let meters = '';
   if (s) meters += `<div class="meter"><div class="mrow"><span>Ventana de 5 h</span><span><b>${num(s.used_percent)} %</b>${s.resets_at ? ' · reinicia ' + hm(D(s.resets_at)) : ' · sin iniciar'}</span></div><div class="bar"><i class="u" style="width:${Number(s.used_percent)}%"></i></div></div>`;
@@ -330,8 +384,8 @@ function card(ap, lead = false) {
   const age = ap.captured_at ? Math.round((Date.now() - D(ap.captured_at)) / 60000) : null;
   const src = `Fuente: ${esc(ap.source || '—')}${ap.fallback ? ' (respaldo)' : ''} · ${age === null ? '—' : 'hace ' + age + ' min'}`;
   return `<section class="card ${cls}">${head}${resetNotes}
-    <p class="instr ${esc(adv.severity)}">${esc(adv.text)}</p><p class="why">${esc(adv.why)}</p>
-    <div class="target"><span>Objetivo de hoy</span><span class="big">${num(r.today.target, 0)} pts</span><span>${done}</span><span class="dots">${dots}</span></div>
+    <p class="instr ${esc(adv.severity)}">${esc(adv.text)}</p>${whyList(adv)}
+    <div class="target"><span class="lbl">Hoy</span><span class="big">${progress.big}</span><span class="sub">${esc(progress.sub)}</span><span class="dots">${dots}</span></div>
     ${meters}<div class="src">${src} · modo ${esc(r.mode)}: ${esc(r.mode_reason)}</div></section>`;
 }
 
@@ -600,13 +654,22 @@ function riskyCredits(ap) {
 
 // La cifra hereda la precisión de los puntos por ventana: sin etiqueta no se publica como
 // medida, y un valor ausente no se pinta como cero.
+// Se enseña `value_at_ceiling` (C-17), que es lo que se salva al ritmo que el plan recomienda.
+// `value` es lo que rinde al ritmo normal y en un reinicio en riesgo suele ser 0: enseñarlo
+// solo a él hacía parecer que no había nada que salvar.
 function creditStake(ap, c) {
   const confidence = ap.window_points?.confidence;
-  if (c.value == null || (confidence !== 'estimated' && confidence !== 'confirmed')) {
-    return 'puntos en juego: sin dato';
+  const ceiling = c.value_at_ceiling ?? c.value;
+  if (ceiling == null || (confidence !== 'estimated' && confidence !== 'confirmed')) {
+    return 'sin dato';
   }
-  return `${num(c.value, 0)} de 100 puntos en juego` + (confidence === 'estimated' ? ' (estimado)' : '');
+  const normal = c.value != null && Math.abs(ceiling - c.value) >= 0.5
+    ? `; a tu ritmo normal, ${num(c.value, 0)}` : '';
+  return `${num(ceiling, 0)} de 100 pts${normal}` + (confidence === 'estimated' ? ' (estimado)' : '');
 }
+
+// Cada dato de la franja va con su etiqueta: pegados sin etiquetar no se leían.
+const field = (label, value) => `<span class="riskband-field"><em>${esc(label)}</em><span>${esc(value)}</span></span>`;
 
 const riskBandKey = 'aisched.riskBand';
 let riskBandOpen = true;
@@ -637,12 +700,12 @@ function riskBand() {
     const name = esc(NAMES[ap.account.id] || ap.account.id);
     const items = credits.map(c => {
       const [cls, label] = STATUS[c.status] || ['warn', esc(c.status)];
-      const redeem = c.redeem_at
-        ? `canjear ${day(D(c.redeem_at))}, al llegar al 100 %`
-        : 'sin hora de canje todavía';
-      return `<span class="st ${cls}">${label}</span><span>${esc(redeem)}</span>`
-        + `<span>${esc(creditStake(ap, c))}</span>`;
-    }).join('<span class="riskband-sep">·</span>');
+      const when = c.redeem_at ? day(D(c.redeem_at)) : 'sin fecha todavía';
+      const before = c.redeem_at ? 'llegar al 100 % de la semana' : 'gastar la semana hasta el 100 %';
+      return `<span class="st ${cls}">${label}</span>`
+        + field('Canjear', when) + field('Antes hay que', before)
+        + field('Salva', creditStake(ap, c));
+    }).join('');
     return `<li><b>${name}</b>${items}</li>`;
   }).join('');
   $('riskBand').innerHTML = `<section class="riskband">
@@ -674,7 +737,7 @@ function render() {
   if (!data) return;
   const order = sortedAccounts();
   $('cards').innerHTML = order.map((ap, i) => card(ap, i === 0 && order.length > 1)).join('');
-  riskBand(); calendar(); month(); credits(); foot();
+  todaySummary(); riskBand(); calendar(); month(); credits(); foot();
   const gen = D(data.generated_at), mins = Math.round((Date.now() - gen) / 60000);
   $('fresh').innerHTML = mins > 6 ? `<span class="stale">datos de hace ${mins} min</span>` : `actualizado ${hm(gen)}`;
 }
