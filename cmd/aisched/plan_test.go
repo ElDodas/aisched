@@ -112,12 +112,15 @@ snapshot = "` + filepath.Join(dir, "missing.json") + `"
 		t.Fatalf("nominal plan = %s", nominal)
 	}
 	extra := withCeiling("4")
-	for _, want := range []string{", 19:00–23:00", "Apretando salvas ~72", "a tu ritmo normal, ~37.", "hasta 4 si hay cuota en juego"} {
+	// Canje parcial: desde C-23 el gasto termina y se canjea 15 min antes de la caducidad
+	// (partialRedeemMargin). La última ventana pasa de 19:00–23:00 a 19:00–22:45 y el valor
+	// apretando, de ~72 a ~71: son los puntos de esos 15 minutos.
+	for _, want := range []string{", 19:00–22:45", "Apretando salvas ~71", "a tu ritmo normal, ~37.", "hasta 4 si hay cuota en juego"} {
 		if !strings.Contains(extra, want) {
 			t.Fatalf("override plan missing %q:\n%s", want, extra)
 		}
 	}
-	if got := withCeiling(strconv.Itoa(math.MaxInt)); !strings.Contains(got, ", 19:00–23:00") {
+	if got := withCeiling(strconv.Itoa(math.MaxInt)); !strings.Contains(got, ", 19:00–22:45") {
 		t.Fatalf("plan at the maximum integer ceiling = %s", got)
 	}
 	if got := run("plan", "--account", sample.AccountID); got != nominal {
