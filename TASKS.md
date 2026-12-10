@@ -2475,7 +2475,7 @@ aconseja el motor. Solo cambia **cómo se presenta** lo que ya se calcula.
 
 ---
 
-### C-21 · La calibración descarta casi todo el histórico de las cuentas de Claude · prioridad ALTA · defecto
+### C-21 · La calibración descarta casi todo el histórico de las cuentas de Claude · prioridad ALTA · defecto · hecha · pendiente de revisión
 
 Detectado el 2026-12-10 comparando la cifra calibrada con una medición directa.
 
@@ -2558,6 +2558,55 @@ porque **su histórico se está tirando**.
 Fuera de alcance: cambiar el colector para que normalice `resets_at` al guardar. El histórico es
 append-only y lo ya guardado hay que saber leerlo igual; normalizar en la entrada se puede
 plantear aparte, pero no sustituye a esto.
+
+#### Resultado sobre la base real
+
+Hecho el 2026-12-10. `resetTolerance = 2 * time.Minute` en `calibration.go`; `comparable` y la
+agrupación por ventana usan `sameReset`, y una lectura entra en la primera ventana conocida
+cuyos dos reinicios caen dentro de la tolerancia. Pruebas nuevas en
+`TestCalibrationResetTolerance`: ruido de microsegundos, ruido que cruza el límite de un minuto,
+reinicio de sesión anticipado 3 h, reinicio semanal anticipado 6 h y serie limpia de Codex con
+el resultado de la comparación exacta fijado. La prueba existente «cambio de ancla semanal»
+movía el ancla un minuto, que ahora es ruido por definición: pasa a moverla
+`resetTolerance + 1 s`.
+
+Medido sobre una copia de `aisched.db` (2026-12-10 16:10), sin colectores, con un arnés que
+llama a `CalibratePointsPerWindow` y a `server.BuildAccountPlan` con el reloj congelado. La
+ejecución de control con el binario anterior sale idéntica byte a byte.
+
+| Cuenta | | Ratio | Intervalo | Ventanas | Completas | Fuente del ratio |
+|---|---|---|---|---|---|---|
+| `personal-claude` | antes | 19,1 | 14,4–25,8 | 5 | 0 | observada |
+| | después | **13,7** | **12,6–14,9** | **16** | 0 | observada |
+| `cliente-1` | antes | — | — | 0 | 0 | semilla heredada (13) |
+| | después | **16,4** | 13,7–20,4 | 5 | 0 | **observada** |
+| `personal-codex` | antes | 15,31 | 14,12–16,61 | 11 | 1 | observada |
+| | después | 15,19 | 14,16–16,28 | 10 | 1 | observada |
+
+Contra la aceptación:
+
+1. **No se cumple.** La ventana de 04:00 a 08:59 queda en una ventana (antes solo
+   contaba un fragmento de `claude-hud` de 4 puntos de sesión, ratio 25) con **40,9 puntos de sesión y 5,8 semanales, ratio
+   14,2**, no completa. Dos causas ajenas a la tolerancia: la primera lectura tras el reinicio
+   (03:08:48 UTC) ya marca un 5,5 % de sesión y el par anterior pertenece a la semana vieja, así
+   que el tramo 0→5,5 no es observable; y `comparable` exige la misma `source`, de modo que cada
+   lectura de `claude-hud` intercalada corta la cadena de `claude-api`. El tramo 49→100 % se
+   pierde entero porque las dos fuentes alternan. Ni con una implementación ideal la suma pasaría
+   de 94,5, así que `full_windows` seguiría en 0 con la definición actual (`|sesión-100| < 1e-9`).
+   Arreglarlo exige decidir cómo se comparan o se eligen fuentes con resolución distinta
+   (entero en `claude-hud`, décima en `claude-api`): es una tarea aparte, no se ha tocado.
+2. Se cumple: `cliente-1` pasa a calibración observada.
+3. **No se cumple, y la premisa era incorrecta.** `codex-api` también tiene ruido: de **1
+   segundo** en el reinicio de sesión (13:08:40 frente a 13:08:41), en 82 pares consecutivos de
+   sesión y 6 de semana sobre todo el histórico; la muestra de 40 lecturas no lo recogía. La
+   diferencia es exactamente ese ruido: la ventana del 2026-12-10 de 08:08 a 09:30 UTC estaba
+   partida en dos (10 y 70 puntos de sesión, perdiendo un par de 18) y ahora es una de 98; y dos
+   ventanas recuperan un par de 3 puntos cada una. El plan de `personal-codex` solo cambia por el
+   ratio (objetivo de hoy 45,3 → 45,2, canje del viernes 12:09 → 12:13); el consejo es el mismo.
+4. y 5. Se cumplen con las pruebas citadas.
+6. Se cumple: las ventanas de `personal-claude` pasan de 5 a 16 y el intervalo se estrecha de
+   14,4–25,8 a 12,6–14,9. La dispersión era ruido de muestreo, no real.
+7. `make check` en verde y `gofmt -l .` limpio.
 
 ---
 
