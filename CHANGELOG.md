@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El consejo de un canje parcial ya no dice que se llega al 100 %: da el porcentaje previsto
+  y la hora límite, y el plan deja de gastar y canjea 15 minutos antes de la caducidad
+  declarada (`partialRedeemMargin`). Los canjes completos no cambian (C-23).
+
 - La calibración encadena cada fuente por separado y calibra cada ventana con una sola, la
   de más resolución que vio consumo (`claude-api` antes que `claude-hud`, `codex-api` antes
   que `codex-rollout`). Una lectura de otra fuente ya no corta la cadena: la ventana de

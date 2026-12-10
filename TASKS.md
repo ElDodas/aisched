@@ -2757,7 +2757,7 @@ un repositorio público. Pasa a `cliente-1`, como en el resto de la documentaci�
 
 ---
 
-### C-23 · El consejo de un canje parcial dice que llegas al 100 % cuando no llegas · prioridad ALTA · defecto
+### C-23 · El consejo de un canje parcial dice que llegas al 100 % cuando no llegas · prioridad ALTA · defecto · hecha
 
 Visto el 2026-12-10 en el plan real de `personal-claude`:
 
@@ -2795,6 +2795,79 @@ lee `RedeemAt` siempre como «el momento de llegar al 100 %».
    canje completo.
 4. Si `C-22` ya está fusionada, las razones siguen siendo frases completas. **`Why` sí cambia en
    este caso**: el texto antiguo era falso, y aquí no se exige que salga idéntico.
+
+#### Resultado
+
+Hecho el 2026-12-10.
+
+- **Qué es parcial.** `Credit.early` (sin exportar) marca el canje que se planifica antes de
+  llegar al 100 %. No es lo mismo que `partial`, que solo dice que el valor queda por debajo de
+  100. El primer reinicio de `personal-codex` llega al 100 % y conserva su texto, que es cierto.
+- **Margen.** `partialRedeemMargin = 15 * time.Minute`, en `analyze.go`. Se aplica en dos
+  sitios:
+  - en la selección, el canje parcial pasa a `RedeemAt = caducidad − margen` (o ahora, si ya
+    no queda margen) y el gasto se proyecta solo hasta ese instante;
+  - en `projectCreditWeek` (`pacing.go`, unas ocho líneas), el canje parcial deja de gastar en
+    `RedeemAt`. La marca sustituye a la igualdad `RedeemAt == DeclaredExpiry`.
+- **Sin cambios.** `UsefulExpiry` sigue siendo la caducidad. Las claves de notificación no
+  incluyen `RedeemAt`. El aviso «Toca canjearlo ya» antes nunca saltaba en un canje parcial,
+  porque `RedeemAt` y `UsefulExpiry` coincidían; ahora salta entre las 22:45 y las 23:00.
+- **Consejo.** Dice «Llegarás al ~43 % el jueves 10 a las 22:45.» y después «Canjea antes del
+  jueves 10 a las 23:00, aunque no hayas llegado al 100 %.». El porcentaje sale del calendario
+  mensual hasta el canje. `Why` es la unión de las razones. Si dos instantes se escriben igual,
+  se omite la hora de llegada.
+- **Pruebas.** Nueva: `TestPartialRedemptionAdviceTellsTheTruth`, con tres estados (tarde
+  real, la misma con «canjear reinicia la semana» y madrugada apretando). Cambian dos valores
+  esperados de canjes parciales, justificados junto a la prueba:
+  - el texto del caso parcial de `advice_test`;
+  - en `TestPlanOverridesDailyCeilingForExpiringReset`, la ventana 19:00–23:00 pasa a
+    19:00–22:45 y el valor apretando, de ~72 a ~71.
+
+  Ningún valor de un canje completo cambia. `TestServerExtractionRegression` pasa.
+- **Plan real.** Sobre una copia de `aisched.db`, sin colectores:
+  - `personal-claude`: de «Llegas al 100 % el jueves 10 a las 23:00» a «Llegarás al ~43 % el
+    jueves 10 a las 22:45»; el valor baja de 43,3 a 42,6.
+  - `personal-codex`: idéntica, salvo el instante de inicio, igual que en la ejecución de
+    control.
+- **Fuera de alcance.** La web sigue escribiendo «al llegar al 100 %» junto a `redeem_at`
+  (`index.html`, líneas 635 y 711).
+
+#### Revisión del 2026-12-10 · Claude
+
+Se acepta y se fusiona. La marca `early` separa bien dos cosas distintas: llegar al 100 %
+y que la caducidad corte antes. `partial` solo dice que el valor es menor que 100. Por eso el
+primer reinicio de Codex, que sí llega al 100 %, conserva su texto, que es cierto.
+
+`pacing.go` se tocó en unas 8 líneas. Es el mismo archivo que cambia `C-25`, así que hay que
+revisar esa fusión con cuidado. Los dos valores esperados que cambian son de canjes parciales
+y llevan su justificación: 15 minutos menos de gasto, ~72 → ~71.
+
+Hay una mejora que no se pidió: el aviso «toca canjearlo ya» nunca saltaba en un canje
+parcial, y ahora salta.
+
+Pendiente: el texto de la web que sigue diciendo «al llegar al 100 %» pasa a `C-26`.
+
+---
+
+### C-26 · La web no dice «al llegar al 100 %» en un canje parcial · prioridad media
+
+`cmd/aisched/web/index.html`, en torno a las líneas 635 y 711, escribe «al llegar al 100 %»
+junto a `redeem_at`, también en un canje parcial. Ahí se repite en la web la misma mentira que
+`C-23` corrigió en el motor.
+
+**Cambio**: si el canje es parcial, el texto dice el porcentaje previsto y que hay que canjear
+antes de la caducidad. El dato ya llega en `advice.reasons`, y si hace falta se usa
+`partial` / `value`. No se añade ningún campo al JSON salvo que sea imprescindible; si lo es,
+hay que justificarlo.
+
+**Aceptación**:
+
+1. Con un canje parcial, ni la tarjeta ni la franja dicen «100 %» como llegada.
+2. En un canje completo el texto no cambia.
+3. Hay una prueba de la web, o del arnés de node, con los dos casos.
+4. `make check` en verde.
+
+---
 
 ### C-24 · La calibración encadena lecturas de fuentes distintas de la misma cuenta · prioridad media · hecha
 

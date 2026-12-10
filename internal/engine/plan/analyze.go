@@ -75,7 +75,16 @@ type Credit struct {
 	Assumption     string  `json:"assumption"`
 	week           *creditWeek
 	partial        bool
+	// early: el canje se planifica antes de llegar al 100 %, porque la caducidad llega
+	// antes. RedeemAt queda entonces partialRedeemMargin antes de la caducidad declarada.
+	early bool
 }
+
+// partialRedeemMargin separa el canje parcial de la caducidad declarada. Canjear a las
+// 23:00 en punto un reinicio que caduca a las 23:00 no es una recomendación que se pueda
+// seguir (C-23): el plan deja de gastar y canjea este tiempo antes. Solo se aplica al canje
+// parcial; un canje que llega al 100 % antes de la caducidad no se mueve.
+const partialRedeemMargin = 15 * time.Minute
 
 const (
 	Salvable   = "salvable"
@@ -122,6 +131,7 @@ func selectCreditsAtPace(st State, normal, p Params) []Credit {
 		type option struct {
 			redeem, useful, latest time.Time
 			value                  float64
+			early                  bool
 			after                  func()
 		}
 		var best *option
@@ -155,10 +165,12 @@ func selectCreditsAtPace(st State, normal, p Params) []Credit {
 					}
 				}
 			} else if !reset.Before(exp) {
-				// La caducidad llega antes de agotar la semana: canje parcial en el último momento.
-				r := reset
-				o = option{redeem: exp, useful: exp, value: redeemValue(exp, reset, used+Total(slots), p)}
-				o.after = func() { t, used, sess, reset = exp, 0, Session{}, r }
+				// La caducidad llega antes de agotar la semana: canje parcial en el último
+				// momento, con margen. El gasto previsto termina en el canje.
+				r, cut := reset, maxTime(t, exp.Add(-partialRedeemMargin))
+				spent := used + Total(Project(t, cut, sess, need, p))
+				o = option{redeem: cut, useful: exp, value: redeemValue(cut, reset, spent, p), early: true}
+				o.after = func() { t, used, sess, reset = cut, 0, Session{}, r }
 			}
 			if o.after != nil {
 				switch {
@@ -204,6 +216,7 @@ func selectCreditsAtPace(st State, normal, p Params) []Credit {
 			res.Status, res.UsefulExpiry = Unsalvable, exp
 		} else {
 			res.RedeemAt, res.UsefulExpiry, res.LatestStart, res.Value = best.redeem, best.useful, best.latest, best.value
+			res.early = best.early
 			res.ValueAtCeiling = res.Value
 			res.Status = statusFor(best.value)
 			best.after()
@@ -529,7 +542,23 @@ func advise(st State, r Report, p Params) Advice {
 			why = fmt.Sprintf("Hoy caben %d ventanas.", count)
 		}
 		reasons := []string{why}
-		if next != nil && !next.RedeemAt.IsZero() {
+		switch {
+		case next != nil && next.early:
+			// Canje parcial: no se llega al 100 %. Why es la unión de las frases; el texto
+			// anterior decía que se llegaba al 100 % y era falso (C-23).
+			first := "No llegarás al 100 % antes de que caduque."
+			if reach, ok := reachAt(st, r.CalendarMonth, *next); ok {
+				first = fmt.Sprintf("Llegarás al ~%.0f %%", reach)
+				// Nunca se presentan como dos momentos distintos dos instantes iguales.
+				if date(next.RedeemAt) != date(next.UsefulExpiry) {
+					first += " el " + date(next.RedeemAt)
+				}
+				first += "."
+			}
+			reasons = []string{first,
+				fmt.Sprintf("Canjea antes del %s, aunque no hayas llegado al 100 %%.", date(next.UsefulExpiry))}
+			why = strings.Join(reasons, " ")
+		case next != nil && !next.RedeemAt.IsZero():
 			// Why conserva la frase de siempre; Reasons la parte en dos frases completas:
 			// cuándo se llega al 100 % y hasta cuándo sirve el canje.
 			why = fmt.Sprintf("Llegando al 100 %% el %s canjeas el reinicio antes del %s.", date(next.RedeemAt), date(next.UsefulExpiry))
@@ -554,6 +583,28 @@ func advise(st State, r Report, p Params) Advice {
 		return newAdvice("ok", "No hay sesiones previstas hoy", "El plan reparte el saldo entre los días que quedan hasta el reinicio.")
 	}
 	return newAdvice("ok", "Objetivo de hoy cumplido, para", "Gastar más hoy no adelanta nada: el límite de ventanas del día ya está cubierto.")
+}
+
+// reachAt devuelve el porcentaje de la semana gastado en el momento de canjear c, según
+// el calendario del plan: lo usado al empezar la fase (ahora, o cero tras un reinicio
+// natural o un canje anterior) más lo que el calendario gasta hasta el canje. ok es false
+// si el canje cae fuera del horizonte del calendario.
+func reachAt(st State, tl Timeline, c Credit) (float64, bool) {
+	if c.RedeemAt.IsZero() || c.RedeemAt.After(tl.To) {
+		return 0, false
+	}
+	from, used := st.Now, st.WeeklyUsed
+	for _, cut := range append(append([]time.Time{}, tl.Resets...), tl.Redeems...) {
+		if cut.After(from) && cut.Before(c.RedeemAt) {
+			from, used = cut, 0
+		}
+	}
+	for _, s := range tl.Slots {
+		if !s.Start.Before(from) && s.Start.Before(c.RedeemAt) {
+			used += s.Points
+		}
+	}
+	return math.Min(100, used), true
 }
 
 func comma(v float64) string {

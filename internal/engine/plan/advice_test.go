@@ -1,7 +1,10 @@
 package plan
 
 import (
+	"fmt"
 	"reflect"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 	"unicode"
@@ -136,10 +139,15 @@ func TestAdviceReasonsAreSentencesAndWhyIsUnchanged(t *testing.T) {
 				st.Credits = []model.ResetCredit{credit("c1", model.Claude, st.Now.Add(-time.Hour), at("2026-12-10 23:00"))}
 				return Analyze(st, p).Advice
 			},
-			why: "Llegando al 100 % el jueves 10 a las 23:00 canjeas el reinicio antes del jueves 10 a las 23:00. " +
+			// Canje parcial: C-23 cambia Why y Reasons a propósito. El texto anterior decía
+			// «Llegando al 100 % el jueves 10 a las 23:00 canjeas el reinicio antes del
+			// jueves 10 a las 23:00», que era falso: se llega al ~56 %. El canje pasa a las
+			// 22:45 por el margen ante la caducidad; el valor redondeado no cambia.
+			why: "Llegarás al ~56 % el jueves 10 a las 22:45. " +
+				"Canjea antes del jueves 10 a las 23:00, aunque no hayas llegado al 100 %. " +
 				"A tu ritmo normal salvas ~56 de 100 puntos del reinicio «c1».",
-			reasons: []string{"Llegas al 100 % el jueves 10 a las 23:00.",
-				"El canje sirve hasta el jueves 10 a las 23:00.",
+			reasons: []string{"Llegarás al ~56 % el jueves 10 a las 22:45.",
+				"Canjea antes del jueves 10 a las 23:00, aunque no hayas llegado al 100 %.",
 				"A tu ritmo normal salvas ~56 de 100 puntos del reinicio «c1»."},
 		},
 	}
@@ -165,5 +173,97 @@ func assertSentence(t *testing.T, s string) {
 	first, _ := utf8.DecodeRuneInString(s)
 	if !unicode.IsUpper(first) || len(s) < 2 || s[len(s)-1] != '.' {
 		t.Fatalf("reason %q is not a complete sentence", s)
+	}
+}
+
+// C-23: caso real de personal-claude el 2026-12-10. Un reinicio caduca a las 23:00 y no da
+// tiempo a llegar al 100 %. El consejo decía «Llegando al 100 % el jueves 10 a las 23:00
+// canjeas el reinicio antes del jueves 10 a las 23:00».
+func TestPartialRedemptionAdviceTellsTheTruth(t *testing.T) {
+	expiry := at("2026-12-10 23:00")
+	afternoon := State{
+		// Lectura de las 16:26: semana al 38 %, sesión al 94,6 % hasta las 21:00.
+		Now: at("2026-12-10 16:26"), WeeklyStarted: true, WeeklyUsed: 38,
+		WeeklyReset: at("2026-12-17 04:00"),
+		Session:     Session{Started: true, UsedPercent: 94.6, ResetsAt: at("2026-12-10 21:00")},
+	}
+	morning := State{
+		// Lectura de las 04:26 de TestCreditPacingReportsBothEstimatesOnExpiryDay.
+		Now: at("2026-12-10 04:26"), WeeklyStarted: true, WeeklyUsed: 2.1,
+		WeeklyReset: at("2026-12-17 04:00"),
+		Session:     Session{Started: true, UsedPercent: 15.4, ResetsAt: at("2026-12-10 09:00")},
+	}
+	claude := func(points float64, restarts bool) Params {
+		p := Defaults(model.Claude, madrid)
+		p.PointsPerWindow, p.RedeemRestartsWeek = points, restarts
+		return p
+	}
+	cases := []struct {
+		name string
+		st   State
+		p    Params
+	}{
+		{"tarde, ratio observado", afternoon, claude(13.548387096774192, false)},
+		{"tarde, canjear reinicia la semana", afternoon, claude(13.548387096774192, true)},
+		{"madrugada, apretando", morning, claude(19.1, false)},
+	}
+	reach := regexp.MustCompile(`^Llegarás al ~(\d+) % el (.+)\.$`)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := tc.st
+			st.Credits = []model.ResetCredit{credit("c1", model.Claude, st.Now.Add(-time.Hour), expiry)}
+			r := Analyze(st, tc.p)
+			c := r.Credits[0]
+			if !c.early || c.Value >= 100 || c.Status == Unsalvable {
+				t.Fatalf("credit = %+v, want a partial redemption", c)
+			}
+			if limit := c.DeclaredExpiry.Add(-partialRedeemMargin); c.RedeemAt.After(limit) {
+				t.Fatalf("redeem at %v, want no later than %v", c.RedeemAt.In(madrid), limit.In(madrid))
+			}
+			if !c.UsefulExpiry.Equal(expiry) {
+				t.Fatalf("useful expiry = %v, want the declared expiry", c.UsefulExpiry.In(madrid))
+			}
+			if len(r.Calendar.Redeems) == 0 || !r.Calendar.Redeems[0].Equal(c.RedeemAt) {
+				t.Fatalf("calendar redeems = %v, credit redeems at %v", r.Calendar.Redeems, c.RedeemAt)
+			}
+			for _, s := range r.Calendar.Slots {
+				if s.Start.Before(c.RedeemAt) && s.Start.Add(r.Params.fillDuration(s.Points)).After(c.RedeemAt.Add(time.Second)) {
+					t.Fatalf("slot %+v keeps spending after the redemption at %v", s, c.RedeemAt.In(madrid))
+				}
+			}
+			a := r.Advice
+			if a.Why != strings.Join(a.Reasons, " ") {
+				t.Fatalf("why = %q is not the union of %q", a.Why, a.Reasons)
+			}
+			for _, reason := range a.Reasons {
+				assertSentence(t, reason)
+				if strings.Contains(reason, "Llegas al 100 %") || strings.Contains(reason, "Llegando al 100 %") {
+					t.Fatalf("reason %q says the week reaches 100 %%", reason)
+				}
+			}
+			m := reach.FindStringSubmatch(a.Reasons[0])
+			if m == nil {
+				t.Fatalf("reasons = %q, want the forecast percentage first", a.Reasons)
+			}
+			// El plan que se muestra es el del ritmo recomendado: apretando, si hace falta.
+			if want := fmt.Sprintf("%.0f", c.ValueAtCeiling); m[1] != want {
+				t.Fatalf("reason %q, want ~%s %% (value at ceiling %.2f)", a.Reasons[0], want, c.ValueAtCeiling)
+			}
+			if m[2] == "jueves 10 a las 23:00" {
+				t.Fatalf("reason %q presents the expiry as the moment of arrival", a.Reasons[0])
+			}
+			if want := "Canjea antes del jueves 10 a las 23:00, aunque no hayas llegado al 100 %."; a.Reasons[1] != want {
+				t.Fatalf("reasons = %q, want %q second", a.Reasons, want)
+			}
+		})
+	}
+	// En el caso real los dos valores coinciden: el texto dice lo mismo que value.
+	st := afternoon
+	st.Credits = []model.ResetCredit{credit("c1", model.Claude, st.Now.Add(-time.Hour), expiry)}
+	r := Analyze(st, claude(13.548387096774192, false))
+	c := r.Credits[0]
+	want := fmt.Sprintf("Llegarás al ~%.0f %% el jueves 10 a las 22:45.", c.Value)
+	if c.Value != c.ValueAtCeiling || r.Advice.Reasons[0] != want {
+		t.Fatalf("credit = %+v, reasons = %q, want %q first", c, r.Advice.Reasons, want)
 	}
 }

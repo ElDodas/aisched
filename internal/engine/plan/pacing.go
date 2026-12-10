@@ -167,9 +167,15 @@ func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params,
 	t, session, used := st.Now, st.Session, st.WeeklyUsed
 	opened := map[string]int{}
 	spent := 100.0
+	partial := false
 	for i, c := range credits {
 		need := math.Max(0, 100-used)
-		slots := project(t, c.UsefulExpiry, session, need, p, opened, limits)
+		// El canje parcial deja de gastar en RedeemAt, con margen ante la caducidad.
+		spendBy := c.UsefulExpiry
+		if c.early {
+			spendBy = c.RedeemAt
+		}
+		slots := project(t, spendBy, session, need, p, opened, limits)
 		if i > 0 {
 			w.values[i-1] = math.Min(spent, Total(slots))
 		}
@@ -185,12 +191,12 @@ func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params,
 		}
 		spent = math.Min(100, used+Total(slots))
 		if !reached || !at.Before(c.UsefulExpiry) {
-			if !c.RedeemAt.Equal(c.DeclaredExpiry) || !c.DeclaredExpiry.Before(st.WeeklyReset) {
+			if !c.early || !c.DeclaredExpiry.Before(st.WeeklyReset) {
 				w.slots = append(w.slots, slots...)
 				return w
 			}
-			// El canje parcial en la caducidad conserva la alternativa existente.
-			at = c.DeclaredExpiry
+			// El canje parcial antes de la caducidad conserva la alternativa existente.
+			at, partial = c.RedeemAt, i == len(credits)-1
 		}
 		// El canje cierra la ventana en la que se alcanza el límite, pero su
 		// apertura sigue contando para el tope diario.
@@ -201,13 +207,12 @@ func projectCreditWeek(st State, credits []Credit, deadline time.Time, p Params,
 		w.redeems[i] = at
 		t, session, used = at, Session{}, 0
 	}
+	if partial {
+		// El canje parcial rellena la semana hasta el reinicio natural.
+		deadline = st.WeeklyReset
+	}
 	slots := project(t, deadline, session, 100, p, opened, limits)
 	w.values[len(credits)-1] = math.Min(spent, Total(slots))
-	if w.redeems[len(credits)-1].Equal(deadline) {
-		// El canje parcial rellena la semana hasta el reinicio natural.
-		slots = project(t, st.WeeklyReset, session, 100, p, opened, limits)
-		w.values[len(credits)-1] = math.Min(spent, Total(slots))
-	}
 	w.slots = append(w.slots, slots...)
 	return w
 }
