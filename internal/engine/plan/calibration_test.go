@@ -72,7 +72,7 @@ func TestCalibratePointsPerWindow(t *testing.T) {
 		}, state: ObservedSignal, points: 99.5, confidence: model.Estimated, count: 2, full: 2},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CalibratePointsPerWindow(tt.history)
+			got := CalibratePointsPerWindow(tt.history, nil)
 			if got.State != tt.state || got.Confidence != tt.confidence || got.Windows != tt.count ||
 				got.FullWindows != tt.full || got.ZeroWeeklyWindows != tt.zeros {
 				t.Fatalf("unexpected calibration: %+v", got)
@@ -106,7 +106,7 @@ func TestCalibrationIntervalFromResearch(t *testing.T) {
 	}
 	got := CalibratePointsPerWindow([]model.Sample{
 		reading(now, 0, 0, false), reading(now.Add(time.Hour), 21, 3, true),
-	})
+	}, nil)
 	if got.Confidence != model.Estimated || got.Interval == nil || got.Interval.Max == nil ||
 		math.Round(got.Interval.Min*10) != 116 || math.Round(*got.Interval.Max*10) != 171 {
 		t.Fatalf("unexpected calibration: %+v, interval %+v", got, got.Interval)
@@ -205,7 +205,7 @@ func TestCalibrationResetTolerance(t *testing.T) {
 				Windows: 3, FullWindows: 2, Since: start, CapturedAt: start.Add(13 * time.Hour)}, interval: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := CalibratePointsPerWindow(tt.history)
+			got := CalibratePointsPerWindow(tt.history, nil)
 			if got.State != tt.want.State || got.Confidence != tt.want.Confidence || got.Windows != tt.want.Windows ||
 				got.FullWindows != tt.want.FullWindows || got.ZeroWeeklyWindows != tt.want.ZeroWeeklyWindows ||
 				!got.Since.Equal(tt.want.Since) || !got.CapturedAt.Equal(tt.want.CapturedAt) ||
@@ -251,6 +251,13 @@ func TestCalibrationOneSourcePerWindow(t *testing.T) {
 		}
 		return out
 	}
+	// El orden lo da quien llama; aquí, la fuente con décimas antes que la de enteros.
+	rank := func(source string) int {
+		if source == "claude-api" {
+			return 1
+		}
+		return 0
+	}
 	// Una ventana entera con décimas: 100 de sesión y 13 semanales. Empieza inactiva.
 	api := []reading{
 		{0, "claude-api", time.Time{}, 0, 10},
@@ -280,8 +287,8 @@ func TestCalibrationOneSourcePerWindow(t *testing.T) {
 	}
 
 	t.Run("fuentes alternas dan lo mismo que claude-api sola", func(t *testing.T) {
-		want := CalibratePointsPerWindow(build(api))
-		got := CalibratePointsPerWindow(build(alternating))
+		want := CalibratePointsPerWindow(build(api), rank)
+		got := CalibratePointsPerWindow(build(alternating), rank)
 		if want.Points == nil || math.Abs(*want.Points-13) > 1e-9 || want.Windows != 1 || want.FullWindows != 1 {
 			t.Fatalf("unexpected claude-api baseline: %+v", want)
 		}
@@ -290,13 +297,13 @@ func TestCalibrationOneSourcePerWindow(t *testing.T) {
 		}
 	})
 	t.Run("una ventana con solo claude-hud calibra con ella", func(t *testing.T) {
-		got := CalibratePointsPerWindow(build(append(append([]reading(nil), alternating...), hudOnly...)))
+		got := CalibratePointsPerWindow(build(append(append([]reading(nil), alternating...), hudOnly...)), rank)
 		if got.State != ObservedSignal || got.Points == nil || math.Abs(*got.Points-23.0/1.8) > 1e-9 ||
 			got.Windows != 2 || got.FullWindows != 1 || !got.Since.Equal(start) ||
 			!got.CapturedAt.Equal(start.Add(8*time.Hour)) {
 			t.Fatalf("unexpected calibration: %+v", got)
 		}
-		hudAlone := CalibratePointsPerWindow(build(hudOnly))
+		hudAlone := CalibratePointsPerWindow(build(hudOnly), rank)
 		if hudAlone.Points == nil || math.Abs(*hudAlone.Points-12.5) > 1e-9 || hudAlone.Windows != 1 {
 			t.Fatalf("unexpected claude-hud alone: %+v", hudAlone)
 		}

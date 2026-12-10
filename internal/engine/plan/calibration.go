@@ -66,8 +66,9 @@ type quotaReading struct {
 
 // CalibratePointsPerWindow deriva puntos semanales por sesión completa del histórico
 // de una cuenta. Pondera cada ventana por la fracción de sesión observada. Cada fuente se
-// encadena por separado y cada ventana se calibra con una sola, la preferida que la cubre.
-func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
+// encadena por separado y cada ventana se calibra con una sola, la preferida según rank que la
+// cubre.
+func CalibratePointsPerWindow(history []model.Sample, rank SourceRank) WindowCalibration {
 	result := WindowCalibration{State: NoSamples, Confidence: model.Unknown}
 	if len(history) == 0 {
 		return result
@@ -84,7 +85,7 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	}
 	var ordered []*signal
 	// Cada fuente encadena sus propias lecturas y se salta las de las demás (C-24): una
-	// lectura de claude-hud intercalada ya no corta la cadena de claude-api.
+	// lectura de otra fuente intercalada ya no corta la cadena.
 	before := map[string]quotaReading{}
 	for _, sample := range samples {
 		after, ok := readQuota(sample)
@@ -128,7 +129,7 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	var session, weekly, weightedMin, weightedMax float64
 	for _, window := range ordered {
 		// Dentro de una ventana no se mezclan fuentes: cuenta solo la preferida.
-		s := window.bySource[preferredSource(window.bySource)]
+		s := window.bySource[preferredSource(window.bySource, rank)]
 		ratio := s.weekly / (s.session / 100)
 		if !(ratio >= 0 && ratio < math.Inf(1)) {
 			continue
@@ -179,32 +180,26 @@ func CalibratePointsPerWindow(history []model.Sample) WindowCalibration {
 	return result
 }
 
-// sourcePreference ordena las fuentes de una misma cuenta para la calibración (C-24): en cada
-// ventana cuenta solo la fuente con mayor valor que haya observado consumo en ella.
-//
-//   - claude-api antes que claude-hud: informa el porcentaje con décimas y claude-hud con
-//     enteros. Mezclar un 49 entero con un 49,6 decimal inventa consumos de ±1 punto en cada
-//     cambio de fuente.
-//   - codex-api antes que codex-rollout: las dos dan enteros, pero codex-api se lee con cadencia
-//     regular y codex-rollout solo cuando una sesión local escribe rate_limits.
-//
-// Una fuente desconocida vale 0. Entre fuentes del mismo valor decide el nombre, para que el
-// resultado no dependa del orden de un mapa.
-var sourcePreference = map[string]int{
-	"claude-api":    2,
-	"claude-hud":    1,
-	"codex-api":     2,
-	"codex-rollout": 1,
-}
+// SourceRank ordena las fuentes de una misma cuenta para la calibración (C-24): en cada ventana
+// cuenta solo la fuente de mayor valor que haya observado consumo en ella. El motor no sabe de
+// dónde vienen los datos, así que el orden lo da quien llama; collect.CalibrationRank es el de
+// los colectores. Un SourceRank nil vale lo mismo para todas las fuentes.
+type SourceRank func(source string) int
 
-// preferredSource elige la fuente de una ventana según sourcePreference. Solo llegan fuentes
+// preferredSource elige la fuente de una ventana según rank; entre fuentes del mismo valor
+// decide el nombre, para que el resultado no dependa del orden de un mapa. Solo llegan fuentes
 // con al menos un par con consumo: una fuente con lecturas pero sin consumo observado en la
 // ventana no la cubre y no desplaza a otra que sí lo observó.
-func preferredSource(bySource map[string]*sourceSignal) string {
+func preferredSource(bySource map[string]*sourceSignal, rank SourceRank) string {
+	value := func(source string) int {
+		if rank == nil {
+			return 0
+		}
+		return rank(source)
+	}
 	best := ""
 	for source := range bySource {
-		if best == "" || sourcePreference[source] > sourcePreference[best] ||
-			(sourcePreference[source] == sourcePreference[best] && source < best) {
+		if best == "" || value(source) > value(best) || (value(source) == value(best) && source < best) {
 			best = source
 		}
 	}

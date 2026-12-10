@@ -2813,12 +2813,17 @@ cuenta como completa.
 
 Hecho el 2026-12-10. En `calibration.go`, cada fuente guarda su propia lectura anterior y se
 encadena saltándose las demás; cada ventana acumula los pares por fuente y al final cuenta solo
-la preferida según `sourcePreference`: `claude-api` (2) antes que `claude-hud` (1), y
+la preferida según `collect.CalibrationRank`: `claude-api` (2) antes que `claude-hud` (1), y
 `codex-api` (2) antes que `codex-rollout` (1), las dos con enteros pero `codex-api` con cadencia
 regular. Una fuente desconocida vale 0 y los empates se deciden por nombre. **Cobertura** es
 haber observado consumo en la ventana: una fuente con lecturas pero sin ningún par con consumo
 no desplaza a otra que sí lo vio. `resetTolerance` y `sameReset` no cambian. Pruebas nuevas en
 `TestCalibrationOneSourcePerWindow`; las dos fallan con `HEAD`.
+
+Corregido tras la revisión: el motor no nombra fuentes. `CalibratePointsPerWindow` recibe el
+orden como `plan.SourceRank` (nil = todas iguales, desempate por nombre) y el orden con su
+justificación vive en `collect.CalibrationRank`, que pasa `cmd/aisched/learned.go`. Las cifras
+de abajo salen idénticas byte a byte tras el cambio.
 
 Medido sobre una copia de `aisched.db` (2026-12-10 16:18), con el arnés de `C-21`
 (`CalibratePointsPerWindow` y `server.BuildAccountPlan`, reloj congelado a las 16:20). La
