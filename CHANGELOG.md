@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El consejo de un canje parcial ya no dice que se llega al 100 %: da el porcentaje previsto
+  y la hora límite, y el plan deja de gastar y canjea 15 minutos antes de la caducidad
+  declarada (`partialRedeemMargin`). Los canjes completos no cambian (C-23).
+
 - Cada elemento de `Advice.Reasons` es ahora una frase completa, con mayúscula y punto; `Why`
   conserva su texto de siempre y deja de ser la unión de las razones. En la web, la franja de
   reinicios sube encima de «Ahora» y cuenta los que piden decisión, el repintado devuelve el
