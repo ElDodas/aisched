@@ -112,7 +112,7 @@ func observeAccount(result *collect.Result, history, incoming []model.Sample, no
 		published.Windows = append(published.Windows, retained...)
 	}
 	if published.PendingWeeklyReset {
-		result.Warnings = append(result.Warnings, "weekly reset awaiting a second compatible reading; previous weekly value retained with its original capture time")
+		result.Warnings = append(result.Warnings, "weekly usage awaiting a second compatible reading; previous weekly value retained with its original capture time")
 	}
 	result.Sample = &published
 	return pendingWrites, events

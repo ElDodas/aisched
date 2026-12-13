@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- Una fuente de mayor rango puede corregir a la baja el consumo de una ventana
+  anclada por otra de menor rango. Se conserva el dato anterior hasta que la misma
+  fuente aporta una segunda lectura compatible (C-32).
+
 - El monitor confirma la caída de consumo tras un canje aunque se mantenga el ancla
   semanal, si la misma fuente confirma que el inventario baja en una unidad. La guarda
   conserva por separado cada ventana sospechosa y el detector reconoce canjes por

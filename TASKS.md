@@ -3477,7 +3477,7 @@ de los agentes de `launchd` sin que el usuario lo pida.
 
 ---
 
-### C-32 · La API vuelve y la guarda la descarta contra un máximo de `claude-hud` · prioridad ALTA · defecto · lista · Codex
+### C-32 · La API vuelve y la guarda la descarta contra un máximo de `claude-hud` · prioridad ALTA · defecto · hecha, pendiente de revisión · Codex
 
 Contexto obligatorio: `ADR-009` y `ADR-008` en `ARCHITECTURE.md`, y `RESEARCH.md` §2.9. **Leer
 `ADR-009` antes de tocar código**: el criterio está decidido ahí y esta tarea solo lo implementa.

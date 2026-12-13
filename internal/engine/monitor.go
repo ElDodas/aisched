@@ -22,8 +22,9 @@ type Monitor struct {
 }
 
 type pendingReset struct {
-	window     model.Window
-	redemption bool
+	window           model.Window
+	redemption       bool
+	correctionSource string
 }
 
 type inventoryKey struct {
@@ -38,6 +39,7 @@ type anchoredWindow struct {
 type windowUsage struct {
 	percent float64
 	plan    string
+	rank    int
 }
 
 type windowKey struct {
@@ -84,6 +86,7 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 	s = s.Clone()
 	s.DiscardReason = ""
 	s.PendingWeeklyReset = false
+	rank := model.CalibrationRank(s.Source)
 	var reason string
 	rejected := 0
 	for i, w := range s.Windows {
@@ -106,21 +109,32 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 			w.UsedPercent >= pending.window.UsedPercent
 		track := w.Kind == model.Weekly && w.Scope == "all"
 		evidence := m.weekly[s.AccountID]
-		if decreased && !redeemed && !(pending.redemption && compatible) {
+		redemptionConfirmed := pending.redemption && compatible
+		correction := decreased && rank > previous.rank && !redeemed && !redemptionConfirmed
+		if decreased && !redeemed && !redemptionConfirmed && !correction {
 			if reason == "" {
 				reason = fmt.Sprintf("%s%s/%s: %g%% to %g%%; resets_at=%s)", decreaseReason, w.Kind, w.Scope, previous.percent, w.UsedPercent, newReset.Format(time.RFC3339Nano))
 			}
 			s.Windows[i] = p
 			rejected++
-			s.PendingWeeklyReset = s.PendingWeeklyReset || pending.redemption && w.Kind != model.Session
+			s.PendingWeeklyReset = s.PendingWeeklyReset || (pending.redemption || pending.correctionSource != "") && w.Kind != model.Session
 			continue
 		}
 		if decreased || suspicious {
-			if decreased && !pending.redemption {
-				compatible = false
+			switch {
+			case correction:
+				compatible = compatible && pending.correctionSource == s.Source
+			case decreased:
+				compatible = redemptionConfirmed
+			default:
+				compatible = compatible && pending.correctionSource == ""
 			}
 			if !compatible {
-				m.pending[pendingKey] = pendingReset{window: w, redemption: decreased}
+				candidate := pendingReset{window: w, redemption: decreased && !correction}
+				if correction {
+					candidate.correctionSource = s.Source
+				}
+				m.pending[pendingKey] = candidate
 				if track {
 					evidence.pending = s
 					m.weekly[s.AccountID] = evidence
@@ -129,7 +143,7 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 				s.PendingWeeklyReset = s.PendingWeeklyReset || w.Kind != model.Session
 				continue
 			}
-			if track && oldReal && !pending.redemption {
+			if track && oldReal && !pending.redemption && !correction {
 				m.recordEarlyReset(evidence.known, evidence.pending, s, oldReset, newReset)
 			}
 		}
@@ -143,7 +157,7 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 			if plan == "" {
 				plan = previous.plan
 			}
-			m.anchored[anchor] = windowUsage{w.UsedPercent, plan}
+			m.anchored[anchor] = windowUsage{percent: w.UsedPercent, plan: plan, rank: rank}
 		}
 	}
 	if rejected > 0 && rejected == len(s.Windows) {
