@@ -3440,7 +3440,7 @@ recuperar las credenciales de `personal-claude`, que es cosa del usuario.
 
 ---
 
-### C-31 · No hay forma de saber qué build está sirviendo · prioridad media · lista · Codex
+### C-31 · No hay forma de saber qué build está sirviendo · prioridad media · hecha, pendiente de revisión · Codex
 
 **Problema.** El binario instalado en `~/.local/bin/aisched` y el proceso `aisched serve` que
 atiende la web pueden quedarse por detrás de `main` indefinidamente sin que nada lo indique.

@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El comando `aisched version`, `GET /v1/version` y el pie de la web muestran el
+  commit, la fecha de compilación y el estado del árbol. `make install` avisa de
+  que un proceso en marcha necesita reiniciarse para cargar la compilación (C-31).
+
 - Una credencial no válida de Claude en el Llavero actualiza el estado de
   autenticación y la web muestra el comando para volver a iniciar sesión. Un fallo
   de acceso al Llavero conserva el estado conocido (C-30).
