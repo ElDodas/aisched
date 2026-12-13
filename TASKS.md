@@ -3379,6 +3379,97 @@ usuario y es lo que de verdad devuelve la fuente ordenable.
 ---
 
 
+## Correcciones del 2026-12-13 · la cuenta personal llevaba tres días congelada
+
+Diagnóstico del 2026-12-13 sobre `personal-claude`: `claude-api` sin credenciales válidas desde
+el 2026-12-11T06:07:41Z, el fallback de `claude-hud` descartado por la guarda monotónica —lo que
+ya cubren `C-28` y `C-29`— y la cuota publicada congelada en la captura del 2026-12-10T20:39:34Z.
+Las dos tareas de aquí son lo que impidió verlo antes: el estado de autenticación mentía y no
+había forma de saber qué build estaba sirviendo.
+
+### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · lista · Codex
+
+Contexto obligatorio: `cmd/aisched/auth.go`, `internal/collect/claude_api.go` y `internal/store/auth.go`.
+
+**Problema.** Cuando el Llavero devuelve credenciales que no parsean o traen `accessToken` vacío,
+`internal/collect/claude_api.go:92` devuelve `unavailable("claude-api", "invalid Keychain
+credentials", …)`, no un `*AuthError`. `observeAuth` (`cmd/aisched/auth.go:15`) solo registra un
+`AuthEvent` cuando `result.AuthError != nil` o cuando hay `AuthSample`, así que ante este fallo no
+se registra nada y `LatestAuth` sigue devolviendo el último `ok`. El resultado es que la cuenta
+aparece autenticada mientras la recogida lleva días fallando.
+
+**Evidencia medida el 2026-12-13.** `personal-claude` publica en `GET /v1/accounts`
+`"auth_status":"ok"` con `"since":"2026-12-10T11:32:17.301048Z"`, mientras `aisched status
+--account personal-claude` emite el aviso `claude-api: invalid Keychain credentials; run env -u
+CLAUDE_CONFIG_DIR claude auth login` desde el 2026-12-11T06:07:41Z. La misma lectura publica
+sesión al 100 % y semanal al 52,4 % con `observed_at` del 2026-12-10T20:39:34Z.
+
+**Qué hay que hacer.** Que un fallo de credenciales inválidas sea un fallo de autenticación, no una
+fuente no disponible:
+
+1. En `claude_api.go`, devolver `&AuthError{Source: "claude-api"}` (reason `invalid_token`) cuando
+   el JSON de credenciales no parsea o `claudeAiOauth.accessToken` viene vacío. El caso de
+   `Keychain credentials unavailable` —el Llavero no deja leer— se queda como está: no es prueba de
+   que el token sea inválido.
+2. Revisar el mismo criterio en el camino equivalente de Codex antes de tocarlo: si allí se
+   distingue igual, dejarlo; si no, anotarlo y no cambiarlo en esta tarea.
+3. Comprobar que `internal/collect/resolver.go:53` propaga el `*AuthError` del colector de Claude a
+   `Result.AuthError` sin perder la causa, y que el aviso para el usuario sigue incluyendo el
+   comando de login con su `CLAUDE_CONFIG_DIR` resuelto.
+
+**Aceptación**:
+
+1. Con credenciales ilegibles por token vacío o JSON corrupto, `GET /v1/accounts` devuelve
+   `auth_status: "required"` con `reason: "invalid_token"` y el `observed_at` de la detección.
+2. La web muestra esa cuenta como pendiente de login, no como sana, y enseña el comando de login.
+3. Cuando el Llavero no se puede leer (`Keychain credentials unavailable`), `auth_status` **no**
+   pasa a `required`: sigue siendo una fuente no disponible.
+4. Tras un login válido, el siguiente ciclo vuelve a registrar `ok` y el estado se recupera solo.
+5. Test que cubra las tres transiciones: `ok` → `required/invalid_token` → `ok`.
+6. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: la guarda monotónica que retiene la cuota publicada (eso es `C-28` y `C-29`), ni
+recuperar las credenciales de `personal-claude`, que es cosa del usuario.
+
+---
+
+### C-31 · No hay forma de saber qué build está sirviendo · prioridad media · lista · Codex
+
+**Problema.** El binario instalado en `~/.local/bin/aisched` y el proceso `aisched serve` que
+atiende la web pueden quedarse por detrás de `main` indefinidamente sin que nada lo indique.
+`aisched` no tiene ni `version` ni `--version`, la web no publica ninguna referencia del build y
+`make install` no reinicia el agente de `serve`, así que tras un `make install` el proceso viejo
+sigue en marcha hasta el siguiente arranque de sesión.
+
+**Evidencia medida el 2026-12-13.** El binario instalado es del 2026-12-10 21:13 y el `serve` en
+marcha arrancó con él, 30 commits por detrás de `main` —entre ellos las correcciones `C-25`, `C-26`
+y `C-27`—. Al diagnosticar el congelado de `personal-claude` hubo que deducir la versión por la
+fecha del fichero.
+
+**Qué hay que hacer.**
+
+1. Sellar el build: `make install` y `make build` pasan commit y fecha por `-ldflags -X`, con un
+   valor por omisión legible (`dev`) cuando se compila sin ellos.
+2. Añadir `aisched version`, que imprime commit, fecha de build y si el árbol estaba sucio.
+3. Publicar lo mismo en la API, en un endpoint propio de solo lectura, y enseñarlo en el pie de la
+   web para poder comparar de un vistazo lo que sirve el proceso con lo que hay compilado.
+4. `make install-agents` ya reinicia los agentes; que `make install` avise por salida estándar de
+   que el `serve` en marcha sigue siendo el anterior y de cómo reiniciarlo.
+
+**Aceptación**:
+
+1. `aisched version` imprime commit, fecha y estado del árbol, y funciona también en un binario
+   compilado sin `ldflags`, sin reventar.
+2. El endpoint y el pie de la web devuelven esos mismos datos del proceso que está respondiendo.
+3. Tras `make install` con el `serve` antiguo en marcha, la salida dice que hay que reiniciarlo.
+4. Ninguna ruta nueva acepta escritura ni expone nada que no sea la identificación del build.
+5. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: comprobaciones de actualización contra la red, y cualquier reinicio automático
+de los agentes de `launchd` sin que el usuario lo pida.
+
+---
+
 ## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta
