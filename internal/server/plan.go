@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"sort"
 	"time"
 
@@ -11,19 +12,20 @@ import (
 )
 
 type AccountPlan struct {
-	Account      model.Account         `json:"account"`
-	WindowPoints WindowPoints          `json:"window_points"`
-	Redemption   *RedemptionProvenance `json:"redeem_restarts_week,omitempty"`
-	Windows      []model.Window        `json:"windows"`
-	Source       string                `json:"source,omitempty"`
-	CapturedAt   *time.Time            `json:"captured_at,omitempty"`
-	Fallback     bool                  `json:"fallback,omitempty"`
-	AuthRequired bool                  `json:"auth_required,omitempty"`
-	Warnings     []string              `json:"warnings"`
-	Events       []engine.QuotaEvent   `json:"events,omitempty"`
-	Report       *plan.Report          `json:"report,omitempty"`
-	Rate         plan.Rate             `json:"session_rate"`
-	Skipped      string                `json:"skipped,omitempty"`
+	Account            model.Account         `json:"account"`
+	WindowPoints       WindowPoints          `json:"window_points"`
+	Redemption         *RedemptionProvenance `json:"redeem_restarts_week,omitempty"`
+	Windows            []model.Window        `json:"windows"`
+	Source             string                `json:"source,omitempty"`
+	CapturedAt         *time.Time            `json:"captured_at,omitempty"`
+	Fallback           bool                  `json:"fallback,omitempty"`
+	AuthRequired       bool                  `json:"auth_required,omitempty"`
+	WeeklyQuotaWarning string                `json:"weekly_quota_warning,omitempty"`
+	Warnings           []string              `json:"warnings"`
+	Events             []engine.QuotaEvent   `json:"events,omitempty"`
+	Report             *plan.Report          `json:"report,omitempty"`
+	Rate               plan.Rate             `json:"session_rate"`
+	Skipped            string                `json:"skipped,omitempty"`
 
 	sampleConfidence model.Confidence
 	inventory        *model.Sample
@@ -38,6 +40,7 @@ type PlanInput struct {
 	History            []model.Sample
 	Calibration        plan.WindowCalibration
 	Redemption         *RedemptionProvenance
+	WeeklyQuotaWarning string
 	Warnings           []string
 	Events             []engine.QuotaEvent
 	Auth               *store.AuthEvent
@@ -55,13 +58,16 @@ func BuildAccountPlan(now time.Time, location *time.Location, input PlanInput) A
 	}
 	ap := AccountPlan{
 		Account: input.Account, WindowPoints: points, Redemption: input.Redemption,
-		Warnings: input.Warnings, Fallback: input.Fallback, Events: input.Events,
+		WeeklyQuotaWarning: input.WeeklyQuotaWarning, Warnings: input.Warnings, Fallback: input.Fallback, Events: input.Events,
 		inventory: input.Inventory, auth: input.Auth,
 		AuthRequired: input.Auth != nil && input.Auth.Status == store.AuthRequired,
 	}
 	if sample := input.Sample; sample != nil {
-		ap.Windows, ap.Source, ap.CapturedAt = sample.Windows, sample.Source, &sample.CapturedAt
+		ap.Windows, ap.Source, ap.CapturedAt = slices.Clone(sample.Windows), sample.Source, &sample.CapturedAt
 		ap.sampleConfidence = sample.Confidence
+		for i, w := range ap.Windows {
+			ap.Windows[i].Confidence = windowConfidence(w.Source, sample.Source, sample.Confidence)
+		}
 		ap.quotaReadOK = !input.Failed && !sample.Stale
 	}
 	switch {

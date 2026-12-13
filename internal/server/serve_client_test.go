@@ -10,6 +10,7 @@ import (
 	"time"
 
 	v1 "github.com/eldodas/aisched/api/v1"
+	"github.com/eldodas/aisched/internal/model"
 )
 
 type clientTransport func(*http.Request) (*http.Response, error)
@@ -122,4 +123,44 @@ func TestV1ClientReservationsAndConsumption(t *testing.T) {
 	checkRequest = nil
 	_, err = client.Consumption(ctx, v1.ConsumptionQuery{Account: "missing"})
 	requireAPIError(t, err, http.StatusNotFound)
+}
+
+func TestClaudeCapacityAcceptsMixedWindowConfidence(t *testing.T) {
+	now := time.Date(2026, 12, 12, 3, 0, 0, 0, time.UTC)
+	account := model.Account{ID: "test-claude", Provider: model.Claude, Policy: model.Mixed}
+	session := model.NewWindow(model.Session, "all", 4, 5*time.Hour, now.Add(time.Hour), true)
+	session.Source, session.CapturedAt = "claude-hud", now
+	weekly := model.NewWindow(model.Weekly, "all", 6.4, 7*24*time.Hour, now.Add(48*time.Hour), true)
+	weekly.Source, weekly.CapturedAt = "claude-api", now.Add(-time.Minute)
+	sample := model.Sample{
+		AccountID: account.ID, Provider: account.Provider, Source: "claude-hud",
+		Confidence: model.Confirmed, CapturedAt: now, Windows: []model.Window{session, weekly},
+	}
+	ap := BuildAccountPlan(now, time.UTC, PlanInput{Account: account, Sample: &sample})
+	handler := reservationServer(t, filepath.Join(t.TempDir(), "mixed.db"), func() time.Time { return now }, ap)
+	client := v1.Client{
+		BaseURL: "http://" + reservationHost,
+		HTTPClient: &http.Client{Transport: clientTransport(func(r *http.Request) (*http.Response, error) {
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			return w.Result(), nil
+		})},
+	}
+	capacity, err := client.Capacity(context.Background(), account.ID)
+	if err != nil || len(capacity) != 1 || len(capacity[0].Windows) != 2 {
+		t.Fatalf("capacity = %+v, %v", capacity, err)
+	}
+	windows := capacity[0].Windows
+	if windows[0].Source != "claude-hud" || windows[0].Confidence != v1.ConfidenceEstimated ||
+		windows[1].Source != "claude-api" || windows[1].Confidence != v1.ConfidenceConfirmed {
+		t.Fatalf("capacity window provenance: %+v", windows)
+	}
+
+	response := v1Request(handler, http.MethodGet, "/api/plan", reservationHost)
+	legacy := v1Decode[struct{ Accounts []AccountPlan }](t, response)
+	if len(legacy.Accounts) != 1 || len(legacy.Accounts[0].Windows) != 2 ||
+		legacy.Accounts[0].Windows[0].Confidence != model.Estimated ||
+		legacy.Accounts[0].Windows[1].Confidence != model.Confirmed {
+		t.Fatalf("plan window provenance: %s", response.Body)
+	}
 }

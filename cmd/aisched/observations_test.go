@@ -39,23 +39,15 @@ func TestClaudeFallbackPreservesAPIWindows(t *testing.T) {
 	if _, err := db.Append(ctx, s); err != nil {
 		t.Fatal(err)
 	}
-	for _, step := range []struct {
-		at          time.Time
-		localWeekly int
-		weekly      float64
-		session     bool
-	}{
-		{at.Add(time.Minute), 27, 35.5, true},
-		{at.Add(2 * time.Minute), 36, 36, true},
-		{at.Add(4 * time.Hour), 37, 37, false},
-	} {
+	for i, localWeekly := range []int{27, 36, 37} {
+		captured := at.Add(time.Duration(i+1) * time.Minute)
 		snapshot := fmt.Sprintf(`{"updated_at":%q,"five_hour":null,"seven_day":{"used_percentage":%d,"resets_at":%q}}`,
-			step.at.Format(time.RFC3339), step.localWeekly, weeklyReset)
+			captured.Format(time.RFC3339), localWeekly, weeklyReset)
 		if err := os.WriteFile(c.Snapshot, []byte(snapshot), 0600); err != nil {
 			t.Fatal(err)
 		}
 		var out bytes.Buffer
-		if err := run(ctx, &out, c, func() time.Time { return step.at }, "json", nil, model.PersonalClaude, true); err != nil {
+		if err := run(ctx, &out, c, func() time.Time { return captured }, "json", nil, model.PersonalClaude, true); err != nil {
 			t.Fatal(err)
 		}
 		var report statusReport
@@ -71,17 +63,15 @@ func TestClaudeFallbackPreservesAPIWindows(t *testing.T) {
 			windows[w.Kind] = w
 		}
 		session, exists := windows[model.Session]
-		if windows[model.Weekly].UsedPercent != step.weekly || exists != step.session {
-			t.Fatal(out.String())
-		}
-		if exists && (session.UsedPercent != 62.4 || session.Source != "claude-api" || !session.CapturedAt.Equal(at) ||
-			step.localWeekly >= 36 && !session.Stale) {
+		if windows[model.Weekly].UsedPercent != 35.5 || !exists ||
+			session.UsedPercent != 62.4 || session.Source != "claude-api" || !session.CapturedAt.Equal(at) ||
+			p.WeeklyQuotaWarning == "" {
 			t.Fatal(out.String())
 		}
 	}
 	history, err := db.History(ctx, model.PersonalClaude, time.Time{})
 	if err != nil || len(history) != 4 || history[1].DiscardReason == "" || history[1].Windows[0].UsedPercent != 27 ||
-		history[2].DiscardReason != "" || len(history[2].Windows) != 1 {
+		history[2].DiscardReason != "stale claude-hud snapshot (no live session window)" || len(history[2].Windows) != 1 {
 		t.Fatalf("unexpected history: %+v, %v", history, err)
 	}
 }

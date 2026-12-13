@@ -72,6 +72,7 @@ type Window struct {
 	Duration    time.Duration `json:"duration"`
 	Started     bool          `json:"started"`
 	Source      string        `json:"source,omitempty"`
+	Confidence  Confidence    `json:"confidence,omitempty"`
 	Stale       bool          `json:"stale,omitempty"`
 	CapturedAt  time.Time     `json:"captured_at"`
 	resetAt     *time.Time
@@ -188,6 +189,7 @@ type Sample struct {
 	SevenDayBreakdown        json.RawMessage `json:"seven_day_breakdown,omitempty"`
 	Credits                  json.RawMessage `json:"credits,omitempty"`
 	Stale                    bool            `json:"stale"`
+	WeeklyHUDRetained        bool            `json:"-"`
 	PendingWeeklyReset       bool            `json:"pending_weekly_reset"`
 	DiscardReason            string          `json:"discard_reason,omitempty"`
 	Warnings                 []string        `json:"-"` // Avisos de la captura actual.
@@ -250,6 +252,7 @@ func (s Sample) Clone() Sample {
 	b, _ := json.Marshal(s)
 	var out Sample
 	_ = json.Unmarshal(b, &out)
+	out.WeeklyHUDRetained = s.WeeklyHUDRetained
 	return out
 }
 

@@ -125,11 +125,24 @@ func accountV1(ap AccountPlan, _ planObservation) (v1.Account, error) {
 }
 
 func windowProvenance(ap AccountPlan, w model.Window) v1.Provenance {
-	p := v1.Provenance{Source: w.Source, ObservedAt: w.CapturedAt.UTC(), Confidence: v1.Confidence(ap.sampleConfidence)}
+	p := v1.Provenance{Source: w.Source, ObservedAt: w.CapturedAt.UTC(), Confidence: v1.Confidence(windowConfidence(w.Source, ap.Source, ap.sampleConfidence))}
 	if w.Source == "" && w.CapturedAt.IsZero() && ap.CapturedAt != nil {
 		p.Source, p.ObservedAt = ap.Source, ap.CapturedAt.UTC()
 	}
 	return p
+}
+
+func windowConfidence(source, sampleSource string, confidence model.Confidence) model.Confidence {
+	if source == "" {
+		source = sampleSource
+	}
+	if source == "claude-hud" {
+		return model.Estimated
+	}
+	if source == "claude-api" && source != sampleSource {
+		return model.Confirmed
+	}
+	return confidence
 }
 
 func capacityV1(ap AccountPlan, observation planObservation) (v1.Capacity, error) {
