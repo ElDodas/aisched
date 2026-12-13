@@ -3374,7 +3374,9 @@ antes:
 4. `make check` en verde y `gofmt` limpio.
 
 **No entra aquí**: recuperar las credenciales del Llavero de `personal-claude`. Es cosa del
-usuario y es lo que de verdad devuelve la fuente ordenable.
+usuario y es lo que de verdad devuelve la fuente ordenable. **Corrección del 2026-12-13**: con las
+credenciales de vuelta no basta. La lectura de la API sigue descartada contra el máximo que dejó
+`claude-hud`, y eso lo corrige `C-32`.
 
 ---
 
@@ -3384,8 +3386,13 @@ usuario y es lo que de verdad devuelve la fuente ordenable.
 Diagnóstico del 2026-12-13 sobre `personal-claude`: `claude-api` sin credenciales válidas desde
 el 2026-12-11T06:07:41Z, el fallback de `claude-hud` descartado por la guarda monotónica —lo que
 ya cubren `C-28` y `C-29`— y la cuota publicada congelada en la captura del 2026-12-10T20:39:34Z.
-Las dos tareas de aquí son lo que impidió verlo antes: el estado de autenticación mentía y no
-había forma de saber qué build estaba sirviendo.
+`C-30` y `C-31` son lo que impidió verlo antes: el estado de autenticación mentía y no había forma
+de saber qué build estaba sirviendo.
+
+Seguimiento del mismo día: las credenciales de `claude-api` volvieron hacia las 16:54 UTC, y la
+semanal **siguió congelada** incluso con `C-28` aplicada, porque la guarda compara la lectura de la
+API con el 26 % que dejó `claude-hud` el 11-dic. Eso es `C-32`, la única de las cuatro que
+bloquea que la cuenta personal vuelva a funcionar.
 
 ### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · lista · Codex
 
@@ -3467,6 +3474,79 @@ fecha del fichero.
 
 **No entra aquí**: comprobaciones de actualización contra la red, y cualquier reinicio automático
 de los agentes de `launchd` sin que el usuario lo pida.
+
+---
+
+### C-32 · La API vuelve y la guarda la descarta contra un máximo de `claude-hud` · prioridad ALTA · defecto · lista · Codex
+
+Contexto obligatorio: `ADR-009` y `ADR-008` en `ARCHITECTURE.md`, y `RESEARCH.md` §2.9. **Leer
+`ADR-009` antes de tocar código**: el criterio está decidido ahí y esta tarea solo lo implementa.
+
+**Depende de `C-28`**, que está en la rama `ElDodas/merganser` (commit `2923815`) y todavía no está
+en `main`. Partir de esa rama.
+
+**Defecto.** En `Monitor.Record` (`internal/engine/monitor.go`), `m.anchored` guarda por ancla el
+porcentaje máximo aceptado (`windowUsage`), pero no qué fuente lo dejó. Una lectura de `claude-api`
+por debajo de un valor que dejó `claude-hud` cuenta como `decreased` y se descarta igual que si
+viniera de la misma fuente. Como cada proceso reconstruye el ancla replayando el histórico
+(`cmd/aisched/observations.go`), reiniciar `serve` no lo arregla.
+
+**Caso real que hay que convertir en regresión**, cuenta `personal-claude`, semanal `weekly/all`,
+ancla 2026-12-17T03:00Z, horas UTC:
+
+| Muestra | Fuente | Hora | Semanal | Qué debe pasar |
+|---|---|---|---|---|
+| 6731 | `claude-api` | 12-10 20:39:34 | 52,4 % | aceptada |
+| 6734 | `claude-api` | 12-10 20:44:34 | 0 %, reinicio `redeemed` | canje de `C-28` |
+| 6763 | `claude-api` | 12-11 01:13:32 | 0 % | confirma el canje |
+| 6770–6787 | `claude-hud` | 12-11 11:35–17:22 | 13 → 0 → 19 → 26 % | el 26 % queda anclado, por `claude-hud` |
+| 6790–7052 | `claude-hud` | 12-11 17:27 → 12-13 16:51 | 0–13 % | descartadas por ventana (correcto hoy) |
+| 7059 | `claude-api` | 12-13 16:54:55 | 3,9 % | queda pendiente, no se publica todavía |
+| 7061 | `claude-api` | 12-13 16:57:22 | 4,1 % | **confirma: se publica 4,1 % de `claude-api`** |
+| 7063, 7074 | `claude-api` | 12-13 17:00–17:14 | 4,3 %, 4,5 % | publicadas |
+
+Las muestras están en `~/.local/share/aisched/aisched.db` (tablas `samples`, `windows` y
+`reset_credits`, por `id`). Abrirla **solo en modo lectura** (`sqlite3 -readonly`). Para la
+fixture, copiar porcentajes, anclas, horas e inventario, igual que hizo `C-28` en
+`internal/engine/testdata/claude-redemption.json`: el repositorio es público, así que nada de
+identificadores de cuenta reales, tokens ni correos.
+
+**Qué hay que hacer.**
+
+1. Que `windowUsage` guarde el rango de la fuente que dejó el valor anclado. El rango es
+   `collect.CalibrationRank`. Si `engine` no puede importar `collect` sin crear un ciclo, mover la
+   tabla a un paquete que puedan importar los dos (`model` vale), sin duplicarla.
+2. Una bajada desde un valor anclado por una fuente de **menos rango** que la lectura entra por un
+   camino pendiente con confirmación, como el de `pendingReset.redemption` de `C-28`: la primera
+   lectura queda pendiente y la ventana conserva el valor anterior; se publica con la siguiente
+   lectura de la **misma** fuente, con ancla compatible y consumo no decreciente.
+3. Al confirmar, el ancla pasa a guardar el valor y el rango de la fuente de más rango.
+4. Una bajada de una fuente de rango igual o menor que el del ancla sigue como hoy: se descarta por
+   ventana, con el mismo `discard_reason`.
+5. Mientras la bajada está pendiente, `status` dice que la semanal está pendiente de confirmación,
+   no que se descartó.
+
+**Aceptación**:
+
+1. Test de regresión con la fixture del caso real: tras 7059 la semanal publicada sigue en el
+   26 %; tras 7061 es 4,1 % con fuente `claude-api`; tras 7074 es 4,5 %.
+2. Test: tras confirmarse la API en el 4,5 %, una lectura posterior de `claude-hud` al 3 % con la
+   misma ancla se descarta por ventana, y una al 4 % o al 5 % se publica (dentro de la tolerancia
+   de un punto). Una subida espuria de `claude-hud` por encima de la API no la frena esta guarda:
+   eso es `C-29`.
+3. Test: una única lectura de la API por debajo del ancla de `claude-hud`, sin una segunda, no se
+   publica.
+4. Test: una bajada de `claude-hud` bajo un ancla de `claude-api` sigue descartada, igual que hoy.
+5. Los tests de `C-28` (`internal/engine/redemption_test.go`) y de reinicio anticipado siguen en
+   verde sin cambios.
+6. Con el binario de la rama, `aisched status --account personal-claude` publica la semanal de
+   `claude-api` (≈4–5 %, no 26 %) y ya no muestra el aviso `usage decreased in the same window`
+   para `weekly/all`.
+7. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: la representación de la semanal de `claude-hud` retenida con la API caída
+(`C-29`), ni el estado de autenticación (`C-30`), ni instalar el binario y reiniciar `serve`, que
+se hace tras la revisión.
 
 ---
 

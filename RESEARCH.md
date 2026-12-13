@@ -519,6 +519,13 @@ Lo que hace `claude-hud` 0.8.0, leído en su código (`src/stdin.ts` y `src/exte
   `~/.claude/claude-hud.json` escribe `claude-usage.json` y `~/.claude-diego/claude-hud.json`
   escribe `claude-diego-usage.json`. **No hay cruce entre cuentas**: las dos cuentas están bien
   separadas.
+- **Corrección del 2026-12-13.** La comprobación anterior no incluyó los perfiles de Orca, que
+  tienen su propio `CLAUDE_CONFIG_DIR`. El perfil `f7d341be…`, con sesión de la cuenta del cliente,
+  escribía en `claude-usage.json`, el fichero de `personal-claude`, desde el 2026-12-10. El usuario
+  autorizó corregirlo y ya escribe en `claude-diego-usage.json`. **No hubo contaminación
+  observable**: el 11-dic la semanal del cliente tenía ancla el 13-dic a las 02:00 y un 16 %, y en
+  el histórico de `personal-claude` no hay ninguna semanal de `claude-hud` con esa ancla. La serie
+  de abajo es, por tanto, de la cuenta personal. Hay que revisar cada perfil nuevo de Orca.
 
 Serie semanal medida de `personal-claude` el 2026-12-11, toda con la misma ancla
 (17-dic a las 03:00) y toda de `claude-hud`, horas UTC:

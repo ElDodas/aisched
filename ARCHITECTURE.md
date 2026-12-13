@@ -270,6 +270,55 @@ cualquier otra bajada dentro de la misma ancla.
 
 ---
 
+### ADR-009 — Una fuente de más rango puede corregir a la baja lo que dejó una de menos
+
+**Fecha**: 2026-12-13. Decisión técnica de Claude, delegada por el usuario.
+
+**Problema**: la guarda monotónica de `Monitor.Record` compara cada lectura con el máximo anclado
+en la ventana, **sin importar qué fuente lo dejó**. Cuando `claude-api` no está disponible, la
+semanal de `claude-hud` puede subir por lecturas que no son una serie (`RESEARCH.md` §2.9), y ese
+valor se queda como referencia de la semana. Cuando `claude-api` vuelve, su lectura medida queda
+por debajo y la guarda la descarta. La API, que es la única fuente de Claude ordenable en el
+tiempo, queda vetada por una fuente que no lo es hasta que cambie el ancla.
+
+El caso real, `personal-claude`, 2026-12-13, con `C-28` aplicada: `claude-hud` dejó la semanal en el
+26 % el 11-dic a las 17:22 UTC. Las credenciales de la API volvieron el 13-dic y cada lectura
+(3,9 %, 4,1 %, 4,3 %, 4,5 %) se descarta con `usage decreased in the same window (weekly/all: 26%
+to 4.5%)`. Sin esta decisión, la semanal sigue publicada en el 26 % hasta el 17-dic a las 03:00 UTC.
+
+**Decisión**: el valor anclado recuerda qué fuente lo dejó, y la bajada se acepta cuando la lectura
+viene de una fuente de **más rango** que esa, con lectura de confirmación.
+
+1. **Rango**: el mismo de `collect.CalibrationRank` (`claude-api` 2 > `claude-hud` 1, `codex-api`
+   2 > `codex-rollout` 1). Una sola tabla de rangos en el código para las dos decisiones.
+2. **Solo de más a menos**: una lectura de rango igual o menor que la que dejó el ancla sigue
+   pasando por la guarda como hoy. Una bajada de `claude-hud` bajo un valor de `claude-api` se
+   sigue descartando por ventana; eso es justo lo que protege la guarda.
+3. **Con confirmación**: igual que en `ADR-008`, hace falta una segunda lectura de la misma fuente
+   de más rango, con ancla compatible y consumo no decreciente, antes de publicar. Una única
+   lectura de la API no reescribe la semana.
+4. **Al confirmar, el ancla pasa a ser de la fuente de más rango**: desde ahí, el resto de lecturas
+   de menos rango se comparan contra el valor de la API.
+
+**Por qué no las alternativas:**
+
+- *Guarda por fuente* (cada fuente comparada solo consigo misma): deja que la publicación oscile
+  entre fuentes, cada una monotónica por su lado, y reabre la mezcla de enteros y décimas que la
+  tolerancia de un punto cubre.
+- *Que `claude-hud` nunca fije el ancla*: con la API caída no habría guarda sobre la semanal de
+  `claude-hud`, que es cuando más falta hace.
+- *Esperar al cambio de ancla*: hasta siete días de cuota falsa con la fuente buena funcionando.
+
+**Riesgo asumido**: una lectura corrupta de la fuente de más rango, repetida en dos ciclos, se
+acepta. Es el mismo riesgo que ya se asume con esa fuente fuera de esta situación, porque la API
+de Claude es la única ordenable.
+
+**Lo que no cambia**: `ADR-008` (bajada autorizada por el inventario), el camino de reinicio
+anticipado de `early_reset` y la representación de la semanal de `claude-hud` como dato retenido
+con la API caída, que es `C-29`.
+
+---
+
 ## 3. Capas
 
 Cinco capas, con la frontera que exige el principio de separación entre obtención de
