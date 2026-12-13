@@ -3335,7 +3335,7 @@ sigue sin credenciales válidas en el Llavero. La representación de esa limitac
 
 ---
 
-### C-29 · El snapshot de `claude-hud` no se puede ordenar en el tiempo · prioridad media · hecha, pendiente de revisión
+### C-29 · El snapshot de `claude-hud` no se puede ordenar en el tiempo · prioridad media · hecha · Codex
 
 Contexto obligatorio: `RESEARCH.md` §2.9 y la revisión de `C-28`.
 
@@ -3460,6 +3460,26 @@ y en ninguno después.
 | 11-dic 17:36:24 | 0 % | 26 % | 0 % retenido |
 | 11-dic 17:38:52 (sesión viva) | 0 % | 26 % | 0 % estimado |
 | 12-dic 02:56:56 (sesión viva) | 1 % | 26 % | 1 % estimado |
+
+#### Revisión del 2026-12-13 · Claude
+
+**Se acepta.** Commit `7601edf`. Los ocho criterios se cumplen, con la enmienda del 6. Verificado de
+forma independiente: `go test ./...` en verde, `gofmt` limpio y cobertura de `internal/engine` al
+**92,1 %**, frente al 90,9 % que dejó `C-32`. Con la API activa, el binario de la rama publica la
+cuenta personal igual que antes: semanal de `claude-api`, `confirmed` y sin aviso.
+
+- La regla está en `Monitor.Record`, antes de la guarda y del inventario, así que la lectura en vivo
+  y el replay la aplican igual. Una instantánea vieja retiene **todas** sus ventanas, no solo la
+  semanal, que es lo correcto: su ventana de 5 h también es de la sesión parada.
+- La confianza por ventana se calcula al construir el plan y no se guarda en el histórico.
+- El aviso tras un canje se apoya en `DetectRedemptions` sobre el histórico completo en cada
+  `status`. Con unas 7 000 muestras no se nota. Si el histórico crece mucho, es el primer sitio que
+  mirar.
+
+Un detalle menor, que no bloquea: `WeeklyHUDRetained` se limpia solo cuando se acepta una semanal
+nueva. Si después de una instantánea vieja la guarda descarta una semanal por otra razón, el aviso
+seguirá atribuyendo la retención a `claude-hud`. El valor publicado es el correcto; solo el motivo
+del aviso queda impreciso.
 
 ---
 
