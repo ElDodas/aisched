@@ -86,6 +86,8 @@ Todos los cambios relevantes del proyecto. Formato basado en
 - Disponibilidad configurable por franjas, días y modo de fin de semana (F3-1).
   La web conserva y señala la última disponibilidad válida si una edición falla.
 
+## [0.2.0] — 2026-12-09
+
 - `api/v1/v1test` permite probar el contrato con el servidor real, SQLite temporal
   y un reloj controlado por la prueba. La batería de integración pasa por el cliente
   Go, que también valida los identificadores vacíos antes de liberar una reserva.

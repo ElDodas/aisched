@@ -20,7 +20,7 @@ correcciones de la revisión del 2026-12-05 y `S-<n>` para el contrato con la fa
 | "Quota Burn for T3" | `Nejilu/quota-burn-for-t3` |
 | "CQ" | Sin identificar, cerrado como no aplicable |
 | ADR-001 · arquitectura | Aplicación independiente con clientes nativos. **CodexBar no se instala** |
-| ADR-002 · optimizador | Heurística en el MVP; OR-Tools se reevalúa en la Fase 4 |
+| ADR-002 · optimizador | Heurística en el MVP; OR-Tools se reevalúa en la factoría, no aquí (Fase 4 disuelta, `ROADMAP.md`) |
 | ADR-003 · lenguaje | **Go 1.26+** (subido desde 1.23 por `golang.org/x/text` v0.44) |
 | Lectura en vivo de los endpoints de Codex | Autorizada y realizada; esquemas en `RESEARCH.md` §2.1 |
 | Snapshot de `claude-hud` | Activado en `~/.claude/claude-hud.json` |
@@ -30,7 +30,7 @@ correcciones de la revisión del 2026-12-05 y `S-<n>` para el contrato con la fa
 | Avisos de caducidad | Aviso principal **calculado** en `ultimo_arranque_A`, más recordatorios fijos a 8 días, 4 días y 24 h. Tres días fijos se descartan: con 2 ventanas al día hacen falta 6,2 días en Codex y 7,7 en Claude (`RESEARCH.md` §8.4) |
 
 **Fases 0 a 2 cerradas.** La 2 la cerró el usuario el 2026-12-08 tras revisarla contra las tres
-cuentas reales. La fase abierta es la **6**, el contrato con la factoría.
+cuentas reales. La Fase 6 (contrato con la factoría) se cerró el 2026-12-10. La fase abierta es la **3**, pendiente de revisión del usuario (`ROADMAP.md`).
 
 ---
 

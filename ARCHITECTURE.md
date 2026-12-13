@@ -46,6 +46,18 @@ Alternativas evaluadas en `RESEARCH.md` §6:
 rollout jsonl de Codex y el snapshot del *statusline* de Claude, este último un mecanismo
 oficial y soportado.
 
+### ADR-002 — Heurística antes que OR-Tools
+
+El espacio de decisión del MVP es elegir ~6 franjas entre ~34, con dos proveedores. Un
+voraz lo resuelve en milisegundos, y el error de las **estimaciones de consumo** es
+órdenes de magnitud mayor que el error del **optimizador**: un solver ahora optimizaría con
+precisión datos inventados.
+
+OR-Tools se reevalúa en la factoría (la Fase 4 se disolvió el 2026-12-07), cuando haya dependencias entre tareas, cadenas
+obligadas Claude→Codex→Claude, reserva de capacidad para revisiones y varios proyectos con
+prioridades. Eso sí es *scheduling* con precedencias y recursos acumulables, terreno
+natural de CP-SAT.
+
 ### ADR-003 — Go como lenguaje
 
 **Decisión**: Go 1.26+ (subido desde 1.23 porque `golang.org/x/text` v0.44 lo exige).
@@ -332,7 +344,7 @@ datos, persistencia, planificación, visualización y ejecución.
 ├─────────────────────────────────────────────────────────────┤
 │ internal/engine     burnrate · windowsim · expiry ·          │
 │                     planner · calibration                    │
-│                     Planner: Greedy (MVP) | CpSat (Fase 4)   │
+│                     Planner: Greedy (MVP) | CpSat (futuro)   │
 ├─────────────────────────────────────────────────────────────┤
 │ internal/store      SQLite: samples · windows · resets ·     │
 │                     tasks · calibration · schedules          │
@@ -591,21 +603,9 @@ type Planner interface {
 ```
 
 `GreedyPlanner` en el MVP: voraz por valor/coste más búsqueda local. Un `CpSatPlanner` se
-añade sin tocar nada más cuando entren las restricciones de la Fase 4. En Go, CP-SAT se
+añade sin tocar nada más cuando entren restricciones con precedencias (hoy fuera de alcance). En Go, CP-SAT se
 usaría vía el binario de OR-Tools o un servicio aparte, lo que refuerza mantener la
 decisión detrás de esta interfaz.
-
-### ADR-002 — Heurística antes que OR-Tools
-
-El espacio de decisión del MVP es elegir ~6 franjas entre ~34, con dos proveedores. Un
-voraz lo resuelve en milisegundos, y el error de las **estimaciones de consumo** es
-órdenes de magnitud mayor que el error del **optimizador**: un solver ahora optimizaría con
-precisión datos inventados.
-
-OR-Tools se reevalúa en la Fase 4, cuando haya dependencias entre tareas, cadenas
-obligadas Claude→Codex→Claude, reserva de capacidad para revisiones y varios proyectos con
-prioridades. Eso sí es *scheduling* con precedencias y recursos acumulables, terreno
-natural de CP-SAT.
 
 ---
 
