@@ -1,6 +1,8 @@
 package plan
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 	"time"
 
@@ -74,5 +76,38 @@ func TestDetectRedemptions(t *testing.T) {
 				t.Fatalf("restarted = %v, want %s", r.Restarted, tc.want)
 			}
 		})
+	}
+}
+
+func TestDetectClaudeRedemptionBelowNinetyWithFixedWeeklyAnchor(t *testing.T) {
+	data, err := os.ReadFile("../testdata/claude-redemption.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples []model.Sample
+	if err := json.Unmarshal(data, &samples); err != nil {
+		t.Fatal(err)
+	}
+	// The provider places the same weekly anchor within a second of 03:00.
+	// Use the precision of the observed anchor in the C-28 incident report.
+	for i := range samples {
+		w := &samples[i].Windows[1]
+		reset, _ := w.ResetsAt()
+		*w = model.NewWindow(w.Kind, w.Scope, w.UsedPercent, w.Duration, reset.Round(time.Minute), w.Started)
+		samples[i].SetAccount(samples[i].AccountID)
+		samples[i].StampWindows()
+	}
+	if got := DetectRedemptions(samples[:2]); len(got) != 0 {
+		t.Fatalf("unconfirmed redemption: %+v", got)
+	}
+	got := DetectRedemptions(samples)
+	if len(got) != 1 {
+		t.Fatalf("want one redemption, got %+v", got)
+	}
+	r := got[0]
+	anchor := time.Date(2026, 12, 17, 3, 0, 0, 0, time.UTC)
+	if r.AccountID != model.PersonalClaude || r.At.Before(samples[0].CapturedAt) || r.At.After(samples[1].CapturedAt) ||
+		!r.WeeklyResetBefore.Equal(anchor) || !r.WeeklyResetAfter.Equal(anchor) || r.Restarted == nil || *r.Restarted {
+		t.Fatalf("unexpected redemption: %+v", r)
 	}
 }

@@ -381,8 +381,10 @@ window still live according to the API, its last value is kept with the original
 date, marked stale. The reset inventory carries its own source and date; a historical
 inventory is marked stale.
 
-For both providers, a drop in usage with the same reset date and the same limit is stored
-with a `discard_reason`, and the view keeps the previously accepted reading. An explicit
+For both providers, the monitor records a `discard_reason` when usage drops within the
+same reset date and limit. The view retains the previous value for that window and
+publishes the healthy windows. If the confirmed reset inventory for the same account
+and source falls by one, a second compatible reading can confirm the drop. An explicit
 plan change establishes a new comparison baseline.
 
 ### Accounts and weekly reserve

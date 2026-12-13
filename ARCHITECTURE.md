@@ -212,6 +212,64 @@ append-only.
 
 ---
 
+### ADR-008 — La guarda monotónica cede ante la evidencia del inventario, y descarta por ventana
+
+**Fecha**: 2026-12-12. Decisión técnica de Claude, delegada por el usuario.
+
+**Problema**: `Monitor.Record` (`internal/engine/monitor.go`) descarta la muestra cuando una
+ventana baja más de un punto dentro de la misma ancla de `resets_at`. La guarda supone que el
+consumo de una ventana nunca decrece mientras el ancla no cambie. Para la semanal de Claude ese
+supuesto es **falso por construcción**: su ancla es un calendario fijo y un canje pone el consumo
+a cero sin moverla (`RESEARCH.md` §2.8).
+
+El coste real, no hipotético: el canje de `personal-claude` del 2026-12-10 a las 20:40 UTC dejó la
+cuota publicada congelada en la lectura anterior, **1,5 días y contando**, y lo habría seguido
+estando hasta el 17-dic a las 03:00. Toda muestra posterior, de `claude-api` y de `claude-hud`,
+llevaba el mismo motivo de descarte. La web, la app y `/v1/capacity` servían sesión al 100 % con
+un `resets_at` ya vencido mientras la cuota real estaba al 4 %. El plan del día se construyó sobre
+eso. Y al ser un replay del histórico, reiniciar nada lo arreglaba.
+
+**Decisión**: la bajada se acepta cuando hay **evidencia dura de canje**, y el descarte pasa a ser
+por ventana, no por muestra.
+
+1. **Evidencia dura**: el inventario de reinicios de la misma cuenta y la misma fuente baja
+   exactamente en 1 entre la lectura anterior y la de la caída. Es la misma señal que ya usa
+   `DetectRedemptions` para delimitar el intervalo de un canje (`decreases`), y la misma que
+   descartó el falso canje de §2.6, donde el inventario no cambió.
+2. **Sigue haciendo falta una lectura de confirmación** antes de publicar: ancla compatible y consumo
+   no decreciente, como en el camino de doble confirmación que ya existe. La evidencia del
+   inventario autoriza la caída; no sustituye la confirmación.
+3. **Descarte por ventana**: una ventana sospechosa conserva su valor anterior y las demás
+   ventanas de la muestra se publican. Hoy una semanal sospechosa tira también la ventana de 5 h,
+   que en el caso real era correcta. Es el comportamiento que ya tiene el camino `suspicious`.
+4. **El umbral del 90 % de `DetectRedemptions` deja de ser condición necesaria.** El canje real se
+   hizo con la semanal al 52,4 %, porque el crédito caducaba esa noche a las 22:00. Con el
+   inventario como evidencia, el umbral no añade protección y oculta canjes reales, que es
+   precisamente el evento que este proyecto existe para medir.
+
+**Por qué no las alternativas:**
+
+- *Quitar la guarda o degradarla a aviso*: protege de datos corruptos y de la mezcla de fuentes
+  (`claude-hud` redondea a entero, la API da décimas, de ahí la tolerancia de un punto). Sin ella
+  una lectura mala reescribe el histórico de consumo y la calibración.
+- *Usar el camino de doble confirmación que ya existe*: no alcanza. `recordEarlyReset`
+  (`internal/engine/early_reset.go`) veta el evento cuando el ancla nueva no se ha movido, y exige
+  **inventario sin cambios**. Las dos condiciones son correctas para un reinicio anticipado del
+  proveedor (§2.6) y son justo lo contrario de un canje. Son eventos distintos y necesitan
+  criterios distintos.
+- *Esperar al cambio de ancla*: es lo que hace hoy. Significa hasta siete días de cuota ciega
+  después de cada canje.
+
+**Riesgo asumido**: si una fuente diera un dato corrupto dentro del mismo intervalo en que el
+inventario baja en 1, se aceptaría. Mitigación: la lectura de confirmación sigue siendo
+obligatoria, y el intervalo del inventario es de minutos.
+
+**Lo que no cambia**: el reinicio anticipado del proveedor (§2.6, inventario sin cambios) sigue
+tratándose con el camino de `early_reset` y su doble confirmación. La guarda sigue descartando
+cualquier otra bajada dentro de la misma ancla.
+
+---
+
 ## 3. Capas
 
 Cinco capas, con la frontera que exige el principio de separación entre obtención de

@@ -24,6 +24,16 @@ type weeklyEvidence struct {
 	known, pending model.Sample
 }
 
+// inventoryDecreased requires consecutive confirmed observations from one account and source.
+func inventoryDecreased(before, after model.Sample) bool {
+	return before.AccountID == after.AccountID && before.Source == after.Source &&
+		before.Provider == after.Provider && after.CapturedAt.After(before.CapturedAt) &&
+		before.Confidence == model.Confirmed && after.Confidence == model.Confirmed &&
+		!before.Stale && !after.Stale && before.InventoryKnown && after.InventoryKnown &&
+		before.AvailableCount != nil && after.AvailableCount != nil &&
+		*before.AvailableCount-*after.AvailableCount == 1
+}
+
 func (m *Monitor) RecentEvents(now time.Time) []QuotaEvent {
 	var events []QuotaEvent
 	for _, event := range m.events {

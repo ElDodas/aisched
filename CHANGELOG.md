@@ -7,6 +7,11 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- El monitor confirma la caída de consumo tras un canje aunque se mantenga el ancla
+  semanal, si la misma fuente confirma que el inventario baja en una unidad. La guarda
+  conserva por separado cada ventana sospechosa y el detector reconoce canjes por
+  debajo del 90 % semanal (C-28).
+
 - Una ventana que llega al 100 % cuenta como completa si se observó al menos el 90 % de
   ella, sin exigir haber visto el 0 exacto. `personal-claude` pasa de 1 a 6 ventanas
   completas; el ratio, el intervalo y la confianza no cambian (C-27).

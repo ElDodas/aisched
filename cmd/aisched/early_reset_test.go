@@ -11,6 +11,7 @@ import (
 	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine"
+	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 	"github.com/eldodas/aisched/internal/store"
 )
@@ -146,5 +147,26 @@ func TestEarlyResetFromHistoryNotifiesOnce(t *testing.T) {
 	}
 	if next := decideNote(at, plans, sentLog{}); len(plans[0].Events) != 0 || next != nil && next.Key == n.Key {
 		t.Fatal("event still visible after 24 hours")
+	}
+}
+
+func TestCodexSpontaneousResetRemainsAnEarlyReset(t *testing.T) {
+	samples := earlyResetFixture(t)
+	now := func() time.Time { return samples[len(samples)-1].CapturedAt }
+	monitor := engine.NewMonitor(now)
+	for i, s := range samples {
+		s.SetAccount(s.AccountID)
+		s.StampWindows()
+		got, reason := monitor.Record(s)
+		if reason != "" || (i == 1 && (!got.PendingWeeklyReset || got.Windows[0].UsedPercent != samples[0].Windows[0].UsedPercent)) {
+			t.Fatalf("reading %d: %+v, reason %q", i, got, reason)
+		}
+	}
+	events := monitor.RecentEvents(now())
+	if len(events) != 1 || events[0].Type != engine.EarlyReset || !events[0].CapturedAt.Equal(samples[1].CapturedAt) {
+		t.Fatalf("unexpected quota events: %+v", events)
+	}
+	if got := plan.DetectRedemptions(samples); len(got) != 0 {
+		t.Fatalf("spontaneous reset classified as a redemption: %+v", got)
 	}
 }

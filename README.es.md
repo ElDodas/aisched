@@ -394,9 +394,11 @@ Si el snapshot omite una ventana aún vigente conocida por la API, se conserva s
 El inventario tiene fuente y fecha propias. Un inventario histórico se marca obsoleto.
 En Claude, los recuentos restaurados desde caché quedan desconocidos.
 
-Para ambos proveedores, una caída del consumo con la misma fecha de reinicio y el mismo
-cupo se guarda en el histórico con `discard_reason`. La vista conserva la lectura aceptada
-anterior. Un cambio explícito de plan establece un nuevo cupo de comparación.
+Para ambos proveedores, el monitor registra un `discard_reason` cuando el consumo baja
+con la misma fecha de reinicio y el mismo cupo. La vista conserva el valor anterior de esa
+ventana y publica las ventanas sanas. Si el inventario confirmado de la misma cuenta y
+fuente baja en una unidad, una segunda lectura compatible puede confirmar la caída.
+Un cambio explícito de plan establece un nuevo cupo de comparación.
 
 ### Cuentas y reserva semanal
 

@@ -132,3 +132,47 @@ func TestCodexRegressionIsPersistedAcrossStatusRuns(t *testing.T) {
 		t.Fatalf("legitimate reset not published: %+v", result.Sample)
 	}
 }
+
+func TestStatusReplaysLegacyClaudeDiscardAfterRedemption(t *testing.T) {
+	data, err := os.ReadFile("../../internal/engine/testdata/claude-redemption.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var samples []model.Sample
+	if err := json.Unmarshal(data, &samples); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	c := config.Config{DB: filepath.Join(dir, "usage.db"), Snapshot: filepath.Join(dir, "missing.json")}
+	db, err := store.Open(c.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := context.Background()
+	for _, sample := range samples {
+		if _, err := db.Append(ctx, sample); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last := samples[len(samples)-1]
+	var out bytes.Buffer
+	// An unavailable collector returns an error alongside the cached JSON status.
+	err = run(ctx, &out, c, func() time.Time { return last.CapturedAt }, "json", nil, model.PersonalClaude, true)
+	if err == nil || err.Error() != "one or more accounts unavailable; review source diagnostics" {
+		t.Fatalf("unexpected status error: %v", err)
+	}
+	var report statusReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	got := report.Providers[0].Sample
+	if got == nil || !got.CapturedAt.Equal(last.CapturedAt) || len(got.Windows) != 2 ||
+		got.Windows[0].UsedPercent != 1.5 || got.Windows[1].UsedPercent != 0 {
+		t.Fatal(out.String())
+	}
+	history, err := db.History(ctx, model.PersonalClaude, time.Time{})
+	if err != nil || len(history) != len(samples) || history[2].DiscardReason != last.DiscardReason {
+		t.Fatalf("legacy observation changed: %+v, %v", history, err)
+	}
+}
