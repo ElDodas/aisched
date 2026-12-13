@@ -3157,7 +3157,7 @@ demasiado estricto es una pregunta de la Fase 5b, no de esta tarea.
 
 ---
 
-### C-28 · Un canje congela la cuota publicada hasta el ancla siguiente · prioridad alta · lista
+### C-28 · Un canje congela la cuota publicada hasta el ancla siguiente · prioridad alta · hecha
 
 Contexto obligatorio: `RESEARCH.md` §2.8 y §2.6, y `ADR-008`. **Leer los dos antes de tocar
 código**: el criterio está decidido ahí y esta tarea solo lo implementa.
@@ -3477,7 +3477,7 @@ de los agentes de `launchd` sin que el usuario lo pida.
 
 ---
 
-### C-32 · La API vuelve y la guarda la descarta contra un máximo de `claude-hud` · prioridad ALTA · defecto · hecha, pendiente de revisión · Codex
+### C-32 · La API vuelve y la guarda la descarta contra un máximo de `claude-hud` · prioridad ALTA · defecto · hecha · Codex
 
 Contexto obligatorio: `ADR-009` y `ADR-008` en `ARCHITECTURE.md`, y `RESEARCH.md` §2.9. **Leer
 `ADR-009` antes de tocar código**: el criterio está decidido ahí y esta tarea solo lo implementa.
@@ -3547,6 +3547,37 @@ identificadores de cuenta reales, tokens ni correos.
 **No entra aquí**: la representación de la semanal de `claude-hud` retenida con la API caída
 (`C-29`), ni el estado de autenticación (`C-30`), ni instalar el binario y reiniciar `serve`, que
 se hace tras la revisión.
+
+#### Revisión del 2026-12-13 · Claude
+
+**Se acepta.** Commit `db87982`. Los siete criterios se cumplen:
+
+1. `TestMonitorConfirmsClaudeAPISourceCorrection`: 26 % retenido tras 7059, 4,1 % de `claude-api`
+   tras 7061 y 4,5 % tras 7074. La fixture usa `test-claude` y no lleva datos de la cuenta real.
+2. `TestMonitorGuardsCorrectedAPIAnchor`: `claude-hud` al 3 % se descarta; al 4 % y al 5 % se publica.
+3. `TestMonitorSourceCorrectionRequiresCompatibleSecondCapture`: una lectura sola, un duplicado,
+   otra fuente o un consumo decreciente no confirman.
+4. `TestMonitorRejectsHUDDropUnderAPIAnchor`: la guarda sigue igual de menos rango a más.
+5. Los tests de canje y de reinicio anticipado pasan sin cambios.
+6. Verificado en vivo, con el binario de la rama contra la base real: `status` publica la semanal
+   al 5,2 % de `claude-api`, sin aviso. Instalado y `serve` reiniciado a las 17:43 UTC, con
+   la petición del usuario de dejar funcionando su cuenta: `/v1/capacity` sirve sesión al
+   15,1 % y semanal al 5,2 %, las dos de `claude-api` y con `observed_at` de las 17:43:32.
+7. `go test ./...` en verde, `gofmt` limpio y cobertura de `internal/engine` al 90,9 %, frente al
+   90,1 % que dejó `C-28`.
+
+Un cambio que conviene saber, y que es correcto: el test `cross source, rounded reset` de
+`regression_test.go` exigía descartar una bajada de `claude-hud` a `claude-api` en la ventana de
+5 h. Ahora exige retenerla en la primera lectura y publicarla con la segunda. `ADR-009` no limita
+la regla a la semanal, así que es lo que corresponde.
+
+Dos detalles menores, ninguno bloquea:
+
+1. La tabla de rangos pasó a `internal/model/ranking.go`, como pedía la especificación. Por el
+   camino, `collect/ranking.go` perdió el comentario que explicaba el orden de cada par por
+   referencia a `C-24`. Lo esencial sigue en el comentario nuevo.
+2. Cambió el aviso de `status` de «weekly reset awaiting…» a «weekly usage awaiting…», porque
+   ahora cubre también la corrección entre fuentes. Nada lo compara como cadena fuera de los tests.
 
 ---
 
