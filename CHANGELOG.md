@@ -7,6 +7,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 ## [Sin publicar]
 
+- Una credencial no válida de Claude en el Llavero actualiza el estado de
+  autenticación y la web muestra el comando para volver a iniciar sesión. Un fallo
+  de acceso al Llavero conserva el estado conocido (C-30).
+
 - Una fuente de mayor rango puede corregir a la baja el consumo de una ventana
   anclada por otra de menor rango. Se conserva el dato anterior hasta que la misma
   fuente aporta una segunda lectura compatible (C-32).

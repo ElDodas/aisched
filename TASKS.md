@@ -3394,7 +3394,7 @@ semanal **siguió congelada** incluso con `C-28` aplicada, porque la guarda comp
 API con el 26 % que dejó `claude-hud` el 11-dic. Eso es `C-32`, la única de las cuatro que
 bloquea que la cuenta personal vuelva a funcionar.
 
-### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · lista · Codex
+### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · hecha, pendiente de revisión · Codex
 
 Contexto obligatorio: `cmd/aisched/auth.go`, `internal/collect/claude_api.go` y `internal/store/auth.go`.
 
