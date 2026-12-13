@@ -3394,7 +3394,7 @@ semanal **siguió congelada** incluso con `C-28` aplicada, porque la guarda comp
 API con el 26 % que dejó `claude-hud` el 11-dic. Eso es `C-32`, la única de las cuatro que
 bloquea que la cuenta personal vuelva a funcionar.
 
-### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · hecha, pendiente de revisión · Codex
+### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · hecha · Codex
 
 Contexto obligatorio: `cmd/aisched/auth.go`, `internal/collect/claude_api.go` y `internal/store/auth.go`.
 
@@ -3438,9 +3438,22 @@ fuente no disponible:
 **No entra aquí**: la guarda monotónica que retiene la cuota publicada (eso es `C-28` y `C-29`), ni
 recuperar las credenciales de `personal-claude`, que es cosa del usuario.
 
+#### Revisión del 2026-12-13 · Claude
+
+**Se acepta.** Commit `8091d05`. Los seis criterios se cumplen y los cubre
+`TestClaudeKeychainAuthTransitions`, que recorre `ok` → `required/invalid_token` → `ok` con el
+colector real sobre un transporte de prueba, y también el caso de Llavero ilegible, que se queda
+en `ok`. El cambio es el mínimo: credenciales que no parsean o con token vacío devuelven
+`*AuthError`, y el resolver conserva el comando de login con el `CLAUDE_CONFIG_DIR` resuelto. La
+web muestra «Inicio de sesión pendiente» con el comando, a partir del nuevo campo `auth_required`
+de `/api/plan`. El colector de Codex no se tocó: sus fallos de credenciales siguen siendo fuente no
+disponible. Queda anotado, como pedía el punto 2.
+
+Verificado de forma independiente: `go test ./...` en verde y `gofmt` limpio.
+
 ---
 
-### C-31 · No hay forma de saber qué build está sirviendo · prioridad media · hecha, pendiente de revisión · Codex
+### C-31 · No hay forma de saber qué build está sirviendo · prioridad media · hecha · Codex
 
 **Problema.** El binario instalado en `~/.local/bin/aisched` y el proceso `aisched serve` que
 atiende la web pueden quedarse por detrás de `main` indefinidamente sin que nada lo indique.
@@ -3474,6 +3487,21 @@ fecha del fichero.
 
 **No entra aquí**: comprobaciones de actualización contra la red, y cualquier reinicio automático
 de los agentes de `launchd` sin que el usuario lo pida.
+
+#### Revisión del 2026-12-13 · Claude
+
+**Se acepta.** Commit `2ddac31`. Los cinco criterios se cumplen. Verificado de forma independiente:
+un binario sin `ldflags` imprime `commit=dev build_date=dev tree=unknown`, y uno sellado imprime
+su commit. `TestBuildVersionMatchesCLIAndWebFooter` compara la CLI con `GET /v1/version`, y
+`TestBuildVersionRejectsWrites` exige 405 para las escrituras.
+
+Dos detalles menores, ninguno bloquea:
+
+1. El aviso de `make install` se imprime siempre, haya o no un `serve` en marcha. Cumple el
+   criterio tal como está escrito, pero comprobar si el proceso existe lo haría más útil.
+2. `/v1/version` vive bajo `/v1` sin formar parte del contrato público de `api/v1`. Para un dato
+   de diagnóstico es aceptable. Si la factoría llega a necesitarlo, habría que añadirlo al
+   contrato en una tarea aparte.
 
 ---
 
