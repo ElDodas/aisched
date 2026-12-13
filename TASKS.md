@@ -3378,6 +3378,68 @@ usuario y es lo que de verdad devuelve la fuente ordenable. **Corrección del 20
 credenciales de vuelta no basta. La lectura de la API sigue descartada contra el máximo que dejó
 `claude-hud`, y eso lo corrige `C-32`.
 
+#### Paso 1 hecho y paso 2 decidido · 2026-12-13 · Claude
+
+**Paso 1, resultado.** Hipótesis CONFIRMADA en vivo, con tres sesiones de la misma cuenta
+(`RESEARCH.md` §2.9). Una sesión parada repite los `rate_limits` de su última respuesta cada 5 s, y
+`claude-hud` escribe en cuanto el contenido cambia. En 9 minutos el fichero cambió 244 veces y la
+semanal bajó de 7 a 6 en 106 de ellas, sin que la API bajara nunca. Los 13, 19 y 26 % del 11-dic
+coinciden con la semanal real del 10-dic **antes del canje**. Señal nueva en el histórico,
+PROBABLE: una instantánea sin ventana de 5 h viva viene de una sesión parada (93 % de
+discrepancias con la API, frente al 10 % de las que la traen).
+
+**Paso 2, decidido en `ADR-010`.** Leerlo antes de tocar código: esta tarea solo lo implementa.
+
+**Qué hay que hacer.**
+
+1. **Instantánea vieja** (`ADR-010` punto 1). Una lectura de `claude-hud` es vieja cuando no trae
+   ventana `session/all`, o cuando la trae con `resets_at` en o antes de `captured_at`. Su semanal
+   (y cualquier otra ventana que traiga) se guarda tal cual en el histórico, pero `Monitor.Record`
+   no la publica ni actualiza con ella `m.anchored`, `m.known` ni `m.pending`. Conserva la ventana
+   anterior y anota en la observación un motivo propio, distinto del de la guarda. Por ejemplo:
+   `stale claude-hud snapshot (no live session window)`. Como el replay vuelve a pasar el
+   histórico, las muestras ya guardadas del 11-dic quedan retenidas sin reescribir nada (`ADR-006`).
+   Decidir dónde va la regla (colector, `observations.go` o `Monitor`) con el criterio de que el
+   replay la aplique igual que la lectura en vivo.
+2. **Confianza por ventana** (`ADR-010` punto 3). `model.Window` pasa a llevar su propia confianza,
+   o se deriva de su `Source`, sin cambiar los tres valores del contrato. Toda ventana publicada
+   desde `claude-hud` sale como `estimated` en `/v1/capacity` (hoy `serve_v1.go:128` usa la
+   confianza de la muestra para todas las ventanas) y en `/api/plan`. Las de `claude-api` siguen
+   como `confirmed`. Revisar que `api/v1` y `v1test` acepten la mezcla dentro de una cuenta.
+3. **Aviso** (`ADR-010` punto 4). Si la semanal publicada viene de `claude-hud` o está retenida
+   por el punto 1, `status` emite un aviso y la tarjeta de la web lo muestra, explicando que la
+   fuente no se puede ordenar en el tiempo. Si en esa ancla hay un canje confirmado
+   (`DetectRedemptions`), el aviso añade que el valor puede ser anterior al canje.
+4. El plan no cambia de fórmula. Una ventana `estimated` sigue contando como hoy; lo que cambia es
+   la etiqueta y el aviso. La política ante `unknown` no se toca.
+
+**Aceptación** (sustituye a la de arriba, cuyo criterio 1 ya está cumplido):
+
+1. Test de regresión con la secuencia real anonimizada del 10-11 dic: `claude-api` al 52,4 %, el
+   canje a 0 %, la confirmación a 0 %, y después `claude-hud` sin ventana de 5 h al 13, 0, 19, 26,
+   13 y 0 %, y `claude-hud` con ventana viva al 1 %, todo con el ancla del 17-dic. Tras cada
+   instantánea vieja la semanal publicada sigue en el 0 % y el motivo guardado es el nuevo. Tras
+   la del 1 % con ventana viva, publica el 1 %. **Falla con el código actual**, que publica el 26 %.
+   Las horas y porcentajes están en `RESEARCH.md` §2.9 y en el histórico (`sqlite3 -readonly`),
+   y la fixture va sin identificadores reales, como en `C-28` y `C-32`.
+2. Test: una instantánea de `claude-hud` con ventana de 5 h viva se comporta exactamente como hoy,
+   guarda incluida (sube si sube y se retiene si baja).
+3. Test: una instantánea con la ventana de 5 h vencida (`resets_at` ≤ `captured_at`) cuenta como
+   vieja.
+4. `GET /v1/capacity` devuelve `confidence: "estimated"` en las ventanas de `claude-hud` y
+   `"confirmed"` en las de `claude-api` de la misma cuenta, y el cliente Go de `api/v1` lo parsea.
+5. `status` y la web muestran el aviso de semanal no ordenable o retenida, y su variante tras un
+   canje. Lo prueba un test de `status` y la prueba de renderizado de `card()`.
+6. Los tests de `C-28`, `C-32` y de reinicio anticipado siguen en verde sin cambios.
+7. Con el binario de la rama contra una copia escribible del histórico (`AISCHED_DB`, modo `0600`)
+   y la API desactivada, `aisched status --account personal-claude` ya no publica el 26 % del
+   11-dic en ningún punto del replay. El antes y el después se anotan en esta tarea.
+8. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: pedir el cambio a `claude-hud` (si se hace, es una propuesta aparte al proyecto
+de terceros, que decide el usuario), y cambiar la calibración, que ya solo usa la fuente preferida
+por ventana (`C-24`).
+
 ---
 
 

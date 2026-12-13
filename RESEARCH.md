@@ -588,6 +588,23 @@ es el momento de la última respuesta de la sesión, y `claude-hud` no lo escrib
 `F1-12`: la API es la única fuente de Claude que se puede ordenar en el tiempo. El paso 2 de `C-29`
 decide cómo representarlo.
 
+**PROBABLE, medido en el histórico el 2026-12-13: una instantánea sin ventana de 5 h viva viene de
+una sesión parada.** De 196 muestras semanales de `claude-hud` de `personal-claude`, 106 traen la
+ventana de 5 h con su reinicio en el futuro, 90 no traen ventana de 5 h y **ninguna** la trae con el
+reinicio ya pasado. Cruzadas con la lectura de `claude-api` de los 10 minutos anteriores:
+
+| Instantánea de `claude-hud` | Con lectura de la API cercana | Semanal a más de 1,5 puntos de la API |
+|---|---|---|
+| con ventana de 5 h viva | 67 | 7 (10 %) |
+| sin ventana de 5 h | 14 | 13 (93 %) |
+
+En 10 de esas 14, la API tenía una ventana de 5 h activa en ese momento. Una sesión al día la
+habría enviado, así que la instantánea venía de una sesión cuya última respuesta era anterior. Los
+tres valores anómalos del 11-dic (13, 19 y 26 %) llegaron sin ventana de 5 h, y las primeras
+lecturas buenas de esa tarde, desde las 17:38, ya la traían. El mecanismo no está confirmado:
+falta ver que Claude Code deje de enviar `five_hour` cuando vence la ventana de una sesión parada.
+Pero la señal separa las dos poblaciones, y es lo único del fichero que acota cuándo se midió.
+
 Pendiente, sin confirmar: con la API entre el 6,4 % y el 6,6 %, B envió un 7 % de semanal. Puede
 ser redondeo de un valor real de 6,5 % o más, entre dos lecturas de la API separadas por 5
 minutos, o que el valor de stdin no coincida con el de `oauth/usage`. No cambia ninguna decisión.
