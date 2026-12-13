@@ -46,7 +46,7 @@ natural y requiere otro ejecutor. Ninguna gestiona las caducidades.
 ## Qué hace y qué no hace
 
 **Hace**: leer cuotas, registrar histórico, calibrar el consumo real por tipo de tarea,
-simular ventanas y reinicios, generar calendario, priorizar la cola de tareas y exponer
+simular ventanas y reinicios, generar calendario y exponer
 todo por CLI y API.
 
 **No hace**, por diseño:
@@ -145,6 +145,7 @@ No se instala ninguna herramienta de terceros. Los reinicios extraordinarios se
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Arquitectura, modelo de datos y decisiones (ADR) |
 | [`ROADMAP.md`](ROADMAP.md) | Fases, objetivos, entregables y progreso |
 | [`TASKS.md`](TASKS.md) | Tareas, prioridades y dependencias |
+| [`CONTRACT.md`](CONTRACT.md) | Contrato de la API `/v1` para consumidores como la factoría |
 | [`CHANGELOG.md`](CHANGELOG.md) | Cambios realizados |
 | [`AGENTS.md`](AGENTS.md) | Instrucciones compartidas para los agentes |
 | [`CLAUDE.md`](CLAUDE.md) | Instrucciones específicas para Claude Code |

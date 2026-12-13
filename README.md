@@ -42,7 +42,7 @@ separate executor. None of them manages expiries.
 ## What it does and what it refuses to do
 
 **It does**: read quota, record history, calibrate real consumption per kind of task,
-simulate windows and resets, build a calendar, prioritise a task queue, and expose all of
+simulate windows and resets, build a calendar, and expose all of
 it through a CLI and an API.
 
 **It does not**, by design:
@@ -311,6 +311,7 @@ The documents below are in Spanish.
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Architecture, data model and decisions (ADRs) |
 | [`ROADMAP.md`](ROADMAP.md) | Phases, goals, deliverables and progress |
 | [`TASKS.md`](TASKS.md) | Tasks, priorities and dependencies |
+| [`CONTRACT.md`](CONTRACT.md) | The `/v1` API contract for consumers such as the software factory (Spanish) |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed |
 | [`AGENTS.md`](AGENTS.md) | Shared instructions for coding agents |
 | [`CLAUDE.md`](CLAUDE.md) | Claude Code specific instructions |

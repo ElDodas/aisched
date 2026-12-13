@@ -56,6 +56,8 @@ no "% de cuota consumida". Gastar por gastar no cuenta.
 
 ## 3. API `/v1` — el contrato con la factoría
 
+La especificación (formas, códigos, reglas y uso esperado) está en [`CONTRACT.md`](CONTRACT.md).
+
 Sobre el mismo puerto que la web. Reglas que cumplen **todas** las rutas: ninguna devuelve
 credenciales ni nombres de servicio del Llavero; toda cifra lleva `source`, `observed_at` y
 `confidence`; una ventana no iniciada llega con `reset_at` **nulo**, nunca con la fecha

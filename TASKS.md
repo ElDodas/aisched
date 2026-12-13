@@ -1045,8 +1045,8 @@ Fuera de alcance: la app de Swift y su plist, rotación por tiempo, compresión,
 ## Fase 6 — Contrato con la factoría · cerrada el 2026-12-10
 
 Objetivo y criterios en [`ROADMAP.md`](ROADMAP.md). El contrato completo, con formas de
-petición y respuesta, está en `docs/INTEGRATION.md` del repositorio
-`~/Dev/software-factory`.
+petición y respuesta, está en [`CONTRACT.md`](CONTRACT.md)
+(antes vivía en `docs/INTEGRATION.md` del repositorio de la factoría).
 
 **Orden**: `F2-5` (calibración por cuenta) va antes que `S-3`. Un `fit` construido sobre una
 semilla sin calibrar responde con un número inventado, y es el endpoint que decide si la
