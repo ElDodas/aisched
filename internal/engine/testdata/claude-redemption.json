@@ -1,0 +1,103 @@
+[
+  {
+    "account_id": "personal-claude",
+    "provider": "claude",
+    "source": "claude-api",
+    "captured_at": "2026-12-10T20:39:34.035143Z",
+    "confidence": "confirmed",
+    "windows": [
+      {
+        "account_id": "personal-claude",
+        "kind": "session",
+        "scope": "all",
+        "used_percent": 100,
+        "duration": 18000000000000,
+        "started": true,
+        "source": "claude-api",
+        "captured_at": "2026-12-10T20:39:34.035143Z",
+        "resets_at": "2026-12-11T01:00:00.22385Z"
+      },
+      {
+        "account_id": "personal-claude",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 52.4,
+        "duration": 604800000000000,
+        "started": true,
+        "source": "claude-api",
+        "captured_at": "2026-12-10T20:39:34.035143Z",
+        "resets_at": "2026-12-17T03:00:00.223873Z"
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 1
+  },
+  {
+    "account_id": "personal-claude",
+    "provider": "claude",
+    "source": "claude-api",
+    "captured_at": "2026-12-10T20:44:34.384119Z",
+    "confidence": "confirmed",
+    "windows": [
+      {
+        "account_id": "personal-claude",
+        "kind": "session",
+        "scope": "all",
+        "used_percent": 1.5,
+        "duration": 18000000000000,
+        "started": true,
+        "source": "claude-api",
+        "captured_at": "2026-12-10T20:44:34.384119Z",
+        "resets_at": "2026-12-11T01:39:59.643529Z"
+      },
+      {
+        "account_id": "personal-claude",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 0,
+        "duration": 604800000000000,
+        "started": true,
+        "source": "claude-api",
+        "captured_at": "2026-12-10T20:44:34.384119Z",
+        "resets_at": "2026-12-17T02:59:59.643549Z"
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 0,
+    "discard_reason": "usage decreased in the same window (weekly/all: 52.4% to 0%; resets_at=2026-12-17T02:59:59.643549Z)"
+  },
+  {
+    "account_id": "personal-claude",
+    "provider": "claude",
+    "source": "claude-api",
+    "captured_at": "2026-12-10T20:50:17.232266Z",
+    "confidence": "confirmed",
+    "windows": [
+      {
+        "account_id": "personal-claude",
+        "kind": "session",
+        "scope": "all",
+        "used_percent": 1.5,
+        "duration": 18000000000000,
+        "started": true,
+        "source": "claude-api",
+        "captured_at": "2026-12-10T20:50:17.232266Z",
+        "resets_at": "2026-12-11T01:40:00.439656Z"
+      },
+      {
+        "account_id": "personal-claude",
+        "kind": "weekly",
+        "scope": "all",
+        "used_percent": 0,
+        "duration": 604800000000000,
+        "started": true,
+        "source": "claude-api",
+        "captured_at": "2026-12-10T20:50:17.232266Z",
+        "resets_at": "2026-12-17T03:00:00.439687Z"
+      }
+    ],
+    "inventory_known": true,
+    "available_count": 0,
+    "discard_reason": "usage decreased in the same window (weekly/all: 52.4% to 0%; resets_at=2026-12-17T03:00:00.439687Z)"
+  }
+]

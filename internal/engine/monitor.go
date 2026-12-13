@@ -1,22 +1,35 @@
-// Package engine publica estado confirmado sin conocer los colectores.
+// Package engine publishes confirmed quota without depending on collectors.
 package engine
 
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/eldodas/aisched/internal/model"
 )
 
 type Monitor struct {
-	Now      func() time.Time
-	state    map[string]model.Sample
-	pending  map[windowKey]model.Window
-	known    map[windowKey]model.Window
-	anchored map[anchoredWindow]windowUsage
-	weekly   map[string]weeklyEvidence
-	events   []QuotaEvent
+	Now       func() time.Time
+	state     map[string]model.Sample
+	pending   map[windowKey]pendingReset
+	known     map[windowKey]model.Window
+	anchored  map[anchoredWindow]windowUsage
+	weekly    map[string]weeklyEvidence
+	inventory map[inventoryKey]model.Sample
+	events    []QuotaEvent
+}
+
+type pendingReset struct {
+	window           model.Window
+	redemption       bool
+	correctionSource string
+}
+
+type inventoryKey struct {
+	accountID string
+	source    string
 }
 type anchoredWindow struct {
 	windowKey
@@ -26,6 +39,7 @@ type anchoredWindow struct {
 type windowUsage struct {
 	percent float64
 	plan    string
+	rank    int
 }
 
 type windowKey struct {
@@ -35,7 +49,11 @@ type windowKey struct {
 }
 
 func NewMonitor(now func() time.Time) *Monitor {
-	return &Monitor{Now: now, state: map[string]model.Sample{}, pending: map[windowKey]model.Window{}, known: map[windowKey]model.Window{}, anchored: map[anchoredWindow]windowUsage{}, weekly: map[string]weeklyEvidence{}}
+	return &Monitor{
+		Now: now, state: map[string]model.Sample{}, pending: map[windowKey]pendingReset{},
+		known: map[windowKey]model.Window{}, anchored: map[anchoredWindow]windowUsage{},
+		weekly: map[string]weeklyEvidence{}, inventory: map[inventoryKey]model.Sample{},
+	}
 }
 
 // Referencia conceptual: salvaguarda documentada en CodexBar (MIT), RESEARCH.md §3.
@@ -47,31 +65,30 @@ func (m *Monitor) Observe(s model.Sample) model.Sample {
 	return published
 }
 
-// Record devuelve la vista publicable y el motivo que debe quedar en la observación original.
+// Record returns the publishable view and the reason to store with the raw observation.
 func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 	old, exists := m.state[s.AccountID]
-	if s.DiscardReason != "" {
+	// Re-evaluate the monotonicity decision during replay. Older versions used both
+	// spellings and discarded every window, even when only one regressed.
+	if s.DiscardReason != "" && !strings.HasPrefix(s.DiscardReason, decreaseReason) &&
+		!strings.HasPrefix(s.DiscardReason, "usage decreased in same window (") {
 		return old.Clone(), s.DiscardReason
 	}
 	if exists && s.CapturedAt.Before(old.CapturedAt) {
 		return old.Clone(), ""
 	}
-	for _, w := range s.Windows {
-		key := windowKey{s.AccountID, w.Kind, w.Scope}
-		if reset, real := w.ResetsAt(); real {
-			previous, known := m.anchored[anchoredWindow{key, anchorOf(reset)}]
-			// Un cambio de plan explícito cambia el cupo sobre el que se calcula el porcentaje.
-			planChanged := previous.plan != "" && s.Plan != "" && previous.plan != s.Plan
-			// Tolerancia de un punto: claude-hud redondea a entero y la API da décimas, así que
-			// 48 (hud) seguido de 47,7 (API) es la misma lectura, no una bajada.
-			if known && !planChanged && w.UsedPercent < previous.percent-decreaseTolerance {
-				reason := fmt.Sprintf("usage decreased in the same window (%s/%s: %g%% to %g%%; resets_at=%s)", w.Kind, w.Scope, previous.percent, w.UsedPercent, reset.Format(time.RFC3339Nano))
-				return old.Clone(), reason
-			}
-		}
+	key := inventoryKey{s.AccountID, s.Source}
+	before := m.inventory[key]
+	redeemed := inventoryDecreased(before, s)
+	if s.CapturedAt.After(before.CapturedAt) {
+		m.inventory[key] = s
 	}
 	s = s.Clone()
+	s.DiscardReason = ""
 	s.PendingWeeklyReset = false
+	rank := model.CalibrationRank(s.Source)
+	var reason string
+	rejected := 0
 	for i, w := range s.Windows {
 		pendingKey := windowKey{s.AccountID, w.Kind, w.Scope}
 		p, ok := m.known[pendingKey]
@@ -79,23 +96,54 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 		newReset, newReal := w.ResetsAt()
 		natural := oldReal && !s.CapturedAt.Before(oldReset) && newReal && newReset.After(oldReset)
 		suspicious := ok && w.Kind != model.Session && w.UsedPercent <= 1 && p.UsedPercent > w.UsedPercent+1 && !natural
+		anchor := anchoredWindow{pendingKey, anchorOf(newReset)}
+		previous, known := m.anchored[anchor]
+		planChanged := previous.plan != "" && s.Plan != "" && previous.plan != s.Plan
+		decreased := newReal && known && !planChanged && w.UsedPercent < previous.percent-decreaseTolerance
+		pending, found := m.pending[pendingKey]
+		candidateReset, candidateReal := pending.window.ResetsAt()
+		compatibleAnchor := found && candidateReal == newReal &&
+			(!newReal || math.Abs(candidateReset.Sub(newReset).Seconds()) <= 60) &&
+			w.Started == pending.window.Started
+		compatible := compatibleAnchor && w.CapturedAt.After(pending.window.CapturedAt) &&
+			w.UsedPercent >= pending.window.UsedPercent
 		track := w.Kind == model.Weekly && w.Scope == "all"
 		evidence := m.weekly[s.AccountID]
-		if suspicious {
-			candidate, found := m.pending[pendingKey]
-			ct, cr := candidate.ResetsAt()
-			compatible := found && w.CapturedAt.After(candidate.CapturedAt) && cr == newReal && (!cr || math.Abs(ct.Sub(newReset).Seconds()) <= 60) && w.Started == candidate.Started && w.UsedPercent >= candidate.UsedPercent
+		redemptionConfirmed := pending.redemption && compatible
+		correction := decreased && rank > previous.rank && !redeemed && !redemptionConfirmed
+		if decreased && !redeemed && !redemptionConfirmed && !correction {
+			if reason == "" {
+				reason = fmt.Sprintf("%s%s/%s: %g%% to %g%%; resets_at=%s)", decreaseReason, w.Kind, w.Scope, previous.percent, w.UsedPercent, newReset.Format(time.RFC3339Nano))
+			}
+			s.Windows[i] = p
+			rejected++
+			s.PendingWeeklyReset = s.PendingWeeklyReset || (pending.redemption || pending.correctionSource != "") && w.Kind != model.Session
+			continue
+		}
+		if decreased || suspicious {
+			switch {
+			case correction:
+				compatible = compatible && pending.correctionSource == s.Source
+			case decreased:
+				compatible = redemptionConfirmed
+			default:
+				compatible = compatible && pending.correctionSource == ""
+			}
 			if !compatible {
-				m.pending[pendingKey] = w
+				candidate := pendingReset{window: w, redemption: decreased && !correction}
+				if correction {
+					candidate.correctionSource = s.Source
+				}
+				m.pending[pendingKey] = candidate
 				if track {
 					evidence.pending = s
 					m.weekly[s.AccountID] = evidence
 				}
 				s.Windows[i] = p
-				s.PendingWeeklyReset = true
+				s.PendingWeeklyReset = s.PendingWeeklyReset || w.Kind != model.Session
 				continue
 			}
-			if track && oldReal {
+			if track && oldReal && !pending.redemption && !correction {
 				m.recordEarlyReset(evidence.known, evidence.pending, s, oldReset, newReset)
 			}
 		}
@@ -105,16 +153,18 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 			m.weekly[s.AccountID] = weeklyEvidence{known: s}
 		}
 		if newReal {
-			key := anchoredWindow{pendingKey, anchorOf(newReset)}
 			plan := s.Plan
 			if plan == "" {
-				plan = m.anchored[key].plan
+				plan = previous.plan
 			}
-			m.anchored[key] = windowUsage{w.UsedPercent, plan}
+			m.anchored[anchor] = windowUsage{percent: w.UsedPercent, plan: plan, rank: rank}
 		}
 	}
+	if rejected > 0 && rejected == len(s.Windows) {
+		return old.Clone(), reason
+	}
 	m.state[s.AccountID] = s.Clone()
-	return s, ""
+	return s, reason
 }
 
 // View marca la antigüedad sin proyectar consumo ni reinicios no observados.
@@ -131,6 +181,7 @@ func (m *Monitor) View(accountID string, freshness time.Duration) (model.Sample,
 
 // decreaseTolerance: bajada máxima que se atribuye al redondeo de las fuentes.
 const decreaseTolerance = 1.0
+const decreaseReason = "usage decreased in the same window ("
 
 // anchorOf identifica la ventana por su reinicio al minuto. La API de Claude devuelve
 // resets_at con microsegundos que varían entre lecturas (03:39:59.985935, 03:40:00.189490)

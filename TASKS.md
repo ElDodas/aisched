@@ -3157,6 +3157,430 @@ demasiado estricto es una pregunta de la Fase 5b, no de esta tarea.
 
 ---
 
+### C-28 · Un canje congela la cuota publicada hasta el ancla siguiente · prioridad alta · hecha
+
+Contexto obligatorio: `RESEARCH.md` §2.8 y §2.6, y `ADR-008`. **Leer los dos antes de tocar
+código**: el criterio está decidido ahí y esta tarea solo lo implementa.
+
+**Defecto.** `Monitor.Record` (`internal/engine/monitor.go`, la guarda de la línea 67) descarta la
+muestra entera cuando una ventana baja más de `decreaseTolerance` dentro de la misma ancla de
+`resets_at`. Un canje de Claude pone el consumo a cero **sin mover el ancla semanal**, así que
+desde el canje toda muestra posterior se descarta y la cuota publicada se queda en la última
+lectura previa al canje hasta que cambie el ancla. No es un estado en memoria: cada proceso
+reconstruye el ancla replayando el histórico (`cmd/aisched/observations.go`), así que reiniciar
+`serve` no lo arregla.
+
+**Caso real que hay que convertir en regresión**, cuenta `personal-claude`, fuente `claude-api`,
+horas UTC:
+
+| 2026-12-10 | Sesión | `resets_at` sesión | Semanal | `resets_at` semanal | Inventario |
+|---|---|---|---|---|---|
+| 20:39:34 | 100 % | 2026-12-11T01:00 | 52,4 % | 2026-12-17T03:00 | 1 |
+| 20:44:34 | 1,5 % | 2026-12-11T01:40 | 0 % | 2026-12-17T03:00 | 0 |
+
+Efecto medido el 2026-12-12 a las 04:05 UTC, 1,5 días después: `/v1/capacity` servía
+`used_percent` 100 en la sesión con `observed_at` del 2026-12-10T20:39:34Z y un `reset_at` vencido
+el 11-dic, mientras el fichero de `claude-hud` daba 4 %. Todas las muestras intermedias llevan
+`discard_reason` = `usage decreased in the same window (weekly/all: 52.4% to 0%;
+resets_at=2026-12-17T03:00:00Z)`.
+
+**Alcance.** `internal/engine/monitor.go`, `internal/engine/early_reset.go` y
+`internal/engine/plan/redeem.go`. No se toca el esquema de la base ni los colectores. El histórico
+es append-only (`ADR-006`): no se reescribe nada, el replay vuelve a pasar por el criterio nuevo.
+
+**Implementación**, según `ADR-008`:
+
+1. La guarda acepta la bajada cuando el inventario de reinicios de la misma cuenta y fuente baja
+   exactamente en 1 entre la lectura anterior y la de la caída. La evidencia autoriza la caída;
+   sigue haciendo falta la lectura de confirmación (ancla compatible, consumo no decreciente) antes
+   de publicarla, como en el camino `suspicious` que ya existe.
+2. El descarte pasa a ser por ventana: la ventana sospechosa conserva su valor anterior y el resto
+   de ventanas de la muestra se publican. El motivo se sigue guardando en la observación.
+3. `DetectRedemptions` deja de exigir `before.used >= 90`. El resto de sus condiciones se mantiene,
+   incluida la bajada de inventario en 1 y la lectura de confirmación.
+4. Un canje de Claude re-ancla la sesión pero **no** la semanal: lo que se compara en la
+   confirmación no puede presuponer un ancla semanal nueva.
+
+**Aceptación**:
+
+1. Con la secuencia exacta de la tabla, `Monitor.Record` publica la lectura de las 20:44:34
+   (sesión 1,5 %, semanal 0 %) y devuelve motivo vacío tras la confirmación. La prueba falla con el
+   código anterior.
+2. La misma secuencia con el inventario sin cambios (1 → 1) se sigue descartando con el motivo
+   actual. La guarda no se ha debilitado para el resto de los casos.
+3. Una muestra cuya semanal es sospechosa y cuya ventana de 5 h es sana publica la ventana de 5 h
+   nueva y conserva la semanal anterior, en vez de perder las dos.
+4. `DetectRedemptions` devuelve el canje del caso real: `At` dentro del intervalo 20:39:34–20:44:34,
+   `WeeklyResetBefore` y `WeeklyResetAfter` iguales a 2026-12-17T03:00, y **`Restarted` falso**. El
+   campo dice si el canje reinicia la **semana**, y es lo que el plan consume como
+   `RedeemRestartsWeek`: con el ancla intacta no hay semana nueva. Que la sesión sí se re-ancle es
+   un hecho aparte (§2.8) que este campo no representa, así que no se añade ninguno para él en esta
+   tarea. La rama `anchor.Sub(before.reset).Abs() <= 10*time.Minute` ya devuelve `false`: basta con
+   fijarlo en la prueba.
+5. Regresión de §2.6: la secuencia del reinicio espontáneo de `personal-codex` del 2026-12-03, con
+   el inventario sin cambios, no produce ninguna `Redemption` y no se acepta por la vía nueva.
+   Sigue siendo un `early_reset`.
+6. Sobre una **copia escribible** de `~/.local/share/aisched/aisched.db` en un directorio
+   temporal, apuntada con `AISCHED_DB` y con los dos endpoints de proveedor desactivados,
+   `aisched status` para `personal-claude` publica la cuota de la última lectura disponible y no la
+   del 2026-12-10T20:39:34Z. El antes/después se anota en esta tarea con el `observed_at` y los
+   porcentajes de las dos ejecuciones. «Solo lectura» se refiere a la base **real**, que no se toca:
+   `Store.Open` exige `O_RDWR` y abre `BEGIN IMMEDIATE`, así que la copia va en modo `0600`.
+7. `make check` en verde, `gofmt` limpio y la cobertura de `internal/engine` no baja.
+
+**Fuera de alcance, no lo arregla esta tarea.** `personal-claude` no tiene credenciales válidas en
+el Llavero desde el 2026-12-11T06:07:41Z (`claude-api: invalid Keychain credentials`), así que
+ahora mismo solo entra el fallback de `claude-hud`. Es cosa del usuario (`claude auth login`), es
+independiente de este defecto y con credenciales válidas la cuota seguiría congelada igual.
+
+**Verificación previa (2026-12-12).** Implementación detenida por dos conflictos en los
+criterios de aceptación.
+
+1. Pendiente la regresión del canje confirmado con el ancla semanal intacta.
+2. Pendiente la regresión del descarte con inventario sin cambios.
+3. Pendiente la regresión de la publicación de la sesión cuando se retiene la semanal.
+4. Bloqueado. El criterio exige `Restarted=true` con las dos anclas semanales iguales.
+   `DetectRedemptions` devuelve `false` para ese caso y el plan usa ese valor como
+   `RedeemRestartsWeek`. Conservar la semántica actual y el ancla fija de `ADR-008`
+   requiere esperar `Restarted=false`.
+5. Pendiente la regresión del reinicio anticipado de `personal-codex`.
+6. Bloqueado. **Antes:** `aisched status --account personal-claude --format json`, con
+   ambos endpoints desactivados y la copia en modo `0400`, salió con código 1 y el error
+   `open database: check AISCHED_DB permissions`, sin `observed_at` ni porcentajes.
+   `Store.Open` exige `O_RDWR` y abre una transacción `BEGIN IMMEDIATE` al iniciar.
+   **Después:** pendiente. Falta acordar una vía de verificación compatible con la
+   copia de solo lectura y el alcance de la tarea.
+7. Línea base verificada. `make check` pasó, `gofmt -l api cmd internal` no listó archivos
+   y la cobertura de `internal/engine` fue del 84,0 %. La comparación final queda pendiente.
+
+**Resolución de los dos bloqueos (2026-12-12, Claude).** Las dos objeciones son correctas y los
+criterios estaban mal redactados, no el código.
+
+- **Criterio 4**: era un error de la especificación. `Restarted` describe si el canje reinicia la
+  **semana**, no la sesión, y el plan lo consume como `RedeemRestartsWeek`. Con el ancla semanal
+  intacta el valor correcto es **`false`**, que es lo que ya devuelve `DetectRedemptions`. La
+  semántica del campo no se toca. El criterio queda corregido arriba.
+- **Criterio 6**: «solo lectura» se refería a la base **real**. La copia es escribible (`0600`) en
+  un directorio temporal y se apunta con `AISCHED_DB`, porque `Store.Open` exige `O_RDWR` y abre
+  `BEGIN IMMEDIATE`. El criterio queda corregido arriba. Lo que no se admite es ejecutar nada
+  contra `~/.local/share/aisched/aisched.db`.
+
+Con eso, los siete criterios son implementables. Sigue adelante.
+
+**Resultado de la implementación (2026-12-12).**
+
+1. Verificado con `TestMonitorConfirmsClaudeRedemptionWithFixedWeeklyAnchor`. La captura
+   de las 20:44:34 mantiene la semanal anterior hasta la confirmación de las 20:50:17.
+   Tras confirmarla, la sesión queda al 1,5 % y la semanal al 0 %, con motivo vacío.
+2. Verificado con `TestMonitorRejectsSameAnchorDropWithoutInventoryEvidence`. El caso
+   1 → 1 conserva la semanal al 52,4 % y devuelve el motivo de la guarda monotónica.
+3. Verificado con `TestMonitorPublishesHealthySessionWhenWeeklyReadingIsRejected`. La
+   sesión pasa al 1,5 % con su fecha nueva y la semanal conserva el 52,4 % y su fecha original.
+4. Verificado con `TestDetectClaudeRedemptionBelowNinetyWithFixedWeeklyAnchor`. Detecta
+   el canje en el intervalo esperado, con ambas anclas semanales del 17-dic a las 03:00 UTC
+   y `Restarted=false`.
+5. Verificado con `TestCodexSpontaneousResetRemainsAnEarlyReset`. El caso del 3-dic
+   sigue requiriendo confirmación, emite `early_reset` y no genera una `Redemption`.
+6. La regresión `TestStatusReplaysLegacyClaudeDiscardAfterRedemption` verifica que
+   `status` recupera el canje en el replay sin modificar los descartes ya guardados.
+   En la copia local en modo `0600`, con los endpoints apagados y sin snapshot externo,
+   las dos ejecuciones de `aisched status --account personal-claude --format json` emitieron
+   cuota histórica y registraron 0 muestras. Salieron con código 1 por falta de una fuente
+   en vivo. `status` llama `captured_at` al campo de fecha de la observación.
+
+   | Ejecución | Observación publicada (UTC) | Sesión | Semanal |
+   |---|---|---|---|
+   | Antes | `2026-12-10T20:39:34.035143Z` | 100 % a `2026-12-10T20:39:34.035143Z` | 52,4 % a `2026-12-10T20:39:34.035143Z` |
+   | Después | `2026-12-12T04:13:42.88Z` | 9 % a `2026-12-12T04:13:42.88Z` | 26 % a `2026-12-11T17:22:34.156Z` |
+
+   El bloqueo del día 10 desaparece. Queda pendiente decidir si «última lectura disponible»
+   se refiere a la última que supera la guarda. Tras registrar un 26 % semanal, `claude-hud`
+   baja al 13 % con la misma ancla y sin inventario observado. La guarda conserva el
+   26 % y también rechaza el 0 % semanal de la última fila (`2026-12-12T04:18:42.153Z`,
+   sin ventana de sesión). Publicar esa fila contradice la protección del criterio 2.
+7. `make check` pasó y `gofmt -l api cmd internal` no listó archivos. La cobertura de
+   `internal/engine` subió del 84,0 % al 90,1 %.
+
+---
+
+#### Revisión del 2026-12-12 · Claude
+
+**Se acepta.** Los siete criterios se cumplen. Verificado de forma independiente: `make check` en
+verde y cobertura de `internal/engine` al **90,1 %**, frente al 84,0 % de la línea base.
+
+Acierto de diseño que no estaba en la especificación y hacía falta: `Record` **reevalúa** el
+`discard_reason` ya guardado durante el replay. Sin eso, las 110 muestras descartadas entre el
+10-dic y el 12-dic habrían seguido descartadas para siempre y el arreglo no habría recuperado nada
+del histórico.
+
+**Criterio 6, respuesta a la pregunta que quedó abierta: sí, «última lectura disponible» es la
+última que supera la guarda de cada ventana.** Lo que queda retenido no es un defecto. El 0 %
+semanal de la última fila viene de `claude-hud`, que no es una serie temporal ordenable
+(`RESEARCH.md` §2.9): la semanal de esa fuente bajó de 26 % a 13 % y a 0 % con la misma ancla y
+sin inventario, y eso no se distingue de una escritura vieja de otra sesión. Retener el 26 % es el
+comportamiento correcto con la evidencia disponible, y es coherente con el criterio 2. Lo que
+devuelve la cuota semanal a su valor real no es el motor, es recuperar la API: `personal-claude`
+sigue sin credenciales válidas en el Llavero. La representación de esa limitación va en `C-29`.
+
+**Dos cosas menores, ninguna bloquea la fusión:**
+
+1. `Record` acepta también el motivo `usage decreased in same window (` como ortografía antigua.
+   Esa cadena **no existe en el histórico real**: 0 apariciones, frente a 110 de la canónica
+   `usage decreased in the same window (`. Es una rama muerta construida sobre un supuesto que no
+   se comprobó. Quitarla es una línea.
+2. Los comentarios de `monitor.go` que ya estaban en español se tradujeron al inglés, incluida la
+   línea de paquete. Lo pidió mi propio encargo, así que no es un desvío suyo, pero el repositorio
+   los tenía mezclados y el cambio añade ruido al diff sin aportar nada. Si se vuelve a tocar el
+   fichero, se deja como esté.
+
+---
+
+### C-29 · El snapshot de `claude-hud` no se puede ordenar en el tiempo · prioridad media · lista
+
+Contexto obligatorio: `RESEARCH.md` §2.9 y la revisión de `C-28`.
+
+**Problema.** El snapshot de `claude-hud` es la última escritura de cualquier sesión de la cuenta,
+no una serie de mediciones. Su `updated_at` es la hora de **escritura**, así que dos lecturas
+consecutivas pueden venir de sesiones distintas con datos de distinta antigüedad y no hay forma de
+ordenarlas. Medido el 11-dic: la semanal de `personal-claude` hizo 0 → 19 → 26 → 13 → 0 % en 39
+minutos con la misma ancla.
+
+Hoy el motor trata esas lecturas como si fueran una serie. La guarda monotónica evita publicar la
+bajada, que es lo correcto, pero el efecto colateral es que **la cuota semanal se queda retenida
+en el máximo que haya escrito cualquier sesión** mientras la API no esté disponible, sin que nada
+avise de que el dato está retenido por falta de orden y no por una medición.
+
+**Paso 1, antes de tocar el motor.** Comprobar la hipótesis de §2.9: instrumentar dos sesiones de
+Claude Code a la vez sobre la misma cuenta y registrar qué `rate_limits` escribe cada una. El
+resultado se anota en §2.9 con su nivel de confianza. Si resulta que todas las sesiones escriben el
+mismo valor, el problema es otro y esta tarea se reescribe.
+
+**Paso 2, según lo que salga del paso 1.** Opciones a decidir con el resultado en la mano, no
+antes:
+
+- Marcar la ventana semanal de `claude-hud` como no ordenable y exponerla con su propia
+  procedencia, en vez de dejarla pasar por el camino de una serie.
+- Degradar la confianza de la semanal de `claude-hud` y que el aviso diga que el dato está
+  retenido y por qué.
+- Pedir a `claude-hud` que escriba la hora de medición y un identificador de sesión. Es una mejora
+  en un proyecto de terceros y no se puede dar por hecha.
+
+**Aceptación**:
+
+1. §2.9 recoge el resultado del paso 1 con su etiqueta de confianza.
+2. El usuario ve, en la web y en `status`, cuándo la semanal de Claude está retenida por falta de
+   orden en la fuente, distinguido de una semanal medida.
+3. Ninguna decisión del plan cambia sin que haya una medición que la respalde.
+4. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: recuperar las credenciales del Llavero de `personal-claude`. Es cosa del
+usuario y es lo que de verdad devuelve la fuente ordenable. **Corrección del 2026-12-13**: con las
+credenciales de vuelta no basta. La lectura de la API sigue descartada contra el máximo que dejó
+`claude-hud`, y eso lo corrige `C-32`.
+
+---
+
+
+## Correcciones del 2026-12-13 · la cuenta personal llevaba tres días congelada
+
+Diagnóstico del 2026-12-13 sobre `personal-claude`: `claude-api` sin credenciales válidas desde
+el 2026-12-11T06:07:41Z, el fallback de `claude-hud` descartado por la guarda monotónica —lo que
+ya cubren `C-28` y `C-29`— y la cuota publicada congelada en la captura del 2026-12-10T20:39:34Z.
+`C-30` y `C-31` son lo que impidió verlo antes: el estado de autenticación mentía y no había forma
+de saber qué build estaba sirviendo.
+
+Seguimiento del mismo día: las credenciales de `claude-api` volvieron hacia las 16:54 UTC, y la
+semanal **siguió congelada** incluso con `C-28` aplicada, porque la guarda compara la lectura de la
+API con el 26 % que dejó `claude-hud` el 11-dic. Eso es `C-32`, la única de las cuatro que
+bloquea que la cuenta personal vuelva a funcionar.
+
+### C-30 · `auth_status` sigue en `ok` con credenciales inválidas · prioridad alta · lista · Codex
+
+Contexto obligatorio: `cmd/aisched/auth.go`, `internal/collect/claude_api.go` y `internal/store/auth.go`.
+
+**Problema.** Cuando el Llavero devuelve credenciales que no parsean o traen `accessToken` vacío,
+`internal/collect/claude_api.go:92` devuelve `unavailable("claude-api", "invalid Keychain
+credentials", …)`, no un `*AuthError`. `observeAuth` (`cmd/aisched/auth.go:15`) solo registra un
+`AuthEvent` cuando `result.AuthError != nil` o cuando hay `AuthSample`, así que ante este fallo no
+se registra nada y `LatestAuth` sigue devolviendo el último `ok`. El resultado es que la cuenta
+aparece autenticada mientras la recogida lleva días fallando.
+
+**Evidencia medida el 2026-12-13.** `personal-claude` publica en `GET /v1/accounts`
+`"auth_status":"ok"` con `"since":"2026-12-10T11:32:17.301048Z"`, mientras `aisched status
+--account personal-claude` emite el aviso `claude-api: invalid Keychain credentials; run env -u
+CLAUDE_CONFIG_DIR claude auth login` desde el 2026-12-11T06:07:41Z. La misma lectura publica
+sesión al 100 % y semanal al 52,4 % con `observed_at` del 2026-12-10T20:39:34Z.
+
+**Qué hay que hacer.** Que un fallo de credenciales inválidas sea un fallo de autenticación, no una
+fuente no disponible:
+
+1. En `claude_api.go`, devolver `&AuthError{Source: "claude-api"}` (reason `invalid_token`) cuando
+   el JSON de credenciales no parsea o `claudeAiOauth.accessToken` viene vacío. El caso de
+   `Keychain credentials unavailable` —el Llavero no deja leer— se queda como está: no es prueba de
+   que el token sea inválido.
+2. Revisar el mismo criterio en el camino equivalente de Codex antes de tocarlo: si allí se
+   distingue igual, dejarlo; si no, anotarlo y no cambiarlo en esta tarea.
+3. Comprobar que `internal/collect/resolver.go:53` propaga el `*AuthError` del colector de Claude a
+   `Result.AuthError` sin perder la causa, y que el aviso para el usuario sigue incluyendo el
+   comando de login con su `CLAUDE_CONFIG_DIR` resuelto.
+
+**Aceptación**:
+
+1. Con credenciales ilegibles por token vacío o JSON corrupto, `GET /v1/accounts` devuelve
+   `auth_status: "required"` con `reason: "invalid_token"` y el `observed_at` de la detección.
+2. La web muestra esa cuenta como pendiente de login, no como sana, y enseña el comando de login.
+3. Cuando el Llavero no se puede leer (`Keychain credentials unavailable`), `auth_status` **no**
+   pasa a `required`: sigue siendo una fuente no disponible.
+4. Tras un login válido, el siguiente ciclo vuelve a registrar `ok` y el estado se recupera solo.
+5. Test que cubra las tres transiciones: `ok` → `required/invalid_token` → `ok`.
+6. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: la guarda monotónica que retiene la cuota publicada (eso es `C-28` y `C-29`), ni
+recuperar las credenciales de `personal-claude`, que es cosa del usuario.
+
+---
+
+### C-31 · No hay forma de saber qué build está sirviendo · prioridad media · lista · Codex
+
+**Problema.** El binario instalado en `~/.local/bin/aisched` y el proceso `aisched serve` que
+atiende la web pueden quedarse por detrás de `main` indefinidamente sin que nada lo indique.
+`aisched` no tiene ni `version` ni `--version`, la web no publica ninguna referencia del build y
+`make install` no reinicia el agente de `serve`, así que tras un `make install` el proceso viejo
+sigue en marcha hasta el siguiente arranque de sesión.
+
+**Evidencia medida el 2026-12-13.** El binario instalado es del 2026-12-10 21:13 y el `serve` en
+marcha arrancó con él, 30 commits por detrás de `main` —entre ellos las correcciones `C-25`, `C-26`
+y `C-27`—. Al diagnosticar el congelado de `personal-claude` hubo que deducir la versión por la
+fecha del fichero.
+
+**Qué hay que hacer.**
+
+1. Sellar el build: `make install` y `make build` pasan commit y fecha por `-ldflags -X`, con un
+   valor por omisión legible (`dev`) cuando se compila sin ellos.
+2. Añadir `aisched version`, que imprime commit, fecha de build y si el árbol estaba sucio.
+3. Publicar lo mismo en la API, en un endpoint propio de solo lectura, y enseñarlo en el pie de la
+   web para poder comparar de un vistazo lo que sirve el proceso con lo que hay compilado.
+4. `make install-agents` ya reinicia los agentes; que `make install` avise por salida estándar de
+   que el `serve` en marcha sigue siendo el anterior y de cómo reiniciarlo.
+
+**Aceptación**:
+
+1. `aisched version` imprime commit, fecha y estado del árbol, y funciona también en un binario
+   compilado sin `ldflags`, sin reventar.
+2. El endpoint y el pie de la web devuelven esos mismos datos del proceso que está respondiendo.
+3. Tras `make install` con el `serve` antiguo en marcha, la salida dice que hay que reiniciarlo.
+4. Ninguna ruta nueva acepta escritura ni expone nada que no sea la identificación del build.
+5. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: comprobaciones de actualización contra la red, y cualquier reinicio automático
+de los agentes de `launchd` sin que el usuario lo pida.
+
+---
+
+### C-32 · La API vuelve y la guarda la descarta contra un máximo de `claude-hud` · prioridad ALTA · defecto · hecha · Codex
+
+Contexto obligatorio: `ADR-009` y `ADR-008` en `ARCHITECTURE.md`, y `RESEARCH.md` §2.9. **Leer
+`ADR-009` antes de tocar código**: el criterio está decidido ahí y esta tarea solo lo implementa.
+
+**Depende de `C-28`**, que está en la rama `ElDodas/merganser` (commit `2923815`) y todavía no está
+en `main`. Partir de esa rama.
+
+**Defecto.** En `Monitor.Record` (`internal/engine/monitor.go`), `m.anchored` guarda por ancla el
+porcentaje máximo aceptado (`windowUsage`), pero no qué fuente lo dejó. Una lectura de `claude-api`
+por debajo de un valor que dejó `claude-hud` cuenta como `decreased` y se descarta igual que si
+viniera de la misma fuente. Como cada proceso reconstruye el ancla replayando el histórico
+(`cmd/aisched/observations.go`), reiniciar `serve` no lo arregla.
+
+**Caso real que hay que convertir en regresión**, cuenta `personal-claude`, semanal `weekly/all`,
+ancla 2026-12-17T03:00Z, horas UTC:
+
+| Muestra | Fuente | Hora | Semanal | Qué debe pasar |
+|---|---|---|---|---|
+| 6731 | `claude-api` | 12-10 20:39:34 | 52,4 % | aceptada |
+| 6734 | `claude-api` | 12-10 20:44:34 | 0 %, reinicio `redeemed` | canje de `C-28` |
+| 6763 | `claude-api` | 12-11 01:13:32 | 0 % | confirma el canje |
+| 6770–6787 | `claude-hud` | 12-11 11:35–17:22 | 13 → 0 → 19 → 26 % | el 26 % queda anclado, por `claude-hud` |
+| 6790–7052 | `claude-hud` | 12-11 17:27 → 12-13 16:51 | 0–13 % | descartadas por ventana (correcto hoy) |
+| 7059 | `claude-api` | 12-13 16:54:55 | 3,9 % | queda pendiente, no se publica todavía |
+| 7061 | `claude-api` | 12-13 16:57:22 | 4,1 % | **confirma: se publica 4,1 % de `claude-api`** |
+| 7063, 7074 | `claude-api` | 12-13 17:00–17:14 | 4,3 %, 4,5 % | publicadas |
+
+Las muestras están en `~/.local/share/aisched/aisched.db` (tablas `samples`, `windows` y
+`reset_credits`, por `id`). Abrirla **solo en modo lectura** (`sqlite3 -readonly`). Para la
+fixture, copiar porcentajes, anclas, horas e inventario, igual que hizo `C-28` en
+`internal/engine/testdata/claude-redemption.json`: el repositorio es público, así que nada de
+identificadores de cuenta reales, tokens ni correos.
+
+**Qué hay que hacer.**
+
+1. Que `windowUsage` guarde el rango de la fuente que dejó el valor anclado. El rango es
+   `collect.CalibrationRank`. Si `engine` no puede importar `collect` sin crear un ciclo, mover la
+   tabla a un paquete que puedan importar los dos (`model` vale), sin duplicarla.
+2. Una bajada desde un valor anclado por una fuente de **menos rango** que la lectura entra por un
+   camino pendiente con confirmación, como el de `pendingReset.redemption` de `C-28`: la primera
+   lectura queda pendiente y la ventana conserva el valor anterior; se publica con la siguiente
+   lectura de la **misma** fuente, con ancla compatible y consumo no decreciente.
+3. Al confirmar, el ancla pasa a guardar el valor y el rango de la fuente de más rango.
+4. Una bajada de una fuente de rango igual o menor que el del ancla sigue como hoy: se descarta por
+   ventana, con el mismo `discard_reason`.
+5. Mientras la bajada está pendiente, `status` dice que la semanal está pendiente de confirmación,
+   no que se descartó.
+
+**Aceptación**:
+
+1. Test de regresión con la fixture del caso real: tras 7059 la semanal publicada sigue en el
+   26 %; tras 7061 es 4,1 % con fuente `claude-api`; tras 7074 es 4,5 %.
+2. Test: tras confirmarse la API en el 4,5 %, una lectura posterior de `claude-hud` al 3 % con la
+   misma ancla se descarta por ventana, y una al 4 % o al 5 % se publica (dentro de la tolerancia
+   de un punto). Una subida espuria de `claude-hud` por encima de la API no la frena esta guarda:
+   eso es `C-29`.
+3. Test: una única lectura de la API por debajo del ancla de `claude-hud`, sin una segunda, no se
+   publica.
+4. Test: una bajada de `claude-hud` bajo un ancla de `claude-api` sigue descartada, igual que hoy.
+5. Los tests de `C-28` (`internal/engine/redemption_test.go`) y de reinicio anticipado siguen en
+   verde sin cambios.
+6. Con el binario de la rama, `aisched status --account personal-claude` publica la semanal de
+   `claude-api` (≈4–5 %, no 26 %) y ya no muestra el aviso `usage decreased in the same window`
+   para `weekly/all`.
+7. `make check` en verde y `gofmt` limpio.
+
+**No entra aquí**: la representación de la semanal de `claude-hud` retenida con la API caída
+(`C-29`), ni el estado de autenticación (`C-30`), ni instalar el binario y reiniciar `serve`, que
+se hace tras la revisión.
+
+#### Revisión del 2026-12-13 · Claude
+
+**Se acepta.** Commit `db87982`. Los siete criterios se cumplen:
+
+1. `TestMonitorConfirmsClaudeAPISourceCorrection`: 26 % retenido tras 7059, 4,1 % de `claude-api`
+   tras 7061 y 4,5 % tras 7074. La fixture usa `test-claude` y no lleva datos de la cuenta real.
+2. `TestMonitorGuardsCorrectedAPIAnchor`: `claude-hud` al 3 % se descarta; al 4 % y al 5 % se publica.
+3. `TestMonitorSourceCorrectionRequiresCompatibleSecondCapture`: una lectura sola, un duplicado,
+   otra fuente o un consumo decreciente no confirman.
+4. `TestMonitorRejectsHUDDropUnderAPIAnchor`: la guarda sigue igual de menos rango a más.
+5. Los tests de canje y de reinicio anticipado pasan sin cambios.
+6. Verificado en vivo, con el binario de la rama contra la base real: `status` publica la semanal
+   al 5,2 % de `claude-api`, sin aviso. Instalado y `serve` reiniciado a las 17:43 UTC, con
+   la petición del usuario de dejar funcionando su cuenta: `/v1/capacity` sirve sesión al
+   15,1 % y semanal al 5,2 %, las dos de `claude-api` y con `observed_at` de las 17:43:32.
+7. `go test ./...` en verde, `gofmt` limpio y cobertura de `internal/engine` al 90,9 %, frente al
+   90,1 % que dejó `C-28`.
+
+Un cambio que conviene saber, y que es correcto: el test `cross source, rounded reset` de
+`regression_test.go` exigía descartar una bajada de `claude-hud` a `claude-api` en la ventana de
+5 h. Ahora exige retenerla en la primera lectura y publicarla con la segunda. `ADR-009` no limita
+la regla a la semanal, así que es lo que corresponde.
+
+Dos detalles menores, ninguno bloquea:
+
+1. La tabla de rangos pasó a `internal/model/ranking.go`, como pedía la especificación. Por el
+   camino, `collect/ranking.go` perdió el comentario que explicaba el orden de cada par por
+   referencia a `C-24`. Lo esencial sigue en el comentario nuevo.
+2. Cambió el aviso de `status` de «weekly reset awaiting…» a «weekly usage awaiting…», porque
+   ahora cubre también la corrección entre fuentes. Nada lo compara como cadena fuera de los tests.
+
+---
+
 ## Fases 5 y 7
 
 Objetivos, entregables y criterios en [`ROADMAP.md`](ROADMAP.md). **No se detallan hasta

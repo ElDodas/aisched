@@ -75,7 +75,7 @@ func DetectRedemptions(history []model.Sample) []Redemption {
 				i := sort.Search(len(readings), func(i int) bool { return readings[i].at.After(gap.from) })
 				for i = max(1, i); i+1 < len(readings) && readings[i-1].at.Before(gap.to); i++ {
 					before, after, confirmation := readings[i-1], readings[i], readings[i+1]
-					if before.used < 90 || after.used > 5 || !before.reset.After(after.at) ||
+					if after.used > 5 || !before.reset.After(after.at) ||
 						!after.at.After(before.at) || !confirmation.at.After(after.at) ||
 						confirmation.used < after.used ||
 						(!after.reset.IsZero() && (confirmation.reset.Sub(after.reset).Abs() > time.Minute ||
@@ -84,8 +84,6 @@ func DetectRedemptions(history []model.Sample) []Redemption {
 						(before.plan != "" && after.plan != "" && before.plan != after.plan) {
 						continue
 					}
-					// La segunda lectura permite usar la caída original incluso cuando
-					// el monitor la descartó por bajar el consumo con la misma ancla.
 					anchor := after.reset
 					// Algunas fuentes omiten el ancla hasta que se vuelve a usar la cuota.
 					// Se admite la primera ancla real observada antes del antiguo reinicio.

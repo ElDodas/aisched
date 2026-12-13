@@ -455,6 +455,100 @@ cuentas) y los rollouts de Codex (del 30 de noviembre al 10 de diciembre, 2.746 
 **Consecuencia.** Si `FillTime` es menor que la duración de la ventana, el supuesto antiguo
 deja meter más puntos en una ventana de 5 h de los que caben. Se corrige en `C-25`.
 
+### 2.8 Un canje de Claude no mueve el ancla semanal (confirmado el 2026-12-10)
+
+**CONFIRMADO en este equipo, con una observación y tres fechas coherentes.** `personal-claude`
+canjeó su reinicio completo el 2026-12-10 a las 20:40 UTC. El consumo cayó a cero en las dos
+ventanas, pero el `resets_at` semanal **no se movió**.
+
+| 2026-12-10, UTC | Sesión | `resets_at` sesión | Semanal | `resets_at` semanal | Inventario |
+|---|---|---|---|---|---|
+| 20:39:34 | 100 % | 2026-12-11T01:00 | 52,4 % | 2026-12-17T03:00 | 1 disponible |
+| 20:44:34 | 1,5 % | **2026-12-11T01:40** | **0 %** | **2026-12-17T03:00** | **0** |
+
+Las dos lecturas son de `claude-api`. El canje está probado por el inventario, que baja de 1 a 0
+en el mismo intervalo: el crédito era `full-reset-2611`, «One full limit reset (November 2026)»,
+scope `session` + `weekly`, y **caducaba ese mismo día a las 22:00**. Se canjeó 1 h 20 min antes
+de perderlo, con la semanal al 52,4 %, no cerca del 100 %.
+
+**Los dos efectos son distintos:**
+
+- **La sesión sí se re-ancla.** Se abrió una ventana de 5 h nueva a las 20:40, y su `resets_at`
+  pasó de las 01:00 a las 01:40. La anterior estaba al 100 % y no vencía hasta las 01:00.
+- **La semanal no.** Su `resets_at` siguió en el 17-dic a las 03:00, el mismo valor que ya daba
+  antes del canje.
+
+**Por qué.** El ancla semanal de Claude es un **calendario fijo**, no `inicio + 7 días`. Las tres
+fechas observadas hasta hoy son jueves a las 03:00 UTC: el 3-dic a las 03:00 reinició y saltó al
+10-dic a las 03:00 (§2.7), y el ancla vigente es el 17-dic a las 03:00. Un canje pone el consumo
+a cero dentro de la semana natural en curso; no empieza una semana nueva.
+
+**Consecuencia para el motor, y defecto que provocó.** La guarda monotónica del monitor supone
+que dentro de la misma ancla el consumo no puede bajar. Para la semanal de Claude ese supuesto es
+falso por construcción. El resultado real: desde las 20:44:34 del 10-dic **todas** las muestras de
+`personal-claude` se descartaron con el motivo `usage decreased in the same window (weekly/all:
+52.4% to 0%)`, incluidas las de `claude-api`, y la cuota publicada se quedó congelada en la
+lectura de las 20:39:34 (sesión 100 %, semanal 52,4 %) hasta el 17-dic a las 03:00, cuando
+cambiaría el ancla. Es determinista, no un estado en memoria: cada proceso reconstruye el ancla
+replayando el histórico (`cmd/aisched/observations.go`). Se corrige en `C-28`, bajo `ADR-008`.
+
+**Y el canje no quedó registrado.** `DetectRedemptions` (`internal/engine/plan/redeem.go`) exige
+que la semanal estuviera por encima del 90 % antes de la caída, umbral heredado de §2.6 para no
+confundir un reinicio espontáneo del proveedor con un canje. Este canje se hizo al 52,4 % porque
+el crédito caducaba, así que no lo detecta. El inventario que baja exactamente en 1 ya es
+evidencia más fuerte que ese umbral, y es la misma que descartó el falso canje de §2.6, donde el
+inventario no cambió.
+
+**Pendiente:** confirmarlo en el siguiente canje de Claude. Si alguna vez el ancla semanal sí se
+mueve en un canje, se anota aquí con la fecha y se revisa `ADR-008`.
+
+### 2.9 El snapshot de `claude-hud` no es una serie temporal (medido el 2026-12-12)
+
+**CONFIRMADO.** El fichero que escribe `claude-hud` no es la serie de mediciones de una cuenta:
+es **la última escritura de cualquier sesión de esa cuenta**, y varias sesiones escriben sobre el
+mismo fichero.
+
+Lo que hace `claude-hud` 0.8.0, leído en su código (`src/stdin.ts` y `src/external-usage.ts`):
+
+- Copia `rate_limits.seven_day.used_percentage` del JSON de stdin del statusline **tal cual**,
+  redondeado a entero. No elige entre ventanas ni mezcla ámbitos.
+- `updated_at` es la **hora de escritura**, no la hora de la medición.
+- Cada proceso tiene su propio límite de escritura de 30 s (`EXTERNAL_USAGE_WRITE_THROTTLE_MS`),
+  así que varias sesiones concurrentes se pisan el fichero en el orden en que les toque.
+- La ruta sale del `CLAUDE_CONFIG_DIR` de cada sesión. Comprobado en este equipo:
+  `~/.claude/claude-hud.json` escribe `claude-usage.json` y `~/.claude-diego/claude-hud.json`
+  escribe `claude-diego-usage.json`. **No hay cruce entre cuentas**: las dos cuentas están bien
+  separadas.
+- **Corrección del 2026-12-13.** La comprobación anterior no incluyó los perfiles de Orca, que
+  tienen su propio `CLAUDE_CONFIG_DIR`. El perfil `f7d341be…`, con sesión de la cuenta del cliente,
+  escribía en `claude-usage.json`, el fichero de `personal-claude`, desde el 2026-12-10. El usuario
+  autorizó corregirlo y ya escribe en `claude-diego-usage.json`. **No hubo contaminación
+  observable**: el 11-dic la semanal del cliente tenía ancla el 13-dic a las 02:00 y un 16 %, y en
+  el histórico de `personal-claude` no hay ninguna semanal de `claude-hud` con esa ancla. La serie
+  de abajo es, por tanto, de la cuenta personal. Hay que revisar cada perfil nuevo de Orca.
+
+Serie semanal medida de `personal-claude` el 2026-12-11, toda con la misma ancla
+(17-dic a las 03:00) y toda de `claude-hud`, horas UTC:
+
+| 16:57 | 17:21 | 17:22 | 17:27 | 17:32 | 17:36 | desde entonces |
+|---|---|---|---|---|---|---|
+| 0 % | 19 % | 26 % | 13 % | 13 % | 0 % | 0–1 % |
+
+El consumo semanal de una cuenta no puede subir a 26, bajar a 13 y volver a 0 en 39 minutos sin
+ningún reinicio. Lo que varía no es el consumo: es **qué sesión escribió la última**.
+
+**HIPÓTESIS, no confirmada.** Cada sesión de Claude Code renderiza su statusline con los
+`rate_limits` de su propia última respuesta, así que una sesión parada escribe un valor viejo
+encima del de una sesión fresca. Falta comprobarlo instrumentando dos sesiones a la vez y
+comparando lo que escribe cada una. Mientras no se compruebe, no se da por cierto.
+
+**Consecuencia para el motor.** Con la API caída, la semanal de `claude-hud` puede ir hacia atrás
+sin que haya habido ningún reinicio, y desde los datos **no se distingue** de una lectura vieja.
+La guarda monotónica la retiene, y hace bien: no hay evidencia que autorice la bajada. El
+`updated_at` no sirve para desempatar, porque es la hora de escritura y no la de medición, así que
+hoy no hay forma de ordenar dos lecturas del snapshot. Esto refuerza `F1-12`: la API es la única
+fuente de Claude que se puede ordenar en el tiempo. Se representa en `C-29`.
+
 ---
 
 ## 3. Limitaciones técnicas de cada proveedor
