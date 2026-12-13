@@ -333,6 +333,12 @@ pasar la batería del contrato.
 
 ## Compilación
 
+`aisched version` muestra el commit, la fecha de compilación en UTC y el estado
+del árbol. `GET /v1/version` y el pie de la web muestran esos mismos datos para
+el proceso que responde. Una compilación sin flags de enlazado indica `dev` y
+un estado del árbol desconocido. Tras `make install`, reinicia el proceso
+`aisched serve` si está en marcha para que cargue la nueva compilación.
+
 Requiere Go 1.26+ y acceso al proxy de módulos para resolver las dependencias.
 
 ```sh

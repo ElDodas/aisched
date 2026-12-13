@@ -18,6 +18,7 @@ type AccountPlan struct {
 	Source       string                `json:"source,omitempty"`
 	CapturedAt   *time.Time            `json:"captured_at,omitempty"`
 	Fallback     bool                  `json:"fallback,omitempty"`
+	AuthRequired bool                  `json:"auth_required,omitempty"`
 	Warnings     []string              `json:"warnings"`
 	Events       []engine.QuotaEvent   `json:"events,omitempty"`
 	Report       *plan.Report          `json:"report,omitempty"`
@@ -56,6 +57,7 @@ func BuildAccountPlan(now time.Time, location *time.Location, input PlanInput) A
 		Account: input.Account, WindowPoints: points, Redemption: input.Redemption,
 		Warnings: input.Warnings, Fallback: input.Fallback, Events: input.Events,
 		inventory: input.Inventory, auth: input.Auth,
+		AuthRequired: input.Auth != nil && input.Auth.Status == store.AuthRequired,
 	}
 	if sample := input.Sample; sample != nil {
 		ap.Windows, ap.Source, ap.CapturedAt = sample.Windows, sample.Source, &sample.CapturedAt

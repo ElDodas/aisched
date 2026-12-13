@@ -89,7 +89,7 @@ func (c ClaudeAPI) Collect(ctx context.Context) (model.Sample, error) {
 		} `json:"claudeAiOauth"`
 	}
 	if decode(b, &a) != nil || a.OAuth.Token == "" {
-		return model.Sample{}, unavailable("claude-api", "invalid Keychain credentials", "run "+claudeLogin(c.ConfigDir))
+		return model.Sample{}, &AuthError{Source: "claude-api", login: claudeLogin(c.ConfigDir)}
 	}
 	profile := false
 	for _, s := range a.OAuth.Scopes {

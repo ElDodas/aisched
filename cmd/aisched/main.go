@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/eldodas/aisched/internal/buildinfo"
 	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/config"
 	"github.com/eldodas/aisched/internal/engine"
@@ -71,6 +72,13 @@ func newCommand(now func() time.Time) *cobra.Command {
 		}
 		root.AddCommand(cmd)
 	}
+	root.AddCommand(&cobra.Command{
+		Use: "version", Short: "Mostrar la identificación de esta compilación", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), buildinfo.Current())
+			return err
+		},
+	})
 	root.AddCommand(planCommand(now, &format))
 	root.AddCommand(archiveCommand(now, &format))
 	root.AddCommand(serveCommand(now))

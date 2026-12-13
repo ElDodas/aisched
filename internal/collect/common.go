@@ -45,6 +45,7 @@ type AuthError struct {
 	Source       string
 	Expired      bool
 	MissingScope bool
+	login        string
 }
 
 func (e *AuthError) Error() string {
@@ -53,6 +54,9 @@ func (e *AuthError) Error() string {
 	}
 	if e.Expired {
 		return e.Source + ": expired token; sign in again with the provider CLI"
+	}
+	if e.login != "" {
+		return e.Source + ": invalid token; run " + e.login
 	}
 	return e.Source + ": invalid token; sign in again with the provider CLI"
 }

@@ -9,10 +9,16 @@ import (
 	"time"
 
 	v1 "github.com/eldodas/aisched/api/v1"
+	"github.com/eldodas/aisched/internal/buildinfo"
 	"github.com/eldodas/aisched/internal/model"
 )
 
 func (s *Server) registerV1(mux *http.ServeMux) {
+	mux.HandleFunc("GET /v1/version", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(buildinfo.Current())
+	})
 	mux.Handle("GET /v1/accounts", planRead(s, false, accountV1, nil))
 	mux.Handle("GET /v1/capacity", planRead(s, true, capacityV1, s.addHeldCapacity))
 	mux.Handle("GET /v1/resets", planRead(s, true, resetsV1, nil))

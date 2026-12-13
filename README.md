@@ -319,6 +319,11 @@ The documents below are in Spanish.
 
 ## Building
 
+`aisched version` prints the commit, UTC build time and source tree state.
+`GET /v1/version` and the web footer show the same information for the serving process.
+Builds without linker flags report `dev` and an unknown tree state. After
+`make install`, restart any running `aisched serve` process to load the new build.
+
 Requires Go 1.26+ and access to the module proxy to resolve dependencies.
 
 ```sh

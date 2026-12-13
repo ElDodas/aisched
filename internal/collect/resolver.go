@@ -54,6 +54,9 @@ func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {
 			if errors.As(e, &auth) {
 				// Los diagnósticos de autenticación usan una fuente fija y mensajes propios.
 				safe := &AuthError{Source: string(p) + "-api", Expired: auth.Expired, MissingScope: auth.MissingScope}
+				if p == model.Claude && auth.login != "" {
+					safe.login = claudeLogin(account.ConfigDir)
+				}
 				out.AuthError = safe
 				out.AuthSample = nil
 				out.Warnings = append(out.Warnings, safe.Error())

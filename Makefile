@@ -1,7 +1,13 @@
 .PHONY: build test vet check fmt
 
+BUILD_INFO := github.com/eldodas/aisched/internal/buildinfo
+BUILD_COMMIT = $(shell git rev-parse --short HEAD 2>/dev/null || printf '%s' dev)
+BUILD_DATE = $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+BUILD_TREE = $(shell if status=$$(git status --porcelain 2>/dev/null); then if [ -n "$$status" ]; then printf '%s' dirty; else printf '%s' clean; fi; else printf '%s' unknown; fi)
+BUILD_LDFLAGS = -X $(BUILD_INFO).commit=$(BUILD_COMMIT) -X $(BUILD_INFO).buildDate=$(BUILD_DATE) -X $(BUILD_INFO).tree=$(BUILD_TREE)
+
 build:
-	CGO_ENABLED=0 go build ./...
+	CGO_ENABLED=0 go build -ldflags "$(BUILD_LDFLAGS)" ./...
 
 test:
 	go test -coverprofile=coverage.out ./...
@@ -14,7 +20,7 @@ check: build test vet
 fmt:
 	gofmt -w api cmd internal
 
-.PHONY: install install-agents uninstall-agents
+.PHONY: install install-agents uninstall-agents warn-serve-restart
 
 AGENTS := $(HOME)/Library/LaunchAgents
 DISABLED := $(HOME)/.local/share/aisched/disabled-agents
@@ -22,7 +28,12 @@ DISABLED := $(HOME)/.local/share/aisched/disabled-agents
 # Compila e instala el binario en ~/.local/bin.
 install:
 	mkdir -p $(HOME)/.local/bin
-	CGO_ENABLED=0 go build -o $(HOME)/.local/bin/aisched ./cmd/aisched
+	CGO_ENABLED=0 go build -ldflags "$(BUILD_LDFLAGS)" -o $(HOME)/.local/bin/aisched ./cmd/aisched
+	@$(MAKE) --no-print-directory warn-serve-restart
+
+warn-serve-restart:
+	@printf '%s\n' 'If aisched serve is running, it still uses the previous build. Restart it to load the new build.' \
+		'For the launchd agent, run: launchctl kickstart -k "gui/$$(id -u)/local.aisched.serve"'
 
 # Activa los avisos cada 15 min y la web al iniciar sesión.
 install-agents: install
