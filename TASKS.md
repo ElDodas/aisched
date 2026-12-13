@@ -3335,7 +3335,7 @@ sigue sin credenciales válidas en el Llavero. La representación de esa limitac
 
 ---
 
-### C-29 · El snapshot de `claude-hud` no se puede ordenar en el tiempo · prioridad media · lista
+### C-29 · El snapshot de `claude-hud` no se puede ordenar en el tiempo · prioridad media · hecha, pendiente de revisión
 
 Contexto obligatorio: `RESEARCH.md` §2.9 y la revisión de `C-28`.
 
@@ -3439,6 +3439,27 @@ discrepancias con la API, frente al 10 % de las que la traen).
 **No entra aquí**: pedir el cambio a `claude-hud` (si se hace, es una propuesta aparte al proyecto
 de terceros, que decide el usuario), y cambiar la calibración, que ya solo usa la fuente preferida
 por ventana (`C-24`).
+
+Criterio 6 enmendado el 2026-12-13: las precondiciones de los tests de C-32 pasan a usar instantáneas vivas; sus comprobaciones no cambian.
+
+**Replay del criterio 7.** `aisched status --account personal-claude` con
+`AISCHED_ALLOW_CLAUDE_API=false` y `AISCHED_DB` apuntando a una copia escribible del histórico en
+modo `0600`. Se ejecutaron los dos binarios, el de `b8aefa2` y el de esta rama, sobre los mismos
+40 cortes del histórico, desde la primera captura de la tabla hasta la última. La base original se
+abrió con `sqlite3 -readonly`. La semanal publicada llegó al 26 % en 34 cortes antes del cambio
+y en ninguno después.
+
+| Captura UTC | Semanal de la captura | Antes | Después |
+|---|---:|---:|---:|
+| 11-dic 11:35:35 | 13 % | 13 % | 0 % retenido |
+| 11-dic 16:57:23 | 0 % | 13 % | 0 % retenido |
+| 11-dic 17:21:39 | 19 % | 19 % | 0 % retenido |
+| 11-dic 17:22:34 | 26 % | 26 % | 0 % retenido |
+| 11-dic 17:27:33 | 13 % | 26 % | 0 % retenido |
+| 11-dic 17:32:49 | 13 % | 26 % | 0 % retenido |
+| 11-dic 17:36:24 | 0 % | 26 % | 0 % retenido |
+| 11-dic 17:38:52 (sesión viva) | 0 % | 26 % | 0 % estimado |
+| 12-dic 02:56:56 (sesión viva) | 1 % | 26 % | 1 % estimado |
 
 ---
 

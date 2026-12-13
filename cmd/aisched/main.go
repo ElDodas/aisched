@@ -289,6 +289,9 @@ func writeText(out io.Writer, report statusReport) {
 			fmt.Fprint(out, "  Inventario desconocido")
 			writeInventoryWait(out, p.InventoryRetryAt)
 		}
+		if p.WeeklyQuotaWarning != "" {
+			fmt.Fprintln(out, "  Aviso:", p.WeeklyQuotaWarning)
+		}
 		for _, warning := range p.Warnings {
 			fmt.Fprintln(out, "  Aviso:", warning)
 		}

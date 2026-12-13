@@ -134,7 +134,8 @@ func buildPlansWithStore(ctx context.Context, db *store.Store, c config.Config, 
 		input := server.PlanInput{
 			Account: pr.Account, Sample: pr.Sample, Inventory: pr.Inventory, Availability: c.Availability,
 			Calibration: learned.pointsPerWindow[pr.Account.ID], Warnings: pr.Warnings, Events: pr.Events,
-			Auth: pr.auth, Fallback: pr.Fallback, Failed: pr.Failed, RedeemRestartsWeek: o.restarts, Mode: o.mode,
+			WeeklyQuotaWarning: pr.WeeklyQuotaWarning,
+			Auth:               pr.auth, Fallback: pr.Fallback, Failed: pr.Failed, RedeemRestartsWeek: o.restarts, Mode: o.mode,
 		}
 		if !o.restartsExplicit {
 			redemption := learned.redemptionFor(pr.Account)

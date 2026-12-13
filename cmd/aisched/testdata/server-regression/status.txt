@@ -7,6 +7,7 @@ personal (claude) · política=maximize
   session/all: 21.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-02T21:50:00Z (local) / 2026-12-02T21:50:00Z (UTC)
   weekly/all: 30.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-03T03:00:00Z (local) / 2026-12-03T03:00:00Z (UTC)
   Inventario desconocido
+  Aviso: Cuota semanal estimada: las instantáneas de claude-hud no se pueden ordenar en el tiempo.
   Aviso: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
   Aviso: claude-hud fallback: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
   Aviso: reset inventory unknown; explicitly enable provider API to refresh it
@@ -19,6 +20,7 @@ mixed (claude) · política=mixed
   weekly/all: 30.00% · iniciada=true · fuente=claude-hud · antigüedad=26m12s · reinicio 2026-12-03T03:00:00Z (local) / 2026-12-03T03:00:00Z (UTC)
  Consumo semanal: 30.00 puntos · reserva: 58.00 puntos · excedente disponible: 12.00 puntos · fuente=claude-hud · confirmed · antigüedad 26m12s · obsoleta=false
   Inventario desconocido
+  Aviso: Cuota semanal estimada: las instantáneas de claude-hud no se pueden ordenar en el tiempo.
   Aviso: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
   Aviso: claude-hud fallback: claude-api: internal API disabled; set AISCHED_ALLOW_CLAUDE_API=true or allow_claude_api = true in config
   Aviso: reset inventory unknown; explicitly enable provider API to refresh it

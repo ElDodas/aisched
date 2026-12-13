@@ -27,17 +27,18 @@ type Resolver struct {
 }
 
 type Result struct {
-	Provider         model.Provider `json:"provider"`
-	Sample           *model.Sample  `json:"sample"`
-	Inventory        *model.Sample  `json:"inventory,omitempty"`
-	InventoryRetryAt *time.Time     `json:"inventory_retry_at,omitempty"`
-	AuthError        *AuthError     `json:"-"`
-	AuthSample       *model.Sample  `json:"-"`
-	Observations     []model.Sample `json:"-"`
-	Warnings         []string       `json:"warnings"`
-	FromCache        bool           `json:"from_cache"`
-	Fallback         bool           `json:"fallback,omitempty"`
-	Failed           bool           `json:"failed"`
+	Provider           model.Provider `json:"provider"`
+	Sample             *model.Sample  `json:"sample"`
+	Inventory          *model.Sample  `json:"inventory,omitempty"`
+	InventoryRetryAt   *time.Time     `json:"inventory_retry_at,omitempty"`
+	AuthError          *AuthError     `json:"-"`
+	AuthSample         *model.Sample  `json:"-"`
+	Observations       []model.Sample `json:"-"`
+	WeeklyQuotaWarning string         `json:"weekly_quota_warning,omitempty"`
+	Warnings           []string       `json:"warnings"`
+	FromCache          bool           `json:"from_cache"`
+	Fallback           bool           `json:"fallback,omitempty"`
+	Failed             bool           `json:"failed"`
 }
 
 func (r Resolver) Resolve(ctx context.Context, account model.Account) Result {

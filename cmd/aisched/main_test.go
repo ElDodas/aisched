@@ -128,6 +128,7 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 	before := model.Sample{Provider: model.Claude, Source: "claude-hud", Confidence: model.Confirmed, CapturedAt: at, Windows: []model.Window{model.NewWindow(model.Weekly, "all", 80, 7*24*time.Hour, at.Add(24*time.Hour), true)}}
+	before.Windows = append(before.Windows, model.NewWindow(model.Session, "all", 1, 5*time.Hour, at.Add(time.Hour), true))
 	before.SetAccount(model.PersonalClaude)
 	before.StampWindows()
 	if _, e = s.Append(context.Background(), before); e != nil {
@@ -136,7 +137,7 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 	s.Close()
 	for i := 1; i <= 2; i++ {
 		capture := at.Add(time.Duration(i) * time.Minute)
-		b, _ := json.Marshal(map[string]any{"updated_at": capture.Format(time.RFC3339), "seven_day": map[string]any{"used_percentage": 0, "resets_at": at.Add(7 * 24 * time.Hour).Format(time.RFC3339)}})
+		b, _ := json.Marshal(map[string]any{"updated_at": capture.Format(time.RFC3339), "five_hour": map[string]any{"used_percentage": 1, "resets_at": at.Add(time.Hour).Format(time.RFC3339)}, "seven_day": map[string]any{"used_percentage": 0, "resets_at": at.Add(7 * 24 * time.Hour).Format(time.RFC3339)}})
 		_ = os.WriteFile(c.Snapshot, b, 0600)
 		out := &bytes.Buffer{}
 		_ = run(context.Background(), out, c, func() time.Time {
@@ -146,7 +147,7 @@ func TestGuardSurvivesProcessRestart(t *testing.T) {
 		if e = json.Unmarshal(out.Bytes(), &report); e != nil {
 			t.Fatal(e)
 		}
-		used := report.Providers[1].Sample.Windows[0].UsedPercent
+		used := report.Providers[1].Sample.Windows[1].UsedPercent
 		if i == 1 && used != 80 || i == 2 && used != 0 {
 			t.Fatal("guard failed across process runs", used)
 		}
@@ -188,6 +189,7 @@ config_dir = "` + filepath.Join(dir, "claude-missing") + `"
 	for name, weekly := range map[string]int{"own": 70, "client": 25} {
 		snapshot := map[string]any{
 			"updated_at": at,
+			"five_hour":  map[string]any{"used_percentage": 1, "resets_at": at.Add(time.Hour)},
 			"seven_day":  map[string]any{"used_percentage": weekly, "resets_at": at.Add(time.Hour)},
 			"project":    name + "-project",
 		}
@@ -219,7 +221,7 @@ config_dir = "` + filepath.Join(dir, "claude-missing") + `"
 		t.Fatalf("partial failure should still report healthy accounts: %s (%v)", raw, err)
 	}
 	own, client, missing := all.Providers[0], all.Providers[1], all.Providers[2]
-	if own.Account.ID != model.PersonalClaude || own.Budget != nil || own.Sample.Windows[0].UsedPercent != 70 ||
+	if own.Account.ID != model.PersonalClaude || own.Budget != nil || own.Sample.Windows[1].UsedPercent != 70 ||
 		client.Account.ID != "client" || client.Account.Policy != model.Mixed ||
 		client.Sample.Project != "client-project" || client.Sample.Windows[0].AccountID != "client" ||
 		client.Budget == nil || *client.Budget.UsedPoints != 25 || *client.Budget.ReservedPoints != 35 || *client.Budget.SurplusPoints != 40 ||
