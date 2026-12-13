@@ -99,7 +99,9 @@ Al cerrar cualquier tarea, actualizar lo que corresponda:
 | `ROADMAP.md` | al cerrar una fase o cambiar su progreso |
 | `ARCHITECTURE.md` | al tomar una decisión técnica (nuevo ADR) |
 | `RESEARCH.md` | al obtener un dato nuevo sobre los proveedores o una calibración |
-| `README.md` | al cambiar la instalación, el uso o el alcance |
+| `CONTRACT.md` | al cambiar una ruta, un tipo o una regla de `api/v1` |
+| `FEATURES.md` | al añadir, cambiar o quitar un comportamiento visible: comando, ruta, aviso o pantalla |
+| `README.md` y `README.es.md` | al cambiar la instalación, el uso o el alcance; los dos a la vez |
 
 ---
 

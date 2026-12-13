@@ -45,15 +45,22 @@ func TestMonitorConfirmsClaudeAPISourceCorrection(t *testing.T) {
 	firstAPI := len(samples) - 4
 	now := samples[len(samples)-1].CapturedAt
 	m := engine.NewMonitor(func() time.Time { return now })
-	for _, s := range samples[:firstAPI] {
-		m.Record(s)
+	for i, s := range samples[:firstAPI] {
+		got, reason := m.Record(s)
+		// With C-29 (ADR-010), the stale snapshots never anchor 26%.
+		if i >= 3 && i < firstAPI-1 && (weeklyAll(t, got).UsedPercent != 0 || reason != "stale claude-hud snapshot (no live session window)") {
+			t.Fatalf("reading %d: weekly %+v, reason %q", i, weeklyAll(t, got), reason)
+		}
+		if i == firstAPI-1 && (weeklyAll(t, got).UsedPercent != 4 || reason != "") {
+			t.Fatalf("live HUD reading: weekly %+v, reason %q", weeklyAll(t, got), reason)
+		}
 	}
 	for i, want := range []struct {
 		percent float64
 		source  string
 		pending bool
 	}{
-		{26, "claude-hud", true},
+		{3.9, "claude-api", false},
 		{4.1, "claude-api", false},
 		{4.3, "claude-api", false},
 		{4.5, "claude-api", false},
@@ -86,9 +93,7 @@ func TestMonitorSourceCorrectionRequiresCompatibleSecondCapture(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			m := engine.NewMonitor(func() time.Time { return drop.CapturedAt })
-			for _, s := range samples[:firstAPI] {
-				m.Record(s)
-			}
+			m.Record(withLiveSession(samples[6]))
 			m.Record(drop)
 			switch {
 			case test.duplicate:
@@ -160,8 +165,35 @@ func laterWeeklyReading(t *testing.T, before model.Sample, source string, percen
 	w.UsedPercent = percent
 	w.Source = source
 	w.CapturedAt = at
-	return model.Sample{
+	s := model.Sample{
 		AccountID: before.AccountID, Provider: before.Provider, Source: source,
 		CapturedAt: at, Confidence: before.Confidence, Windows: []model.Window{w},
+	}
+	if source == "claude-hud" {
+		s = withLiveSession(s)
+	}
+	return s
+}
+
+func withLiveSession(s model.Sample) model.Sample {
+	s = s.Clone()
+	s.Windows = append(s.Windows, model.NewWindow(model.Session, "all", 2, 5*time.Hour, s.CapturedAt.Add(time.Hour), true))
+	s.StampWindows()
+	return s
+}
+
+func TestMonitorConfirmsSourceCorrectionAfterLiveClaudeHUD(t *testing.T) {
+	samples := sourceCorrectionSamples(t)
+	hud := withLiveSession(samples[6])
+	first, second := samples[len(samples)-4], samples[len(samples)-3]
+	m := engine.NewMonitor(func() time.Time { return second.CapturedAt })
+	m.Record(hud)
+	got, reason := m.Record(first)
+	if w := weeklyAll(t, got); w.UsedPercent != 26 || w.Source != "claude-hud" || !got.PendingWeeklyReset || reason != "" {
+		t.Fatalf("first API reading: weekly %+v, pending %t, reason %q", w, got.PendingWeeklyReset, reason)
+	}
+	got, reason = m.Record(second)
+	if w := weeklyAll(t, got); w.UsedPercent != 4.1 || w.Source != "claude-api" || got.PendingWeeklyReset || reason != "" {
+		t.Fatalf("second API reading: weekly %+v, pending %t, reason %q", w, got.PendingWeeklyReset, reason)
 	}
 }

@@ -6,6 +6,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 ---
 
 ## [Sin publicar]
+- Las instantáneas de `claude-hud` sin una ventana de 5 h viva se guardan en el histórico
+  y conservan la cuota publicada anterior. Las ventanas publicadas desde `claude-hud` tienen
+  confianza estimada, y `aisched status` y la web avisan si la semanal procede de esa fuente
+  o queda retenida (C-29).
 
 - El comando `aisched version`, `GET /v1/version` y el pie de la web muestran el
   commit, la fecha de compilación y el estado del árbol. `make install` avisa de
@@ -85,6 +89,8 @@ Todos los cambios relevantes del proyecto. Formato basado en
 
 - Disponibilidad configurable por franjas, días y modo de fin de semana (F3-1).
   La web conserva y señala la última disponibilidad válida si una edición falla.
+
+## [0.2.0] — 2026-12-09
 
 - `api/v1/v1test` permite probar el contrato con el servidor real, SQLite temporal
   y un reloj controlado por la prueba. La batería de integración pasa por el cliente

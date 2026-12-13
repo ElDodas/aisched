@@ -513,8 +513,12 @@ Lo que hace `claude-hud` 0.8.0, leído en su código (`src/stdin.ts` y `src/exte
 - Copia `rate_limits.seven_day.used_percentage` del JSON de stdin del statusline **tal cual**,
   redondeado a entero. No elige entre ventanas ni mezcla ámbitos.
 - `updated_at` es la **hora de escritura**, no la hora de la medición.
-- Cada proceso tiene su propio límite de escritura de 30 s (`EXTERNAL_USAGE_WRITE_THROTTLE_MS`),
-  así que varias sesiones concurrentes se pisan el fichero en el orden en que les toque.
+- ~~Cada proceso tiene su propio límite de escritura de 30 s~~ **Corregido el 2026-12-13, leído
+  en `shouldWriteSnapshot`:** el límite de 30 s (`EXTERNAL_USAGE_WRITE_THROTTLE_MS`) no es por
+  proceso, sino por el `mtime` del fichero, y **solo se aplica cuando el contenido no cambia**. Si
+  el contenido nuevo difiere del escrito, ignorando `updated_at`, se escribe en el acto. Dos
+  sesiones con valores distintos se pisan el fichero en cada refresco del statusline, que aquí
+  es cada 5 s (`refreshInterval: 5`).
 - La ruta sale del `CLAUDE_CONFIG_DIR` de cada sesión. Comprobado en este equipo:
   `~/.claude/claude-hud.json` escribe `claude-usage.json` y `~/.claude-diego/claude-hud.json`
   escribe `claude-diego-usage.json`. **No hay cruce entre cuentas**: las dos cuentas están bien
@@ -537,17 +541,73 @@ Serie semanal medida de `personal-claude` el 2026-12-11, toda con la misma ancla
 El consumo semanal de una cuenta no puede subir a 26, bajar a 13 y volver a 0 en 39 minutos sin
 ningún reinicio. Lo que varía no es el consumo: es **qué sesión escribió la última**.
 
-**HIPÓTESIS, no confirmada.** Cada sesión de Claude Code renderiza su statusline con los
-`rate_limits` de su propia última respuesta, así que una sesión parada escribe un valor viejo
-encima del de una sesión fresca. Falta comprobarlo instrumentando dos sesiones a la vez y
-comparando lo que escribe cada una. Mientras no se compruebe, no se da por cierto.
+**CONFIRMADO el 2026-12-13, medido en vivo (paso 1 de `C-29`).** Cada sesión de Claude Code
+renderiza su statusline con los `rate_limits` de **su propia última respuesta**. Una sesión parada
+los sigue enviando sin cambios en cada refresco, y `claude-hud` los escribe encima de los de una
+sesión al día.
 
-**Consecuencia para el motor.** Con la API caída, la semanal de `claude-hud` puede ir hacia atrás
-sin que haya habido ningún reinicio, y desde los datos **no se distingue** de una lectura vieja.
-La guarda monotónica la retiene, y hace bien: no hay evidencia que autorice la bajada. El
-`updated_at` no sirve para desempatar, porque es la hora de escritura y no la de medición, así que
-hoy no hay forma de ordenar dos lecturas del snapshot. Esto refuerza `F1-12`: la API es la única
-fuente de Claude que se puede ordenar en el tiempo. Se representa en `C-29`.
+*Montaje.* Con autorización del usuario, el `statusLine.command` de los dos directorios de
+configuración de `personal-claude` pasó temporalmente por un envoltorio. Ese envoltorio anotaba la
+hora, el `session_id` y los `rate_limits` de cada refresco, y después ejecutaba `claude-hud` sin
+cambios. Un vigilante anotaba cada contenido nuevo de `claude-usage.json`. Hubo tres sesiones de
+la misma cuenta entre las 18:34 y las 18:55 UTC: A, abierta y parada tras sus primeras respuestas;
+B, trabajando de forma continua; y C, la sesión de Claude de este repositorio, parada mientras
+duró la prueba. La configuración se restauró al terminar.
+
+| Sesión | Último cambio antes de 18:55 | Lo que siguió enviando | Lo real (`claude-api`) a las 18:50 |
+|---|---|---|---|
+| A, parada | 18:39:45 | sesión 23 %, semanal 6 %, cada 5 s durante 16 min | sesión 25,3 %, semanal 6,6 % |
+| C, parada | 18:37:36 | sesión 22 %, semanal 6 %, cada 5 s durante 18 min | |
+| B, trabajando | 18:46:43 | sesión 25 %, semanal 7 % | |
+
+- A y C se pusieron al día **en cuanto recibieron una respuesta** (A a las 18:55:35 y C a las
+  18:55:42), sin pasar por valores intermedios.
+- Entre las 18:46:43 y las 18:55:35 el fichero cambió **244 veces en 9 minutos**, alternando
+  22/6, 23/6 y 25/7. La semanal **bajó de 7 a 6 en 106 de esos cambios**.
+- `claude-api` no registró ninguna bajada en ese intervalo. Además, `aisched` no guardó ninguna
+  muestra de `claude-hud` mientras la API respondía, así que el problema solo aparece con la API
+  caída.
+- Una sesión recién abierta envía `rate_limits: null` en su primer refresco y, 5 s después, ya
+  tiene los valores actuales, antes de que el usuario escriba nada. No se ha determinado de dónde
+  los saca.
+
+**Explicación retroactiva del 11-dic, CONFIRMADA contra el histórico.** Los tres valores anómalos
+coinciden con la semanal real de `claude-api` del 10-dic, **antes del canje**: 13 % entre las
+04:39 y las 07:57, 19 % entre las 08:39 y las 09:04, y 26 % entre las 09:40 y las 15:05 UTC. Eran
+sesiones paradas desde la mañana del 10-dic que, un día después, seguían enviando su última
+semanal anterior al canje.
+
+**Consecuencia para el motor.** Dentro de una misma ancla, el consumo semanal solo sube. Por eso,
+**sin canje de por medio, el máximo entre sesiones es el valor más reciente**, y la guarda
+monotónica que lo retiene acierta. **Después de un canje de Claude**, que pone el consumo a cero
+sin mover el ancla semanal (§2.8), las sesiones paradas siguen enviando valores previos al canje,
+más altos que el real, y el máximo deja de ser el dato bueno. Ahí la guarda retiene un valor falso
+hasta que llega una fuente de más rango (`ADR-009`) o cambia el ancla. El `updated_at` sigue sin
+servir para desempatar. Lo que distingue una lectura vieja de una nueva **no está en el fichero**:
+es el momento de la última respuesta de la sesión, y `claude-hud` no lo escribe. Esto refuerza
+`F1-12`: la API es la única fuente de Claude que se puede ordenar en el tiempo. El paso 2 de `C-29`
+decide cómo representarlo.
+
+**PROBABLE, medido en el histórico el 2026-12-13: una instantánea sin ventana de 5 h viva viene de
+una sesión parada.** De 196 muestras semanales de `claude-hud` de `personal-claude`, 106 traen la
+ventana de 5 h con su reinicio en el futuro, 90 no traen ventana de 5 h y **ninguna** la trae con el
+reinicio ya pasado. Cruzadas con la lectura de `claude-api` de los 10 minutos anteriores:
+
+| Instantánea de `claude-hud` | Con lectura de la API cercana | Semanal a más de 1,5 puntos de la API |
+|---|---|---|
+| con ventana de 5 h viva | 67 | 7 (10 %) |
+| sin ventana de 5 h | 14 | 13 (93 %) |
+
+En 10 de esas 14, la API tenía una ventana de 5 h activa en ese momento. Una sesión al día la
+habría enviado, así que la instantánea venía de una sesión cuya última respuesta era anterior. Los
+tres valores anómalos del 11-dic (13, 19 y 26 %) llegaron sin ventana de 5 h, y las primeras
+lecturas buenas de esa tarde, desde las 17:38, ya la traían. El mecanismo no está confirmado:
+falta ver que Claude Code deje de enviar `five_hour` cuando vence la ventana de una sesión parada.
+Pero la señal separa las dos poblaciones, y es lo único del fichero que acota cuándo se midió.
+
+Pendiente, sin confirmar: con la API entre el 6,4 % y el 6,6 %, B envió un 7 % de semanal. Puede
+ser redondeo de un valor real de 6,5 % o más, entre dos lecturas de la API separadas por 5
+minutos, o que el valor de stdin no coincida con el de `oauth/usage`. No cambia ninguna decisión.
 
 ---
 

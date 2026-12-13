@@ -6,6 +6,7 @@ import (
 
 	"github.com/eldodas/aisched/internal/collect"
 	"github.com/eldodas/aisched/internal/engine"
+	"github.com/eldodas/aisched/internal/engine/plan"
 	"github.com/eldodas/aisched/internal/model"
 )
 
@@ -114,6 +115,35 @@ func observeAccount(result *collect.Result, history, incoming []model.Sample, no
 	if published.PendingWeeklyReset {
 		result.Warnings = append(result.Warnings, "weekly usage awaiting a second compatible reading; previous weekly value retained with its original capture time")
 	}
+	result.WeeklyQuotaWarning = weeklyQuotaWarning(published, history, incoming)
 	result.Sample = &published
 	return pendingWrites, events
+}
+
+func weeklyQuotaWarning(s model.Sample, history, incoming []model.Sample) string {
+	for _, w := range s.Windows {
+		if w.Kind != model.Weekly || w.Scope != "all" {
+			continue
+		}
+		var warning string
+		switch {
+		case s.WeeklyHUDRetained:
+			warning = "Cuota semanal retenida: las instantáneas de claude-hud no se pueden ordenar en el tiempo."
+		case w.Source == "claude-hud":
+			warning = "Cuota semanal estimada: las instantáneas de claude-hud no se pueden ordenar en el tiempo."
+		default:
+			return ""
+		}
+		if reset, ok := w.ResetsAt(); ok {
+			samples := append(append(make([]model.Sample, 0, len(history)+len(incoming)), history...), incoming...)
+			for _, r := range plan.DetectRedemptions(samples) {
+				if r.AccountID == s.AccountID && r.Provider == s.Provider && r.Restarted != nil &&
+					r.WeeklyResetAfter.Round(time.Minute).Equal(reset.Round(time.Minute)) {
+					return warning + " El valor puede ser anterior al canje."
+				}
+			}
+		}
+		return warning
+	}
+	return ""
 }

@@ -46,6 +46,18 @@ Alternativas evaluadas en `RESEARCH.md` §6:
 rollout jsonl de Codex y el snapshot del *statusline* de Claude, este último un mecanismo
 oficial y soportado.
 
+### ADR-002 — Heurística antes que OR-Tools
+
+El espacio de decisión del MVP es elegir ~6 franjas entre ~34, con dos proveedores. Un
+voraz lo resuelve en milisegundos, y el error de las **estimaciones de consumo** es
+órdenes de magnitud mayor que el error del **optimizador**: un solver ahora optimizaría con
+precisión datos inventados.
+
+OR-Tools se reevalúa en la factoría (la Fase 4 se disolvió el 2026-12-07), cuando haya dependencias entre tareas, cadenas
+obligadas Claude→Codex→Claude, reserva de capacidad para revisiones y varios proyectos con
+prioridades. Eso sí es *scheduling* con precedencias y recursos acumulables, terreno
+natural de CP-SAT.
+
 ### ADR-003 — Go como lenguaje
 
 **Decisión**: Go 1.26+ (subido desde 1.23 porque `golang.org/x/text` v0.44 lo exige).
@@ -319,6 +331,54 @@ con la API caída, que es `C-29`.
 
 ---
 
+### ADR-010 — Una instantánea de `claude-hud` sin ventana de 5 h viva no mueve la cuota
+
+**Fecha**: 2026-12-13. Decisión técnica de Claude, delegada por el usuario.
+
+**Problema**: el fichero de `claude-hud` es la última escritura de cualquier sesión, y una sesión
+parada repite los `rate_limits` de su última respuesta cada 5 s (`RESEARCH.md` §2.9, CONFIRMADO).
+Dentro de una ancla sin canje, el máximo entre sesiones es el valor más reciente y la guarda
+monotónica acierta. Tras un canje de Claude, que no mueve el ancla semanal, las sesiones paradas
+envían valores previos al canje, más altos que el real, y la guarda retiene un dato falso. Con la
+API caída no hay nada que lo corrija (`ADR-009` necesita la API).
+
+**Decisión**:
+
+1. **Instantánea vieja.** Una lectura de `claude-hud` cuya ventana de 5 h falta, o trae el
+   reinicio en o antes de `updated_at`, se trata como procedente de una sesión parada. Su semanal
+   se guarda en el histórico, con su motivo, pero **no se publica ni mueve el ancla**, ni hacia
+   arriba ni hacia abajo. Se publica el valor anterior, marcado como retenido.
+2. **Instantánea viva.** La que trae ventana de 5 h viva sigue el camino de hoy, guarda incluida.
+3. **Procedencia honesta.** Toda ventana publicada desde `claude-hud` sale con confianza
+   `estimated`, no `confirmed`, en `/v1` y en `/api/plan`: el valor es una medición, pero la fuente
+   no se puede ordenar en el tiempo. La confianza pasa a ser **por ventana**, porque desde
+   `ADR-008` una muestra publicada mezcla ventanas de fuentes distintas.
+4. **Aviso visible.** Cuando la semanal publicada viene de `claude-hud`, o está retenida por el
+   punto 1, `status` y la web lo dicen y explican por qué. Si en esa misma ancla hubo un canje
+   confirmado, el aviso añade que el valor puede ser anterior al canje.
+
+**Por qué no las alternativas:**
+
+- *Confianza `unknown` para toda semanal de `claude-hud`*: por la regla 5 del contrato, la factoría
+  dejaría de despachar en la cuenta cada vez que la API cae, también en el caso común sin canje,
+  en el que el dato es bueno.
+- *Descartar `claude-hud` entero*: con la API caída la cuenta se quedaría sin cuota visible, y
+  `RESEARCH.md` §2.9 muestra que las instantáneas con ventana viva concuerdan con la API en el
+  90 % de los casos.
+- *Esperar a que `claude-hud` escriba la hora de la última respuesta*: es una mejora en un
+  proyecto de terceros. Se puede pedir, pero no se puede dar por hecha.
+
+**Confianza de la señal**: PROBABLE, no confirmada. Separa las dos poblaciones en el histórico (93 %
+frente a 10 % de discrepancias con la API), pero no se ha visto el mecanismo. El riesgo de que la
+señal falle es acotado: una instantánea viva pero vieja sigue pasando por la guarda como hoy, y
+una instantánea sin ventana pero buena solo retiene un valor que la siguiente sesión activa, o la
+API, ponen al día.
+
+**Lo que no cambia**: `ADR-008`, `ADR-009` y el resto de fuentes. Los valores de confianza del
+contrato son los mismos tres; lo que cambia es cuál recibe una ventana de `claude-hud`.
+
+---
+
 ## 3. Capas
 
 Cinco capas, con la frontera que exige el principio de separación entre obtención de
@@ -332,7 +392,7 @@ datos, persistencia, planificación, visualización y ejecución.
 ├─────────────────────────────────────────────────────────────┤
 │ internal/engine     burnrate · windowsim · expiry ·          │
 │                     planner · calibration                    │
-│                     Planner: Greedy (MVP) | CpSat (Fase 4)   │
+│                     Planner: Greedy (MVP) | CpSat (futuro)   │
 ├─────────────────────────────────────────────────────────────┤
 │ internal/store      SQLite: samples · windows · resets ·     │
 │                     tasks · calibration · schedules          │
@@ -591,21 +651,9 @@ type Planner interface {
 ```
 
 `GreedyPlanner` en el MVP: voraz por valor/coste más búsqueda local. Un `CpSatPlanner` se
-añade sin tocar nada más cuando entren las restricciones de la Fase 4. En Go, CP-SAT se
+añade sin tocar nada más cuando entren restricciones con precedencias (hoy fuera de alcance). En Go, CP-SAT se
 usaría vía el binario de OR-Tools o un servicio aparte, lo que refuerza mantener la
 decisión detrás de esta interfaz.
-
-### ADR-002 — Heurística antes que OR-Tools
-
-El espacio de decisión del MVP es elegir ~6 franjas entre ~34, con dos proveedores. Un
-voraz lo resuelve en milisegundos, y el error de las **estimaciones de consumo** es
-órdenes de magnitud mayor que el error del **optimizador**: un solver ahora optimizaría con
-precisión datos inventados.
-
-OR-Tools se reevalúa en la Fase 4, cuando haya dependencias entre tareas, cadenas
-obligadas Claude→Codex→Claude, reserva de capacidad para revisiones y varios proyectos con
-prioridades. Eso sí es *scheduling* con precedencias y recursos acumulables, terreno
-natural de CP-SAT.
 
 ---
 

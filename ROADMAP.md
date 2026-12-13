@@ -232,7 +232,7 @@ factoría está cuantificado, no ignorado.
 tocar credenciales.
 
 El orquestador ya no es una incógnita: es `~/Dev/software-factory`, está especificado, y pide
-siete cosas concretas. El contrato completo está en `docs/INTEGRATION.md` de ese repositorio;
+siete cosas concretas. El contrato completo está en [`CONTRACT.md`](CONTRACT.md);
 aquí van las tareas.
 
 **Entregables**: `S-1` a `S-7` (ver `TASKS.md`). En resumen: un paquete público con los tipos

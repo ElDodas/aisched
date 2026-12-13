@@ -71,11 +71,24 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 	// Re-evaluate the monotonicity decision during replay. Older versions used both
 	// spellings and discarded every window, even when only one regressed.
 	if s.DiscardReason != "" && !strings.HasPrefix(s.DiscardReason, decreaseReason) &&
-		!strings.HasPrefix(s.DiscardReason, "usage decreased in same window (") {
+		!strings.HasPrefix(s.DiscardReason, "usage decreased in same window (") && s.DiscardReason != staleHUDReason {
 		return old.Clone(), s.DiscardReason
 	}
 	if exists && s.CapturedAt.Before(old.CapturedAt) {
 		return old.Clone(), ""
+	}
+	// Evaluate the raw capture during live collection and replay alike.
+	if s.Source == "claude-hud" && !hasLiveSession(s) {
+		if exists {
+			for _, w := range old.Windows {
+				if w.Kind == model.Weekly && w.Scope == "all" {
+					old.WeeklyHUDRetained = true
+					m.state[s.AccountID] = old
+					break
+				}
+			}
+		}
+		return old.Clone(), staleHUDReason
 	}
 	key := inventoryKey{s.AccountID, s.Source}
 	before := m.inventory[key]
@@ -86,6 +99,7 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 	s = s.Clone()
 	s.DiscardReason = ""
 	s.PendingWeeklyReset = false
+	s.WeeklyHUDRetained = old.WeeklyHUDRetained
 	rank := model.CalibrationRank(s.Source)
 	var reason string
 	rejected := 0
@@ -150,6 +164,7 @@ func (m *Monitor) Record(s model.Sample) (model.Sample, string) {
 		delete(m.pending, pendingKey)
 		m.known[pendingKey] = w
 		if track {
+			s.WeeklyHUDRetained = false
 			m.weekly[s.AccountID] = weeklyEvidence{known: s}
 		}
 		if newReal {
@@ -182,6 +197,17 @@ func (m *Monitor) View(accountID string, freshness time.Duration) (model.Sample,
 // decreaseTolerance: bajada máxima que se atribuye al redondeo de las fuentes.
 const decreaseTolerance = 1.0
 const decreaseReason = "usage decreased in the same window ("
+const staleHUDReason = "stale claude-hud snapshot (no live session window)"
+
+func hasLiveSession(s model.Sample) bool {
+	for _, w := range s.Windows {
+		if w.Kind == model.Session && w.Scope == "all" {
+			reset, ok := w.ResetsAt()
+			return ok && reset.After(s.CapturedAt)
+		}
+	}
+	return false
+}
 
 // anchorOf identifica la ventana por su reinicio al minuto. La API de Claude devuelve
 // resets_at con microsegundos que varían entre lecturas (03:39:59.985935, 03:40:00.189490)
