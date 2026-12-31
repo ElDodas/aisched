@@ -20,8 +20,11 @@ import (
 func requireLoopbackHost(next http.Handler, allowedHosts []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, valid := authorityHost(r.Host)
-		if !valid || (!isLoopbackAuthorityHost(host) &&
-			!slices.ContainsFunc(allowedHosts, func(authority string) bool { return strings.EqualFold(authority, r.Host) })) {
+		allowed := slices.ContainsFunc(allowedHosts, func(authority string) bool {
+			// Un cliente HTTPS omite el puerto 443 en Host por ser el puerto por omisión.
+			return strings.EqualFold(authority, r.Host) || strings.EqualFold(authority, r.Host+":443")
+		})
+		if !allowed && (!valid || !isLoopbackAuthorityHost(host)) {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
