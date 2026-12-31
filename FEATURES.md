@@ -191,7 +191,7 @@ una observación de "14,3" abarca de verdad de 11,6 a 17,1.
 | Solo lectura en los proveedores | **Ninguna llamada de escritura**, nunca. Solo `GET`. La ruta de canje no se toca | No hay ningún `POST` a ningún proveedor en el código | hecho |
 | Escucha | Solo loopback. `--addr` **rechaza** cualquier dirección que no lo sea | `aisched serve --addr 0.0.0.0:8742` falla con un error explícito | hecho |
 | Cabecera `Host` | Se valida la autoridad completa, lo que bloquea *DNS rebinding*: una web maliciosa no puede leer tus cuotas resolviendo un dominio a `127.0.0.1` | Un `Host` ajeno devuelve `403` | hecho |
-| Móvil por la tailnet | `serve_allowed_hosts` admite autoridades adicionales para ver la web desde el iPhone. **Vacía por omisión** | Con la lista vacía, el comportamiento no cambia en nada | hecho |
+| Móvil por la tailnet | `serve_allowed_hosts` admite autoridades adicionales para ver la web desde el iPhone. Una entrada `host:443` admite también `Host` sin puerto, como lo envían los clientes HTTPS. **Vacía por omisión** | Con la lista vacía, el comportamiento no cambia en nada | hecho |
 | Escrituras solo loopback | `POST` y `DELETE` de reservas **ignoran** esa lista y exigen loopback, aunque tengas la tailnet configurada. El móvil es para consultar, no para reservar | Con la autoridad de la tailnet: `200` en las lecturas y `403` en las escrituras | hecho |
 | Credenciales | Ninguna en el repositorio, en logs, en mensajes de error ni en trazas. Los tokens no se copian, no se imprimen y no salen a ningún sitio salvo a su propio proveedor | `grep` de los logs no encuentra ningún token | hecho |
 | Permisos de los ficheros | Base y logs con modo `0600`: el log lleva identificadores de cuenta | `ls -l ~/.local/share/aisched/` | hecho |

@@ -109,6 +109,39 @@ func TestServerAllowsConfiguredHosts(t *testing.T) {
 	}
 }
 
+// Un cliente HTTPS no escribe el puerto 443 en Host: la entrada "host:443" lo admite sin él.
+func TestServerAllowsConfiguredDefaultHTTPSPort(t *testing.T) {
+	s := &Server{
+		web:          testWeb,
+		allowedHosts: []string{"mac.example.ts.net:443"},
+		now:          func() time.Time { return time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC) },
+		build:        func(context.Context) ([]AccountPlan, error) { return []AccountPlan{}, nil },
+	}
+	for _, tt := range []struct {
+		method, path, host string
+		want               int
+	}{
+		{http.MethodGet, "/", "mac.example.ts.net", http.StatusOK},
+		{http.MethodGet, "/", "MAC.example.ts.net", http.StatusOK},
+		{http.MethodGet, "/", "mac.example.ts.net:443", http.StatusOK},
+		{http.MethodGet, "/", "mac.example.ts.net:8742", http.StatusForbidden},
+		{http.MethodGet, "/", "evil.mac.example.ts.net", http.StatusForbidden},
+		{http.MethodGet, "/", "", http.StatusForbidden},
+		{http.MethodPost, "/v1/reservations", "mac.example.ts.net", http.StatusForbidden},
+		{http.MethodPost, "/v1/consumption", "mac.example.ts.net", http.StatusForbidden},
+	} {
+		t.Run(tt.method+" "+tt.path+" "+tt.host, func(t *testing.T) {
+			r := httptest.NewRequest(tt.method, tt.path, nil)
+			r.Host = tt.host
+			w := httptest.NewRecorder()
+			s.Handler().ServeHTTP(w, r)
+			if w.Code != tt.want {
+				t.Fatalf("status = %d, want %d", w.Code, tt.want)
+			}
+		})
+	}
+}
+
 func TestPlanEndpointCachesAndKeepsLastGood(t *testing.T) {
 	clock := time.Date(2026, 12, 2, 20, 0, 0, 0, time.UTC)
 	calls, fail := 0, false

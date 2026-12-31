@@ -6,6 +6,10 @@ Todos los cambios relevantes del proyecto. Formato basado en
 ---
 
 ## [Sin publicar]
+- Una entrada `host:443` de `serve_allowed_hosts` admite también la cabecera `Host` sin
+  puerto, que es como la envían los clientes HTTPS. Permite leer `/v1` desde un widget del
+  iPhone, que solo puede usar el puerto 443. Las escrituras siguen exigiendo loopback.
+
 - Las instantáneas de `claude-hud` sin una ventana de 5 h viva se guardan en el histórico
   y conservan la cuota publicada anterior. Las ventanas publicadas desde `claude-hud` tienen
   confianza estimada, y `aisched status` y la web avisan si la semanal procede de esa fuente
